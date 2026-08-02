@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.idea/
+data/episodes/
+probe.mp4
+probe.png

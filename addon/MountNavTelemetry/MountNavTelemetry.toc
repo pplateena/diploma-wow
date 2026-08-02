@@ -1,0 +1,9 @@
+## Interface: 120100, 120007
+## Title: MountNav Telemetry
+## Notes: Renders player telemetry as a machine-readable pixel strip. Read-only — never sends input.
+## Author: platy
+## Version: 0.1.0
+
+fields.lua
+log.lua
+strip.lua

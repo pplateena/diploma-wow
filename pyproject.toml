@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mountnav"
+version = "0.1.0"
+description = "Vision-based navigation for mounted flight (master's thesis)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "mss>=9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pillow", "opencv-python-headless"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
