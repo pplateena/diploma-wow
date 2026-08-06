@@ -18,6 +18,11 @@ local MAGIC      = MountNavLayout.magic
 local SPELL_SURGE_FORWARD  = 372608
 local SPELL_SKYWARD_ASCENT = 372610
 
+-- Race state auras (PROJECT.md §7 V9) - same two spell IDs across every race
+-- event (confirmed empirically), so no per-race quest/spell curation needed.
+local SPELL_RACE_STARTING = 375810   -- countdown, before the race actually begins
+local SPELL_RACE_ONGOING  = 369968   -- race is live
+
 ------------------------------------------------------------------- layout ----
 
 local payloadBits = 0
@@ -96,6 +101,35 @@ local function ReadCharges()
     return 0, 0
 end
 
+-- Race state (PROJECT.md §7 V9). Both spell IDs are universal across every
+-- race event (confirmed empirically, not curated per-race), unlike the
+-- per-race quest/spell tables community race-timer addons maintain.
+local function ReadRaceState()
+    if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then
+        return false, false
+    end
+    local starting = C_UnitAuras.GetPlayerAuraBySpellID(SPELL_RACE_STARTING) ~= nil
+    local ongoing  = C_UnitAuras.GetPlayerAuraBySpellID(SPELL_RACE_ONGOING) ~= nil
+    return starting, ongoing
+end
+
+-- Elapsed race time: not server-exposed (confirmed via §7 V9 research), so
+-- computed the same way every community race-timer addon does it —
+-- GetTime() at the ongoing-aura's rising edge, GetTime() - start per tick
+-- after. Resets to 0 the instant in_race goes false.
+local raceStartTime = nil
+
+local function ReadRaceTime(inRace)
+    if not inRace then
+        raceStartTime = nil
+        return 0
+    end
+    if raceStartTime == nil then
+        raceStartTime = GetTime()
+    end
+    return GetTime() - raceStartTime
+end
+
 -- WoW 12.0 "Secret Values": certain movement/combat-adjacent API returns become
 -- opaque numbers on combat entry (arithmetic on them raises, by design — an
 -- anti-automation measure). issecretvalue() is the sanctioned way to test for
@@ -141,6 +175,8 @@ local function ReadTelemetry()
     local groundSpeed = Desecret("ground_speed", GetUnitSpeed("player"), 0)
 
     local charges, chargeFrac = ReadCharges()
+    local raceStarting, inRace = ReadRaceState()
+    local raceTime = ReadRaceTime(inRace)
 
     return {
         seq          = seq,
@@ -155,9 +191,12 @@ local function ReadTelemetry()
         can_glide    = canGlide or false,
         is_flying    = IsFlying() or false,
         is_falling   = IsFalling() or false,
-        in_race      = false,   -- TODO: race detection (PROJECT.md §7)
-        race_time    = 0,       -- TODO: race widget/aura source (V3-adjacent)
-        ring_index   = 0,       -- TODO
+        in_race       = inRace,
+        race_starting = raceStarting,
+        race_time     = raceTime,
+        ring_index    = 0,       -- TODO
+        game_time     = GetTime(),  -- client clock; lets the recorder reconstruct
+                                     -- real in-game frame timing (PROJECT.md §7 V8)
     }
 end
 

@@ -212,10 +212,359 @@ Phase 0 exit criteria (§6) are now met.
 
 ---
 
+## Phase 1 — 2026-08-03
+
+### Frame storage: raw arrays, full resolution, memmap shard
+- **Decision:** frames stored as raw uint8 arrays (not video-encoded) to avoid
+  codec encode/decode overhead in the long-term training pipeline, at full
+  1920×1080 capture resolution rather than downscaled — resolution loss is
+  reversible (`cv2.resize` anytime against the raw archive) while lost detail
+  from downscaling at capture time is not; local disk headroom (1.3TB free)
+  covers the ~622GB implied by PROJECT.md D1's ~10^5-frame dataset target,
+  with a 5TB Google Drive as overflow if needed.
+- **Decision:** one flat binary shard per episode (`frames.bin`, fixed HxWx3
+  per-frame size) + a small JSON sidecar, read back via `np.memmap` for
+  array-like random access with no decode step — chosen over many small
+  per-frame files (filesystem/inode overhead at 10^5+ files) and over a
+  compressed format (defeats the "no processing overhead" goal).
+- **Decision:** per-tick table is JSONL, not Parquet (§4 allows either) — zero
+  new dependency, and each tick is durably appended as it's recorded rather
+  than buffered for one write at close, so a crash mid-recording still leaves
+  a loadable prefix (PROJECT.md D7).
+
+### Human input capture: evdev, not a display-server hook
+- **Issue:** GNOME Wayland has no sanctioned system-wide input-hook API (by
+  design — the same restriction class that ruled out `mss` for capture, see
+  V5). `pynput`-style X11 hooks would not see input under Wayland.
+- **Decision:** `src/mountnav/recorder/input_capture.py` reads
+  `/dev/input/event*` directly via `evdev`, bypassing the compositor —
+  requires the recording account to be in the `input` group (device nodes
+  are `root:input`); one-time `sudo usermod -aG input $USER` + re-login.
+  Mouse relative deltas accumulate as raw `dyaw`/`dpitch` counts (not yet
+  calibrated to degrees — see §7 V7); ability keys are mapped to the
+  semantic `Action.ability` name at capture time via a hardcoded
+  key→ability table (current bind: `1`=surge, `2`=ascent, `3`=whirl,
+  `4`=brake) rather than inferred from raw key codes downstream, so
+  rebinding only touches one table and the raw key never enters the
+  dataset. Ability source is the raw keybind, not addon combat-log
+  detection — a deliberate simplification accepted for Phase 1 (the
+  combat-log route would be more robust to rebinding/macros but wasn't
+  needed yet).
+- **Status:** code written and unit-tested (`tests/test_writer.py`, synthetic
+  data, no devices needed); live verification blocked on the `input` group
+  membership change taking effect after re-login.
+
+### Frame-drop / seq-gap accounting
+- **Decision:** a captured frame whose telemetry strip fails to decode is
+  written with `Tick.seq = -1` — an explicit sentinel, never a
+  guessed/interpolated seq. Gaps in the decoded seq stream (consecutive
+  ticks more than 1 apart, mod 65536) are recorded as
+  `(before, after, missed)` triples in the manifest. `EpisodeWriter` computes
+  `dropped_tick_fraction` from both sources combined at close.
+
+### Strip crop before storage
+- **Decision:** `Frame.image` is documented as "strip already cropped out"
+  (§4); the recorder drops the strip's fixed top row-band
+  (`fields.BLOCK_PX` rows, full width) rather than masking just the 240px-
+  wide strip rectangle, since every stored frame must be the same shape for
+  `frames.bin`'s flat memmap layout.
+
+### First live recording, and a metric bug it exposed
+- **Run:** `data/episodes/run1`, 90.01 s, Sundapple Copse Circuit / Bronze
+  courier — 4213 ticks, 46.8 fps sustained, 0 decode failures.
+- **Issue:** `dropped_tick_fraction` initially reported **164%**.
+  Investigation: it summed *two different things* — real data loss (decode
+  failures, correctly 0 here) and gaps in the addon's own per-rendered-frame
+  `seq` counter, which routinely jumps by 1-4 between our samples because
+  WoW renders well over 100fps in open sky while capture is fixed at
+  ~47fps (§7 V5) — exactly the independent-clocks behavior PROJECT.md D2
+  describes as normal, not a defect. Folding it into a "dropped" percentage
+  was simply the wrong metric.
+- **Fix:** split the two in `EpisodeWriter`/manifest — `dropped_tick_fraction`
+  now derives from `decode_failures` only (the real exit-criteria number);
+  the addon-side counter gaps are kept as `addon_seq_gaps` /
+  `addon_seq_gaps_missed_total`, explicit provenance data, not a drop count.
+  `run1`'s manifest recomputed in place (no re-recording needed — the
+  underlying `decode_failures` value was always correct).
+- **Result:** `run1` actually reads 90.01 s @ 46.8 fps, **0% dropped ticks**
+  — meets the ≥30fps / <1% bar.
+
+### Second run stalled, third run closed Phase 1
+- **`run2` (failed):** produced only 1 frame over what should have been 90 s.
+  Root cause: `PortalGrabber.grab()` is non-blocking — it just returns the
+  last cached frame — so the capture loop doesn't hang, it silently spins
+  for the full duration when the compositor isn't producing new frames
+  (Mutter only emits a new PipeWire frame on visible content change, see
+  above). `scripts/record.py` launched the recording loop immediately, with
+  no grace period to alt-tab back into WoW after typing the command in the
+  terminal — `capture_probe.py` already solved this exact problem with a
+  `sleep(3)` at the top of `main()`, which I'd failed to carry over.
+- **Fix:** added the same "switch to WoW now — recording starts in 3s"
+  countdown to `scripts/record.py`, before the timed loop starts.
+- **`run3` (success):** 30.01 s, 1300 ticks, 43.3 fps sustained, 0% dropped,
+  0 decode failures. Round-trips identically via `read_episode`. Combined
+  with `run1`, **Phase 1 exit criteria are met** — see PROJECT.md §6.
+- **Disk cost note:** `run1` alone is 25GB (`frames.bin` at raw 1920×1072×3,
+  90s @ ~47fps) — confirms the ~6.2MB/frame raw-storage math from the
+  frame-storage decision above translates directly into real per-run size;
+  worth watching as more/longer runs accumulate (1.3TB free as of this
+  writing).
+
+### Episode viewer
+- **Decision:** `scripts/view_episode.py` — a lightweight Tk inspector for a
+  stored run (frame + scrubber timeline + telemetry panel + an input-vector
+  circle for `dyaw`/`dpitch`/ability), explicitly scoped below the Phase 2
+  replay viewer (no prediction overlays — there's no perception model yet).
+  Iterated with the user afterward: fixed an infinite-recursion bug where
+  `ttk.Scale.set()` re-triggered its own `command` callback; switched the
+  layout to `grid` with weighted rows/columns so the frame image and input
+  panel both resize live with the window; added a playback-speed slider; and
+  gave each ability its own color (yellow/orange/purple/blue for
+  surge/whirl/brake/ascent) with the input circle's fill+outline+arrow
+  fading back to neutral over 0.2 real seconds after a press, driven by
+  wall-clock time so it looks right at any scrub/playback speed.
+
+### Schema gaps found by using the recorder, and researching what's fixable
+User feedback after trying the recorder surfaced three real gaps:
+
+1. **Mouse button hold state was never captured.** WoW's mouselook is
+   button-gated — holding RMB turns the character as the mouse moves, LMB
+   alone only pans the camera — so `dyaw`/`dpitch` alone are ambiguous
+   without knowing which button(s) were held. **Fix:** `Action.mouse_left` /
+   `mouse_right`, tracked in `input_capture.py` as *hold state* (not an
+   edge, unlike ability) via `evdev` `BTN_LEFT`/`BTN_RIGHT`. Explicitly from
+   raw host input, not a WoW API query — the user's call, to keep this
+   symmetric with `dyaw`/`dpitch`'s existing source and avoid depending on
+   whatever mouselook-state introspection WoW's addon sandbox may or may not
+   expose.
+2. **No real in-game clock.** `t_capture`/`t_tick` are `perf_counter()` on
+   the *recording machine* — fine for frame-to-frame deltas, but not a
+   ground truth for the game's own timing, and not usable for scoring race
+   completion speed later. **Fix:** `Telemetry.game_time = GetTime()` (§7 V8).
+3. **Whether a real race timer/checkpoint API exists at all** — asked to
+   research this properly rather than guess. Findings (full detail in §7
+   V9): inspected the Lua source of two community race-timer addons,
+   `Percursus` and `SkyridingRaceTracker` (`raw.githubusercontent.com`, not
+   just their CurseForge pages). Neither reads a server-exposed race clock —
+   both watch a per-race spell aura to detect start, then compute elapsed
+   time as `GetTime() - startTime` themselves, which independently confirms
+   `game_time`/V8 is exactly the right primitive. Race identification needs
+   a hand-curated quest-ID → spell-ID table per race event (what those
+   addons' `data/expansion/*.lua` files are for) — real but bounded work if
+   scoped to just the course(s) we record on. `ring_index` has **no known
+   sanctioned source**: one addon skips it entirely, another infers it from
+   movement heuristics. One unconfirmed lead (`C_UIWidgetManager` fill-up-
+   frames widgets, keyed by the same per-race widget-set IDs those addons
+   already catalog) is noted in §7 V9 for whoever picks this up next.
+
+**Schema change:** `Telemetry.game_time` and `Action.mouse_left`/`mouse_right`
+added (PROJECT.md §4). This breaks `run1`/`run3` (`read_episode` needs both
+keys present in `ticks.jsonl`) — accepted deliberately: they were Phase-1
+exit-criteria smoke tests, not real data, and the schema was always going to
+be revised before real collection started. Re-verified end to end:
+`fields.lua` → `gen_fields.py` → `fields.py` (144→176 payload bits, 12→15
+payload blocks, 240→264px strip width) → `decoder.py` (no logic changes
+needed, already fully data-driven) → `schemas.py` → `test_decoder.py` /
+`test_writer.py` updated and passing (9/9) → `view_episode.py` updated to
+display both new fields, including per-button LMB/RMB indicators on the
+input-vector circle.
+
+### Viewer playback was silently 2-5x too slow
+- **Issue:** at "1.0x" speed, `view_episode.py` took ~220s of wall-clock to
+  play back a 45s recording (`run4`, user-reported) — visibly wrong motion.
+- **First attempt (insufficient):** switched from a fixed-fps player to
+  scheduling each step's delay from `t_tick` deltas between consecutive
+  frames. Mathematically correct, but user feedback ("issue persists")
+  plus their own back-of-envelope check (4500 frames over a 90s game-time
+  span should mean 50fps, i.e. a *constant* rate) pointed at the real
+  problem: **local frame-to-frame gaps are noisy** — we only ever capture a
+  fraction of the game's own render rate (addon_seq_gaps), so which capture
+  lands in which real-time slot varies, and jittery local deltas produced
+  jittery playback even though the math per-step was "correct."
+- **Real fix, in two parts:**
+  1. Playback rate now comes from a single constant: `n_frames / (game_time
+     max − min)`, computed once at load (not per-frame local deltas) — the
+     low-noise number, shown live in the header as "X fps avg."
+  2. Even with correct target timing, **actual measured wall-clock came out
+     ~2x too slow** (`89s` for a `run4` playback that should take `45s`,
+     confirmed with a real `mainloop()`-driven test, not just the math).
+     Root cause: `root.after(delay_ms, ...)` waits `delay_ms` *from when
+     it's called*, so real cadence was `target_delay + render_cost`, not
+     `target_delay` — and render cost (~20ms/frame: bilinear-resizing the
+     full 1920×1072 frame, then `canvas.delete("all")` + rebuilding the
+     image item from scratch) was roughly *equal to* the target frame
+     budget on its own, silently doubling total playback time before any
+     user-visible "speed" setting even came into play. The user's actual
+     220s (vs. my locally-reproduced 89s) is explained by their real
+     window/display setup pushing render cost even higher.
+- **Fix:** (a) self-correcting scheduler — measure actual render time each
+  frame, subtract it from the target delay, so real elapsed time tracks
+  the target regardless of how expensive drawing happens to be on a given
+  machine; (b) cut render cost itself — nearest-neighbor resize during
+  playback instead of bilinear (~6x cheaper, measured 11ms→1.7ms), full
+  quality kept for paused/single-step viewing; canvas image updated via
+  `itemconfig`/`coords` instead of `delete("all")` + `create_image` every
+  frame.
+- **Result:** re-measured with the same real `mainloop()` test — `run4`
+  now plays in `45.08s` against an expected `44.99s`.
+
+### Race state: found via user, not research
+- User empirically found the actual spell IDs in-game: `369968` = race
+  ongoing, `375810` = race starting (countdown). Confirmed **universal
+  across every race event**, not per-race — contradicting the earlier
+  reading of `Percursus`'s source (§7 V9, previous entry), which assumed a
+  curated per-race aura because that's how *some* of its data is keyed.
+  Those addons' curated tables are apparently for other things (map ID,
+  personal-best currency, HUD widget-set ID), not core race-active
+  detection. Worth remembering: addon source tells you *a* way something
+  can be solved, not necessarily *why* the API itself is shaped that way —
+  empirical in-game confirmation (aura inspection) is the actual ground
+  truth PROJECT.md's V-items are supposed to hold out for.
+- **Implemented:** `strip.lua`'s `ReadRaceState()` checks both auras via
+  `C_UnitAuras.GetPlayerAuraBySpellID`; `Telemetry.in_race`/`race_starting`
+  now reflect real state instead of hardcoded `false`. Used the two
+  remaining spare flag bits in the existing 8-bit flags byte (§4) — zero
+  strip layout growth, still 176 payload bits.
+- **Not done yet:** `race_time` is still 0 — now trivial to wire up
+  (`GetTime()` at `in_race`'s rising edge, matching V8/community-addon
+  technique) but wasn't part of what was asked this round. `ring_index`
+  unchanged, still no known API.
+
+### race_time wired up; full keyboard hold-state added
+- **`race_time`:** implemented exactly as the previous entry predicted —
+  `strip.lua`'s `ReadRaceTime(inRace)` latches `GetTime()` on `in_race`'s
+  rising edge, returns `GetTime() - start` while racing, resets to 0 the
+  tick `in_race` goes false. No strip layout change (reuses the existing
+  `race_time` field, previously always 0).
+- **Issue:** only the 4 keys mapped to `Action.ability` were ever recorded
+  — any other key the player pressed (movement, jump, modifiers) left no
+  trace at all, so a big part of what the player actually did during a run
+  was invisible to the dataset.
+- **Fix:** `Action.keys_held` — every currently-held *keyboard* key (evdev
+  name, e.g. `"KEY_W"`), read as hold state alongside `mouse_left`/
+  `mouse_right` rather than drained like `ability`'s edge. Filtered to
+  `KEY_*` codes specifically (excludes stray `BTN_*` mouse buttons, which
+  already have their own dedicated fields) via evdev's reverse code→name
+  table (`ecodes.keys`, which returns either a bare name or a tuple of
+  aliases — handled both). `ability` stays the curated, edge-triggered
+  semantic translation of the 4 mapped keys; `keys_held` is the raw,
+  complete snapshot underneath it, so nothing is lost just because it
+  isn't a recognized dragonriding action.
+- **Round-trip gotcha:** `keys_held` is a `tuple` on `Action` (matches the
+  rest of the schema's tuple-typed fields, hashable), but JSON has no tuple
+  type — `read_episode` was returning it as a `list` after reload, which
+  silently failed the round-trip identity test (`tuple != list` even with
+  identical contents). Fixed by casting back to `tuple` in
+  `writer._tick_from_dict`. Caught immediately by
+  `test_round_trip_identical_values` rather than surviving unnoticed —
+  exactly why that test compares whole dataclass instances, not just
+  spot-checked fields.
+- `view_episode.py`: action panel now shows a `keys` line (space-joined,
+  `KEY_` prefix stripped for readability).
+
+### Synthetic input for V7 calibration (D8, a deliberate D5 exception)
+- **Motivation:** `dyaw`/`dpitch` are stored as raw mouse counts, not
+  calibrated degrees (§7 V7). Yaw has a telemetry-only path to close it
+  (compare raw counts against real `facing` deltas from any recorded run —
+  no synthetic input needed). Pitch does not: `GetUnitPitch` was removed
+  client-side in patch 7.1, so nothing observes camera pitch at all. That
+  gap can't be closed by watching more human play; it needs a controlled
+  test.
+- **Discussion:** building any input-sending tool ahead of Phase 7
+  conflicts with D5 ("no keystroke until Phase 7") on its face. User's
+  call: build it anyway, narrowly scoped to calibration, with the
+  exception logged rather than silently bent — now PROJECT.md D8.
+- **Detection-risk question:** user specifically asked for "the smartest
+  possible solution" regarding Blizzard's anti-cheat (Warden), and whether
+  synthesizing input via a virtual device vs. real USB HID hardware
+  mattered. Checked how WoW actually runs here first (`ps aux`) rather
+  than assuming: Battle.net → Proton-GE, i.e. Wine, not a native client.
+  This matters a lot: Warden runs as Windows code *inside* the Wine
+  prefix and only ever observes what Wine's Windows-API translation
+  surfaces (raw input messages, cursor position, etc.) — it has no path
+  to Linux-level device metadata (bus type, vendor/product ID) at all. So
+  in this specific setup, a Linux `uinput` virtual device and genuine USB
+  HID hardware are indistinguishable to Warden *by construction*, not
+  just as a practical matter — real hardware would buy nothing here.
+  Recorded explicitly as a caveat: this says nothing about *behavioral*
+  detection (motion-pattern analysis), which is a separate risk that
+  matters far more for sustained live automation (Phase 7) than a few
+  seconds of offline calibration now.
+- **Built:** `scripts/calibrate_input.py` — creates a virtual mouse via
+  `evdev.UInput` (same library `input_capture.py` already depends on, used
+  in reverse), holds synthetic RMB, injects a requested `(dyaw, dpitch)`
+  count pair in small chunks at ~125Hz (not one instant jump — meant to
+  look like a real mouse's report cadence), and for yaw compares `facing`
+  telemetry before/after (shortest-path angle math, handles the 0/360
+  wrap) to compute counts-per-degree directly. Pitch has no ground truth
+  to compare against, so the tool just reports what it injected and says
+  so plainly rather than fabricating a number.
+- **Verified so far (offline only, no live game run yet):** script
+  imports and argparses cleanly; `/dev/uinput` is writable and
+  `evdev.UInput()` constructs successfully without extra setup; the
+  chunking arithmetic sums to exactly the requested total for a range of
+  positive/negative/small inputs (no integer-division drift); the
+  wrap-around angle-delta formula checked against hand-worked cases
+  crossing 0°/360° in both directions. **Not yet run against the live
+  game** — that needs the user present and focused on WoW, in a safe open
+  area, which isn't something to do unsupervised.
+
+### First live measurement, and a linearity question it raised
+- **Result:** `+1000` counts injected → facing went `313.74° → 79.09°` →
+  `+125.35°` turned (shortest-path, correctly wrapped through 0°/360°) →
+  **0.1253°/count**. Sign convention checks out (positive `REL_X` →
+  positive/clockwise turn), so the mechanism genuinely works — `uinput`
+  input is being read by WoW the same way real mouse input would be.
+- **Concern:** 125° from 1000 counts is a lot of rotation for what's
+  supposed to be "raw" input, which raises the question of whether WoW's
+  mouse acceleration setting (if enabled) is inflating the result — if so,
+  counts-per-degree wouldn't be a fixed constant at all, it'd depend on how
+  fast the counts were delivered, not just how many. The tool's injection
+  rate was hardcoded (20 counts/report @ ~125Hz), so this one run can't
+  tell fixed-ratio apart from rate-dependent.
+- **Fix:** added `--chunk-counts`/`--chunk-interval-ms` so the same total
+  count can be re-tested at very different delivery speeds — if
+  degrees/count stays ~0.1253 regardless of speed, acceleration isn't a
+  factor and the constant is trustworthy; if it changes, it is, and
+  `dyaw`/`dpitch` calibration needs to account for injection rate (or WoW's
+  mouse acceleration needs to be turned off in-game before this is usable
+  as a fixed conversion).
+- **Rate-comparison result:** same `+1000` counts, delivered as 5
+  counts/report @ 40ms (~8s total burst, vs. the original ~400ms) — facing
+  went `189.06° → 314.41°`, `+125.35°` turned, 0.1254°/count. Matches the
+  fast-burst result (0.1253°/count) essentially exactly. **Yaw calibration
+  closed:** 0.1253°/count is rate-independent, confirmed at two very
+  different injection speeds, not just asserted from one run. §7 V7 updated.
+
+### V7 fully closed: pitch uses yaw's constant, not separately measured
+- **User's call:** the policy only needs to make consistent *relative*
+  steering decisions, not recover physically exact angles, and yaw/pitch
+  mouse sensitivity feel the same in play. Rather than inventing a manual/
+  visual measurement protocol for pitch (no telemetry ground truth exists
+  for it at all — `GetUnitPitch` was removed client-side in 7.1), `dpitch`
+  just uses the same 0.1253°/count constant as `dyaw`. Revisit only if
+  replay scoring later shows the approximation doesn't hold.
+- Also noted in passing, not investigated: skyriding has a real max
+  turn-rate cap (orientation can't change instantly), so the eventual pure
+  pursuit controller's output will need to respect that regardless of its
+  closed-form objective. Logged against D3 for whenever `planning/
+  pursuit.py` actually gets built (Phase 3+) — nothing to act on now.
+
+---
+
 ## Open items carried forward
 
-- `race_time`, `ring_index`, `in_race` are still encoded as placeholder
-  zeros — no race-widget/aura source identified yet (PROJECT.md §7 is
-  silent on this; needs its own V-item).
+- `ring_index` / checkpoint progress has no known sanctioned API (§7 V9) —
+  the `C_UIWidgetManager` fill-up-frames lead is still unconfirmed.
+- `race_time` not yet tested against a real race (no live in-game
+  verification that `ReadRaceTime`'s rising/falling edge logic behaves as
+  expected — only exercised via synthetic data so far).
 - Sustained capture rate capped at ~48-53 fps on this machine regardless of
   window/monitor capture mode — a platform constraint, not yet worked around.
+- Ability source is raw keybind detection, not addon combat-log spell-cast
+  detection — accepted simplification for Phase 1, see above.
+- `game_time`/`race_time` not yet tested for WoW 12.0 Secret Values gating
+  in combat (§7 V8) — low risk (not movement-related) but unverified.
+- `run1`/`run3`/`run4` no longer load (each predates at least one schema
+  amendment) — not a bug, just stale; re-record once real data collection
+  starts and the schema has stopped moving.

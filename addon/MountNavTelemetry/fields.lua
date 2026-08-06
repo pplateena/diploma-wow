@@ -32,7 +32,8 @@ MountNavFields = {
     { name = "charges",      bits = 8,  kind = "charges" },
     { name = "flags",        bits = 8,  kind = "flags",
       flags = { "is_gliding", "can_glide", "is_flying", "is_falling", "in_race",
-                "spare1", "spare2", "spare3" } },
+                "race_starting", "spare2", "spare3" } },
     { name = "race_time",    bits = 16, scale = 0.01,        offset = 0 },        -- s, 0..655.35
     { name = "ring_index",   bits = 8,  scale = 1,           offset = 0 },
+    { name = "game_time",    bits = 32, scale = 0.001,       offset = 0 },        -- GetTime(), ms precision, ~49.7d range
 }

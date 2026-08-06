@@ -26,8 +26,10 @@ SAMPLE = {
     "is_flying": True,
     "is_falling": False,
     "in_race": True,
+    "race_starting": False,
     "race_time": 93.27,
     "ring_index": 7,
+    "game_time": 48213.117,
 }
 
 
@@ -90,8 +92,10 @@ def assert_matches_sample(result) -> None:
     assert t.charges == pytest.approx(5 + 9 / 16)
     assert t.is_gliding and t.can_glide and t.is_flying and t.in_race
     assert not t.is_falling
+    assert not t.race_starting
     assert t.race_time == pytest.approx(SAMPLE["race_time"], abs=0.005)
     assert t.ring_index == SAMPLE["ring_index"]
+    assert t.game_time == pytest.approx(SAMPLE["game_time"], abs=0.0005)
 
 
 def test_round_trip_at_origin():
@@ -103,6 +107,16 @@ def test_round_trip_offset_origin():
     img = render_strip(encode_nibbles(SAMPLE), origin=(24, 3))
     assert locate_strip(img) == (24, 3)
     assert_matches_sample(decode_strip(img))
+
+
+def test_race_starting_flag_round_trips():
+    """The countdown-phase bit (PROJECT.md §7 V9) is independent of in_race."""
+    vals = dict(SAMPLE, in_race=False, race_starting=True)
+    img = render_strip(encode_nibbles(vals))
+    result = decode_strip(img)
+    assert result is not None
+    assert result.telem.race_starting
+    assert not result.telem.in_race
 
 
 @pytest.mark.parametrize("gamma", [0.8, 1.25])

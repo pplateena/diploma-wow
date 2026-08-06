@@ -94,7 +94,11 @@ and perception rate becomes inseparable from control rate in experiments.
 Pure pursuit has a closed-form objective (bring the target to screen center with lead
 proportional to closing speed) — learning it wastes data. Momentum/charge management
 has delayed reward and awkward physics — behavioral cloning is the right tool. This
-split *is* the "hybrid planner" contribution.
+split *is* the "hybrid planner" contribution. Noted 2026-08, not investigated yet:
+skyriding has a real max turn-rate cap (orientation can't change instantly, same as any
+flight physics) — the pursuit controller's output should end up bounded by this
+regardless of the closed-form objective's raw output. Relevant when `planning/pursuit.py`
+is actually built (Phase 3+); nothing to do about it now.
 
 **D4 — Explicit safety/recovery state machine below the policy.**
 States: `VISIBLE`, `LOST` (rotate toward last known bearing), `STALLED` (no progress
@@ -111,6 +115,22 @@ in the captured frame.** Not memory reading. Not a side channel. See §3.
 
 **D7 — Everything is logged, every tick.** Ablations then cost a replay, not a
 re-record.
+
+**D8 — One narrow, logged exception to D5's "no keystroke until Phase 7": a synthetic-
+input calibration probe (`scripts/calibrate_input.py`), added 2026-08.** `dyaw`/`dpitch`
+counts-per-degree (§7 V7) has no telemetry ground truth for pitch at all (`GetUnitPitch`
+unavailable, §3.1) — there's no way to close it by observation alone, and it needs to be
+known before real recording/training starts, not discovered as a problem afterward.
+Uses `evdev`'s `uinput` to synthesize mouse movement + RMB hold, the same mechanism
+`input_capture.py` already reads from, just in reverse. Scoped strictly to this one
+calibration measurement, not a step toward building the Phase 7 actuator early — that
+still waits its turn. Detection-risk note (WoW here runs under Proton/Wine, not
+natively): Warden runs as Windows code inside the Wine prefix and only ever sees
+whatever Wine's Windows-API translation surfaces — it has no visibility into the Linux
+input layer, so a `uinput` virtual device and real USB HID hardware are indistinguishable
+to it by construction, not just in practice. This says nothing about *behavioral*
+detection (movement pattern analysis), which matters far more for sustained live
+automation (Phase 7) than for a few seconds of one-off offline calibration now.
 
 ### 2.2 Repo layout
 
@@ -242,8 +262,11 @@ before it reaches perception.
 ## 4. Frozen schemas
 
 Freeze these before writing anything else — the recorder format, the replay harness,
-and the training code all depend on them. Changing them later invalidates collected
-data.
+and the training code all depend on them. "Frozen" means changing a field invalidates
+data collected under the old shape, not that it can never change — when a real gap is
+found (see 2026-08 additions below), fix it and eat the cost while the cost is still
+small (a couple of Phase-1 smoke-test runs), rather than carry a known-bad schema into
+the real dataset. Every amendment gets logged in `docs/devlog.md` with the reasoning.
 
 ```python
 from dataclasses import dataclass
@@ -262,8 +285,10 @@ class Telemetry:
     is_flying: bool
     is_falling: bool
     in_race: bool
+    race_starting: bool    # countdown phase, before in_race goes true (added 2026-08, §7 V9)
     race_time: float
     ring_index: int
+    game_time: float       # GetTime(), the client's own clock (added 2026-08, §7 V8)
 
 @dataclass(frozen=True)
 class Frame:
@@ -297,6 +322,12 @@ class Action:
     ability: Literal["none", "surge", "ascent", "whirl", "brake"]
     source: str                    # "human" | "cv_baseline" | "pursuit_bc"
     state: str                     # VISIBLE | LOST | STALLED | DISMOUNTED | ABORT
+    mouse_left: bool                # held state, from raw input (added 2026-08)
+    mouse_right: bool               # held state - RMB gates whether WoW treats mouse
+                                     # movement as turning the character vs. only panning
+                                     # the camera, so dyaw/dpitch are ambiguous without it
+    keys_held: tuple[str, ...]      # every keyboard key currently down (added 2026-08),
+                                     # not just the 4 mapped to `ability`
 
 @dataclass(frozen=True)
 class Tick:
@@ -404,14 +435,40 @@ lock-protected read, not measured separately — negligible). See `docs/devlog.m
 
 Deliverables: `src/mountnav/schemas.py`, `src/mountnav/recorder/`, `scripts/record.py`.
 
-- [ ] Freeze the schemas in §4 exactly.
-- [ ] Episode writer: frames + per-tick table + a run manifest (course, resolution, FOV,
-      mount, addon version, git SHA).
-- [ ] Human input capture (raw keyboard/mouse deltas) written as `Action(source="human")`.
-- [ ] Frame-drop accounting: gaps in `seq` recorded explicitly, not silently interpolated.
+- [x] Freeze the schemas in §4 (`src/mountnav/schemas.py`) — amended three times,
+      2026-08-03/04, to add `Telemetry.game_time` (§7 V8), `Action.mouse_left`/
+      `mouse_right` (the mouselook-ambiguity gap), `Telemetry.race_starting` (§7 V9), and
+      `Action.keys_held` (full keyboard hold-state, not just the 4 mapped to `ability`).
+      See `docs/devlog.md`.
+- [x] Episode writer: frames (`frames.bin`, flat memmap-able shard, strip row-band
+      cropped out) + per-tick table (`ticks.jsonl`) + a run manifest (course,
+      resolution, FOV, mount, addon version, git SHA) (`src/mountnav/recorder/writer.py`).
+- [x] Human input capture (raw keyboard/mouse deltas + LMB/RMB hold state via `evdev`,
+      ability keys mapped to the semantic `Action.ability` at capture time) written as
+      `Action(source="human")` (`src/mountnav/recorder/input_capture.py`).
+- [x] Frame-drop accounting: decode failures marked with an explicit `seq = -1`
+      sentinel (never interpolated); gaps in the decoded seq stream recorded as
+      `(before, after, missed)` triples in the manifest — not silently smoothed over.
+- [x] `scripts/view_episode.py` — lightweight per-run inspector (frame/timeline/
+      telemetry/input), not the Phase 2 replay viewer; see that phase's own deliverable.
 
-**Exit criteria.** A 90 s race recorded at ≥ 30 fps sustained, with < 1% dropped ticks,
-loadable back into memory with identical values. Two runs recorded and stored.
+**Exit criteria — met 2026-08-03, against the pre-amendment schema.** Round-trip
+write/read verified byte-for-byte and tick-for-tick via synthetic data
+(`tests/test_writer.py`) and against two real runs:
+
+| run | duration | ticks | fps sustained | dropped ticks | decode failures |
+|---|---|---|---|---|---|
+| `run1` | 90.01 s | 4213 | 46.8 | 0% | 0 |
+| `run3` | 30.01 s | 1300 | 43.3 | 0% | 0 |
+
+Both comfortably clear the ≥30fps / <1% floor. See `docs/devlog.md` for the metric bug
+found and fixed along the way (`dropped_tick_fraction` initially conflated real decode
+failures with the addon's own render-frame counter racing ahead of capture — the latter
+is expected under D2, not a drop). **`run1`/`run3`/`run4` all predate at least one schema
+amendment above and no longer load via `read_episode`** (missing keys) — they were
+Phase-1 smoke-test recordings, not real training data, so each amendment's cost was
+accepted deliberately rather than chased as a regression; re-record once real data
+collection starts and the schema has stopped moving.
 
 ### Phase 2 — Replay harness and viewer
 
@@ -486,6 +543,52 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   runs skip the dialog. `mss_grab.py` (`--backend mss`) is kept for X11 machines.
   Sustained-rate numbers pending a run against the live game.
 - **V6.** Does hiding the default UI affect any of the above queries?
+- **V7.** What is the counts-per-degree mapping for `Action.dyaw`/`dpitch` at the
+  in-game mouse sensitivity setting used for recording? Currently stored as raw
+  `evdev` `REL_X`/`REL_Y` counts (`src/mountnav/recorder/input_capture.py`), not
+  calibrated degrees. `scripts/calibrate_input.py` (D8, added 2026-08) measures yaw
+  directly against `facing` telemetry ground truth; pitch has no telemetry equivalent
+  (`GetUnitPitch` was removed in 7.1 — see §3.1) so the tool can inject a known
+  `REL_Y` count but can't confirm the resulting angle itself — needs a manual/visual
+  check. Not blocking Phase 1 (raw counts round-trip fine); needed before `dyaw`/
+  `dpitch` are used as literal degrees/s anywhere downstream. **Yaw done 2026-08:**
+  `+1000` counts → `+125.35°` at the default ~125Hz/20-counts-per-report injection
+  rate, and `+125.35°` again spread over ~8s (5 counts/report @ 40ms) — same result
+  at two very different delivery speeds, so **0.1253°/count (7.98 counts/degree) is
+  a confirmed, rate-independent constant**, not an artifact of injection speed (no
+  meaningful WoW mouse acceleration in effect at this sensitivity setting). **V7
+  closed 2026-08 — pitch deliberately not separately measured** (user's call): the
+  policy only needs consistent relative deltas, not physically exact angles, and
+  yaw/pitch mouse sensitivity feel the same in practice, so `dpitch` uses the same
+  0.1253°/count constant as `dyaw` rather than chasing pitch-specific ground truth
+  that doesn't exist (`GetUnitPitch` unavailable). Revisit only if replay scoring
+  later shows this approximation doesn't hold.
+- **V8.** *Done 2026-08.* Real in-game clock, for reconstructing actual frame timing and
+  (eventually) scoring race completion speed against gold/silver/bronze thresholds —
+  `time.perf_counter()` on the recording machine measures *our* loop, not the game's.
+  Added `Telemetry.game_time = GetTime()` (addon's own client clock, ms precision, see §4)
+  so decoded ticks carry a timestamp that comes from inside the game, independent of host
+  capture jitter. Confirmed by researching community race-timer addons (Percursus,
+  SkyridingRaceTracker): they all compute elapsed race time as `GetTime() - raceStartTime`
+  themselves — there's no server-exposed race clock, `GetTime()` is exactly what "real
+  in-game time" means at the addon-API boundary. Not yet secret-value-tested in combat
+  (§3.1) — `GetTime()` isn't movement-related, unlikely to be gated, but unverified.
+- **V9.** Race timer / checkpoint (`in_race`, `race_starting`, `race_time`, `ring_index`)
+  source — *`in_race`/`race_starting`/`race_time` done 2026-08, `ring_index` still open.*
+  Initial research (inspecting `Percursus` / `SkyridingRaceTracker`'s Lua source) assumed
+  a per-race spell aura, curated per event like those addons' own quest-ID tables.
+  **Corrected empirically:** the user found the real IDs in-game and they're universal
+  across every race, not per-event — `C_UnitAuras.GetPlayerAuraBySpellID(375810)` =
+  countdown ("starting"), `...GetPlayerAuraBySpellID(369968)` = race live ("ongoing"). No
+  per-race curation needed after all; those addons' curated tables are apparently for
+  other things (map ID, personal-best currency, widget-set ID for their own HUD), not
+  core race-active detection. Implemented in `strip.lua`: `ReadRaceState()` →
+  `Telemetry.in_race`/`race_starting` (existing spare flag bits, §4 — no strip layout
+  change); `ReadRaceTime()` → `Telemetry.race_time`, `GetTime()` latched at `in_race`'s
+  rising edge and reset to 0 when it goes false (same technique those addons use, V8).
+  - **`ring_index` / checkpoint progress:** still **no known sanctioned API** — see the
+    `C_UIWidgetManager` fill-up-frames lead noted previously; unconfirmed, would need an
+    in-game diagnostic dump during a real race.
 
 ---
 

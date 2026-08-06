@@ -27,8 +27,10 @@ class Telemetry:
     is_flying: bool
     is_falling: bool
     in_race: bool
+    race_starting: bool    # countdown phase, before in_race goes true (PROJECT.md §7 V9)
     race_time: float
     ring_index: int
+    game_time: float       # GetTime(), the client's own clock (PROJECT.md §7 V8)
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,11 @@ class Action:
     ability: Literal["none", "surge", "ascent", "whirl", "brake"]
     source: str                    # "human" | "cv_baseline" | "pursuit_bc"
     state: str                     # VISIBLE | LOST | STALLED | DISMOUNTED | ABORT
+    mouse_left: bool                # LMB held at this tick (from raw host input, not the game)
+    mouse_right: bool               # RMB held - determines WoW's mouselook mode: RMB turns
+                                     # the character, LMB alone only pans the camera
+    keys_held: tuple[str, ...]      # every keyboard key currently down (evdev names), not
+                                     # just the 4 mapped to `ability` - see input_capture.py
 
 
 @dataclass(frozen=True)

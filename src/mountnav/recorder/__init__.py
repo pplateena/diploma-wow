@@ -1,0 +1,1 @@
+"""Episode recorder (PROJECT.md §6 Phase 1): frames + per-tick log + manifest."""
