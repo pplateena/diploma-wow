@@ -475,12 +475,28 @@ collection starts and the schema has stopped moving.
 Deliverables: `src/mountnav/replay/`, `src/mountnav/viewer/`, `scripts/replay.py`,
 `scripts/view.py`.
 
-- [ ] Episode reader producing `Frame` objects to the same interface as live capture.
-- [ ] Scrubbing viewer with the overlays and strip charts from §5.4.
-- [ ] Export of any frame + overlay to PNG (for figures).
+- [x] Episode reader producing `Frame` objects to the same interface as live capture —
+      `src/mountnav/replay/reader.py`'s `EpisodeReader`, 2026-08-07. Thin adapter over
+      `read_episode()`: `Tick.t_tick` *is* the capture timestamp (`record.py` sets it
+      directly from `t_capture`), so `Frame.t_capture` reconstruction is exact, not
+      approximated; decode failures (`seq == -1`, `telem is None`) pass through
+      unchanged. `scripts/view_episode.py` (Phase 1) already covers per-run inspection
+      via `read_episode()` directly and was left untouched — this reader is additive,
+      built for the Phase 3 loop, not a viewer dependency.
+- [ ] Scrubbing viewer with the overlays and strip charts from §5.4 — **deferred**:
+      overlays (predicted ring box, pursuit aim point, traversability grid) need Phase
+      3's detector/tracker output to exist first; drawing overlays for a detector that
+      doesn't exist yet is ahead of need. Revisit once Phase 3 produces something to
+      overlay, extending `view_episode.py` rather than duplicating it.
+- [ ] Export of any frame + overlay to PNG (for figures) — deferred alongside the above
+      (overlay export needs the overlays).
 
-**Exit criteria.** Can scrub a recorded run end to end, inspect any tick, and export a
-figure-quality frame.
+**Exit criteria (amended 2026-08-07).** Original: "can scrub a recorded run end to
+end, inspect any tick, and export a figure-quality frame" — already substantially met
+by Phase 1's `view_episode.py`, so re-scoped to just the piece that didn't already
+exist and that Phase 3 actually depends on: a `Frame`-producing reader satisfying the
+live-capture interface. Met by `EpisodeReader` + `tests/test_replay_reader.py`. Viewer
+overlays/export checklist items carried forward, to be picked up once Phase 3 exists.
 
 ### Phase 3 — Loop skeleton, Stage 0 perception, replay-only
 

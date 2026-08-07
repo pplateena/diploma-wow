@@ -552,6 +552,51 @@ input-vector circle.
 
 ---
 
+## Phase 2 — 2026-08-07
+
+### Scope check: Phase 2 as originally written mostly duplicated Phase 1
+- **Issue:** re-reading Phase 2's checklist ("episode reader... scrubbing
+  viewer with overlays... PNG export") against what already existed after
+  Phase 1, two of the three items were already substantially covered by
+  `scripts/view_episode.py` (scrubbing, per-tick inspection, frame display).
+  The overlay item specifically (predicted ring box, pursuit aim point,
+  traversability grid) has nothing to draw yet — Phase 3's detector/tracker
+  don't exist. Building a viewer for a detector that doesn't exist is ahead
+  of need.
+- **Decision:** narrow Phase 2 to the one item that (a) doesn't already
+  exist and (b) is a real blocker for Phase 3: an episode reader producing
+  `Frame` objects through the same interface live capture will use. Defer
+  the overlay/export viewer work until Phase 3 has something to overlay,
+  and extend `view_episode.py` then rather than build a second viewer.
+  `PROJECT.md` §6 Phase 2 amended accordingly.
+
+### `EpisodeReader` — `src/mountnav/replay/reader.py`
+- **Design:** thin adapter over `read_episode()`. Checked before writing
+  any code whether reconstructing `Frame` (`seq, t_capture, image, telem`)
+  from stored `Tick`s (`seq, t_tick, telem, ...` — no `t_capture`/`image`
+  fields; those live in the separate `frames.bin` memmap) would need any
+  approximation. It doesn't: `record.py` sets `Tick.t_tick` directly from
+  `t_capture` at grab time (`tick = Tick(seq=seq, t_tick=t_capture, ...)`),
+  and `Frame.image` and the stored memmap frames are both already
+  strip-cropped. So reconstruction is exact:
+  `Frame(seq=tick.seq, t_capture=tick.t_tick, image=frames[i], telem=tick.telem)`.
+  No new Protocol introduced — the only existing one in the codebase
+  (`capture.base.Grabber`) exists because two concrete backends (`mss`,
+  `portal`) need to satisfy it; there's only one replay reader
+  implementation, so a Protocol here would be an abstraction with no
+  second implementor yet.
+- **Result:** `tests/test_replay_reader.py` — 3 tests (frame reconstruction
+  matches source, iteration matches indexing, decode failures pass through
+  unchanged as `seq=-1`/`telem=None`, not filtered or interpolated). Full
+  suite: 13/13 passing. Hit one bug along the way: `Frame` has an
+  `image: np.ndarray` field, so its dataclass-generated `__eq__` raises
+  (`ValueError: truth value of an array... is ambiguous`) rather than
+  compare — a pre-existing property of the frozen schema, not something to
+  change; fixed the *test* to compare fields explicitly instead of relying
+  on `Frame == Frame`.
+
+---
+
 ## Open items carried forward
 
 - `ring_index` / checkpoint progress has no known sanctioned API (§7 V9) —
@@ -568,3 +613,6 @@ input-vector circle.
 - `run1`/`run3`/`run4` no longer load (each predates at least one schema
   amendment) — not a bug, just stale; re-record once real data collection
   starts and the schema has stopped moving.
+- Phase 2's scrubbing-viewer/overlay/PNG-export checklist items are
+  deferred, not done — no detector/tracker output exists yet to overlay.
+  Pick up once Phase 3 exists, extending `view_episode.py`.
