@@ -545,15 +545,33 @@ reprojection from world coordinates (ring position -> expected screen position v
 player position/facing/FOV) was considered and ruled out: it needs altitude and
 camera pitch, and both are already-documented lost telemetry (§3.1 — `UnitPosition`
 returns z=0 in the open world, `GetUnitPitch` was removed in patch 7.1, neither has
-a sanctioned replacement). **Decision: manual annotation instead.** New
-`scripts/label_frames.py` samples random frames from one or more recorded episodes
-and lets a human click the ring center (or mark "not visible"), saving incrementally
-to a JSON labels file; on a positive label it also samples the mean HSV of a small
-patch around the click, meant to directly inform `baseline_cv.py`'s
-`--hsv-lower`/`--hsv-upper` (still uncalibrated — see above). Plan: record 5 fresh
-runs from different locations, label 20-50 random frames total, then pick real HSV
-thresholds and see how the detector actually performs before deciding anything
-further (e.g. whether `min_area_px`/aspect-ratio bounds need retuning).
+a sanctioned replacement). **Decision: manual annotation instead.** `scripts/
+label_frames.py` samples random frames from one or more recorded episodes and lets
+a human mark each one.
+
+**Revised 2026-08-07 after seeing real screenshots (first labeling pass used a
+single center-click, produced unusable data):** the ring is a large, mostly
+translucent open loop — its interior is see-through (sky/terrain visible through
+the hole), and its screen size varies from near-full-screen down to ~10x10px. A
+center click samples whatever background happens to be behind the hole, not the
+ring's own gold/bronze rim — confirmed by the first 50-label pass, whose sampled
+hues spanned nearly the whole color wheel *within single episodes*, not a
+coherent color. **Switched to bounding-box labeling**, 2 clicks (opposite
+corners, not drag — live rectangle preview between them), one bbox per frame
+(or `n` for "not visible"). For partially occluded/cut-off rings, the label is
+the *full inferred extent* (best-estimate of the whole ring), not just the
+visible fragment — matches what `NavTarget`'s position/size actually represent,
+and correctly lets a detector's accuracy degrade under real occlusion rather
+than being graded against an artificially shrunk target. Color is sampled from
+the bbox's rim band (excluding a central square — the hollow interior) at the
+most-saturated pixels there, not a flat mean — meant to directly inform
+`baseline_cv.py`'s still-uncalibrated `--hsv-lower`/`--hsv-upper`. Output moved
+to `data/labels/ring_bboxes.json` (new schema: `bbox`/`hsv_estimate`, not the
+old `uv`/`mean_hsv` — the old `data/labels/ring_labels.json` point-format file
+is superseded, not migrated). `ring_center_error` (`src/mountnav/replay/
+scoring.py`) updated to consume bboxes: ground truth center is the box midpoint,
+and — new, enabled by having real box extent — apparent radius is now also
+compared (`size_error_px`), which point labels could never validate.
 
 **Exit criteria — not yet met, but closer.** `scripts/replay.py` exists, was verified
 end-to-end against a synthetic episode, and now also scores itself against the human

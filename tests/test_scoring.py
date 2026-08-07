@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 
 from mountnav.perception.baseline_cv import HsvRingDetector
 from mountnav.planning.pursuit import PurePursuit
@@ -79,18 +80,21 @@ def test_ring_center_error_computes_pixel_distance():
                              target_scale=0.0, target_visible_p=1.0, traversability=None)
     target = NavTarget(uv=(0.5, 0.0), uv_rate=(0.0, 0.0), range_proxy=1.0, confidence=1.0, age_ms=0.0)
     agent_ticks = [make_tick(0, 0.0, perception=perception, target=target)]
-    labels = [{"frame_idx": 0, "uv": [0.0, 0.0]}]  # ground truth at center, prediction at u=0.5
+    # bbox centered at (0,0), prediction at u=0.5 -> 0.5 off-center
+    labels = [{"frame_idx": 0, "bbox": [-0.1, -0.1, 0.1, 0.1]}]
 
     result = ring_center_error(agent_ticks, labels, image_size=(100, 100))
 
     assert result["n_missed"] == 0
     assert result["mean_error_px"] == 25.0  # 0.5 * (100/2)
     assert result["records"][0]["range_proxy"] == 1.0
+    # bbox is 10x10px -> gt radius sqrt(100/pi)=5.64px; predicted radius exp(target_scale=0)=1.0px
+    assert result["records"][0]["size_error_px"] == pytest.approx(1.0 - 5.6419, abs=1e-3)
 
 
 def test_ring_center_error_skips_not_visible_labels():
     agent_ticks = [make_tick(0, 0.0)]
-    labels = [{"frame_idx": 0, "uv": None}]
+    labels = [{"frame_idx": 0, "bbox": None}]
 
     result = ring_center_error(agent_ticks, labels, image_size=(100, 100))
 
@@ -100,7 +104,7 @@ def test_ring_center_error_skips_not_visible_labels():
 
 def test_ring_center_error_counts_missed_detection():
     agent_ticks = [make_tick(0, 0.0, perception=None)]  # detector found nothing
-    labels = [{"frame_idx": 0, "uv": [0.1, 0.1]}]
+    labels = [{"frame_idx": 0, "bbox": [0.0, 0.0, 0.2, 0.2]}]
 
     result = ring_center_error(agent_ticks, labels, image_size=(100, 100))
 

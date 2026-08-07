@@ -9,11 +9,15 @@ altitude and camera pitch are both already-documented lost telemetry
 (PROJECT.md §3.1: `UnitPosition` returns z=0 in the open world, `GetUnitPitch`
 was removed in patch 7.1). The practical path is manual annotation of a
 small sample (`scripts/label_frames.py`) - `ring_center_error` here consumes
-that label format directly. It does not implement the "binned by
-range_proxy" part of §5.3's wording as a fixed bucketing scheme; it returns
-per-label `(error_px, range_proxy)` records so real bin edges can be chosen
-once there's an actual error distribution to look at, rather than guessed
-at now.
+that label format directly (bounding boxes, not points: the ring is a
+translucent open loop, so a box around its full inferred extent is what
+gives real ground truth for both position and apparent size, rather than a
+center click that just samples whatever background is visible through the
+hole). It does not implement the "binned by range_proxy" part of §5.3's
+wording as a fixed bucketing scheme; it returns per-label `(error_px,
+size_error_px, range_proxy)` records so real bin edges can be chosen once
+there's an actual error distribution to look at, rather than guessed at
+now.
 """
 from __future__ import annotations
 
@@ -87,24 +91,42 @@ def ability_timing(agent_ticks: list[Tick], human_ticks: list[Tick],
 def ring_center_error(agent_ticks: list[Tick], labels: list[dict],
                        image_size: tuple[int, int]) -> dict:
     """`labels`: this episode's subset of scripts/label_frames.py's output
-    (entries with "frame_idx" and "uv", uv=None meaning "no ring visible" -
-    those are skipped, there's nothing to measure distance to)."""
+    (entries with "frame_idx" and "bbox", bbox=None meaning "no ring
+    visible" - those are skipped, there's nothing to measure distance to).
+    `bbox` is `[u0, v0, u1, v1]` in normalized coords, covering the ring's
+    full inferred extent even where partially occluded (labeling tool's
+    policy) - ground truth is the box's center and apparent radius (from
+    its area, same "log apparent radius" convention as `Perception.
+    target_scale`, so it's directly comparable to the detector's own size
+    estimate)."""
     w, h = image_size
     records = []
     for lbl in labels:
-        gt_uv = lbl["uv"]
-        if gt_uv is None:
+        bbox = lbl["bbox"]
+        if bbox is None:
             continue
+        u0, v0, u1, v1 = bbox
+        gt_center = ((u0 + u1) / 2, (v0 + v1) / 2)
+        gt_area_px = abs(u1 - u0) * (w / 2) * abs(v1 - v0) * (h / 2)
+        gt_radius_px = math.sqrt(gt_area_px / math.pi) if gt_area_px > 0 else None
+
         tick = agent_ticks[lbl["frame_idx"]]
-        pred_uv = tick.perception.target_uv if tick.perception is not None else None
+        perception = tick.perception
+        pred_uv = perception.target_uv if perception is not None else None
         range_proxy = tick.target.range_proxy if tick.target is not None else None
+
         error_px = None
+        size_error_px = None
         if pred_uv is not None:
-            dx_px = (pred_uv[0] - gt_uv[0]) * (w / 2)
-            dy_px = (pred_uv[1] - gt_uv[1]) * (h / 2)
+            dx_px = (pred_uv[0] - gt_center[0]) * (w / 2)
+            dy_px = (pred_uv[1] - gt_center[1]) * (h / 2)
             error_px = math.hypot(dx_px, dy_px)
+            if gt_radius_px is not None:
+                pred_radius_px = math.exp(perception.target_scale)
+                size_error_px = pred_radius_px - gt_radius_px
+
         records.append({"frame_idx": lbl["frame_idx"], "error_px": error_px,
-                         "range_proxy": range_proxy})
+                         "size_error_px": size_error_px, "range_proxy": range_proxy})
 
     found = [r["error_px"] for r in records if r["error_px"] is not None]
     return {

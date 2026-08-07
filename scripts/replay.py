@@ -22,7 +22,7 @@ default and must be supplied once that calibration exists.
 
     python scripts/replay.py --episode data/episodes/run5 \\
         --hsv-lower 50 100 100 --hsv-upper 70 255 255 \\
-        --labels data/labels/ring_labels.json --latency-sweep-ks 0 1 2 4 8
+        --labels data/labels/ring_bboxes.json --latency-sweep-ks 0 1 2 4 8
 """
 from __future__ import annotations
 

@@ -736,6 +736,73 @@ input-vector circle.
   calibration, and a real schema-current human run to replay/score
   against. Both wait on the 5-run recording + labeling pass.
 
+### First labeling pass revealed the point-click design was wrong
+- **User recorded 5 real episodes and labeled 50 frames** (46 positive, 4
+  "not visible") with the point-click version of `label_frames.py`.
+  Checked the sampled `mean_hsv` values before recommending any threshold
+  (numbers only, not images - see `feedback_dont-inspect-user-data`
+  memory): hue spanned nearly the whole color wheel, and critically, this
+  held **within single episodes**, not just across different courses
+  (e.g. `run1` alone: H from 30 to 119). Not consistent-color noise - a
+  real signal something was wrong with what was being sampled.
+- **User shared two real screenshots.** First confirmed the hypothesis:
+  the ring is a large, mostly translucent open loop - the interior is
+  see-through (sky/clouds visible through the hole), with an ornate
+  gold/bronze rim. A center-point click was always going to sample
+  whatever background happened to be behind the hole, not the rim itself
+  - exactly explains the incoherent hue spread. Second screenshot showed
+  the ring can also be cut off by the screen edge or occluded by
+  terrain/particle effects, and ranges from near-full-screen down to
+  ~10x10px.
+- **User's proposal, adopted:** bounding-box labeling instead of a single
+  point - gives a real region to exclude the hollow center from when
+  sampling color, and (bonus) real ground truth for apparent size, not
+  just position. Two refinements settled before building:
+  - **Interaction: 2 clicks (opposite corners), not click-drag** - user's
+    explicit preference. Added a live rectangle preview between the two
+    clicks so precision doesn't suffer from not being able to drag.
+  - **Occlusion policy: box the full inferred extent, not just the
+    visible fragment** (user's call, after I laid out the trade-off).
+    Reasoning: `NavTarget`'s position/size represent the *true* target,
+    not whatever fragment survived occlusion - a detector missing the
+    true center under real occlusion should score worse, not be graded
+    against an easier, shrunk target that happens to match only the
+    unoccluded pixels. Rings are a fixed, known shape, so extrapolating a
+    partial view is a reasonable ask of a human labeler; `n` still exists
+    for genuinely unguessable frames.
+- **Color sampling redesigned** (`_sample_rim_hsv` in `label_frames.py`):
+  excludes a central square (default 50% of the box's side length - the
+  hollow interior) from consideration, then takes the median HSV of the
+  most-saturated 10% of what's left (the rim band), rather than a flat
+  mean of a small patch. Smoke-tested against a synthetic image with three
+  distinct colors (dull-gray background, vivid-green "rim" annulus,
+  blue "sky" filling the hollow center) - correctly recovered the green
+  rim color, ignoring both the background and the center-fill color.
+- **Label schema changed:** `uv`/`mean_hsv` (point) -> `bbox`/
+  `hsv_estimate` (box, `[u0,v0,u1,v1]` normalized corners). Not
+  compatible with the old format - default output path changed to
+  `data/labels/ring_bboxes.json` so the two don't get silently mixed
+  under one filename. The old `data/labels/ring_labels.json` (50
+  point-labels) is superseded, left in place, not deleted or migrated -
+  user's call whether to keep it.
+- **`ring_center_error` (`scoring.py`) updated** to consume bboxes:
+  ground-truth center is the box midpoint; ground-truth apparent radius
+  now comes from the box's area (`sqrt(area_px / pi)`, same convention as
+  `Perception.target_scale`'s "log apparent radius"), compared against
+  the detector's own predicted radius as a new `size_error_px` field -
+  something point labels could never validate. Tests updated to match
+  (`tests/test_scoring.py`).
+- **Result:** full suite 41/41 passing. End-to-end smoke-tested
+  `scripts/replay.py --labels` against a synthetic bbox labels file
+  (built and deleted, not committed) - `size_error_px` computed
+  correctly alongside the existing position error.
+- **Lesson:** the original point-click design was a reasonable first
+  guess, but the wide, incoherent HSV spread from the first real labeling
+  pass was the tell that something was wrong *before* any detector
+  tuning was attempted on top of it - worth checking label sanity (spread
+  within a single episode, not just across episodes) before trusting
+  sampled statistics, not after building on them.
+
 ---
 
 ## Open items carried forward
@@ -763,9 +830,13 @@ input-vector circle.
   `scripts/label_frames.py` (samples HSV at each positive click), pick
   real thresholds from that, then see how the detector actually performs
   before retuning `min_area_px`/aspect-ratio bounds.
-- No real, schema-current recorded human run exists to replay
-  `scripts/replay.py` against — `run1`/`run3`/`run4` are stale (Phase 1).
-  Same 5-run recording pass above closes this too.
+- User has recorded 5 fresh episodes (reused names `run1`-`run5`,
+  replacing the old stale ones) — schema-current, should load fine via
+  `read_episode`/`EpisodeReader`, but this hasn't been verified yet.
+- 50 frames labeled with the **old point-click tool** into
+  `data/labels/ring_labels.json` — superseded by the bbox format, not
+  usable as-is. `data/labels/ring_bboxes.json` (bbox format) doesn't
+  exist yet — needs a fresh labeling pass with the rebuilt tool.
 - `ring_center_error` (`src/mountnav/replay/scoring.py`) has never run
   against real labels — only synthetic data so far. Also still open: real
   bin edges for "binned by range_proxy" (§5.3) - deliberately not guessed
