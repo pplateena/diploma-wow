@@ -1,14 +1,34 @@
 #!/usr/bin/env python3
-"""Episode inspector: browse a recorded episode's frames + telemetry + input.
+"""Episode inspector: browse a recorded episode's frames + telemetry + input,
+optionally with the HSV detector's predictions and manual ground-truth boxes
+overlaid on the frame.
 
-Not the Phase 2 replay viewer (PROJECT.md §2.2 `src/mountnav/viewer/` — the
-scrubber with predicted/ground-truth overlays and strip charts, which needs
-the replay harness and a perception model, neither of which exist yet). This
-is a lighter Phase-1-scoped tool: just look at what `scripts/record.py`
-already wrote, to sanity-check a run.
+Started as a lighter Phase-1-scoped tool (just look at what `scripts/
+record.py` wrote); the overlay support below is the part of Phase 2's
+originally-deferred replay viewer (PROJECT.md §2.2 `src/mountnav/viewer/`)
+that's now unblocked, since Phase 3's `HsvRingDetector` exists - extended
+this tool rather than duplicate it, per that phase's own deferral note.
 
 Usage:
 .venv/bin/python scripts/view_episode.py data/episodes/run1
+
+.venv/bin/python scripts/view_episode.py data/episodes/run1 \\
+    --hsv-lower 8 85 95 --hsv-upper 25 250 245 --close-kernel-px 15 \\
+    --labels data/labels/ring_bboxes.json
+    (adds the detector's live prediction, orange circle, computed once at
+    startup for every tick; and, where this episode has a manually labeled
+    ground-truth box for the current frame_idx, a green rectangle.
+    --close-kernel-px merges fragmented rim contours - a small circle
+    sitting inside the true ring, rather than covering it, is the tell
+    that a bigger kernel is worth trying)
+
+.venv/bin/python scripts/view_episode.py data/episodes/run1 \
+    --dino-centroids data/labels/dino_centroids.npz --detector-stride 15 \
+    --labels data/labels/ring_bboxes.json
+    (DinoRingDetector instead - frozen DINOv2 + nearest-centroid, see
+    src/mountnav/perception/dino_head.py. ~1s/frame on CPU, so
+    --detector-stride only runs it every Nth tick - skipped ticks just
+    show no orange circle)
 
 Controls:
   Left / Right      step one frame back / forward
@@ -40,6 +60,8 @@ both rescale to fill whatever space they're given.
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import tkinter as tk
 from pathlib import Path
 from time import perf_counter
@@ -47,13 +69,19 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+from mountnav.perception.base import Detector
+from mountnav.perception.baseline_cv import HsvRingDetector
+from mountnav.perception.dino_head import DEFAULT_REGION_THRESHOLD, DinoRingDetector, load_centroids
 from mountnav.recorder.writer import read_episode
+from mountnav.schemas import Frame
 
 _BG = "#101014"
 _FG = "#d8d8e0"
 _FG_DIM = "#7a7a88"
 _ACCENT = "#39ff6a"
 _FAIL = "#ff4040"
+_PRED_COLOR = "#ff9040"
+_GT_COLOR = "#39ff6a"
 _INIT_DISPLAY_W = 960
 _DEFAULT_SPEED = 1.0
 
@@ -93,7 +121,8 @@ def _race_state(telem) -> str:
 
 
 class EpisodeViewer:
-    def __init__(self, episode_dir: Path) -> None:
+    def __init__(self, episode_dir: Path, detector: Detector | None = None,
+                 detector_stride: int = 1, labels_path: Path | None = None) -> None:
         self.manifest, self.frames, self.ticks = read_episode(episode_dir)
         self.n = len(self.ticks)
         if self.n == 0:
@@ -109,6 +138,34 @@ class EpisodeViewer:
         self._last_action: tuple[float, float, str, bool, bool] | None = None
         self._photo = None  # keep a reference, tkinter drops it otherwise
         self._canvas_img_id: int | None = None
+        self._pred_overlay_id: int | None = None
+        self._gt_overlay_id: int | None = None
+
+        # Detector overlay: computed once upfront (not lazily per-frame) so
+        # scrubbing/playback doesn't stutter waiting on cv2 each step.
+        # detector_stride > 1 skips most ticks - DinoRingDetector costs
+        # ~1s/frame on CPU (docs/devlog.md, 2026-08-07), so a dense sweep
+        # over a multi-thousand-tick episode isn't practical to explore with.
+        self.perceptions = None
+        if detector is not None:
+            print(f"running detector over {self.n} frames (stride={detector_stride}) ...")
+            self.perceptions = [None] * self.n
+            for i, t in enumerate(self.ticks):
+                if i % detector_stride != 0:
+                    continue
+                self.perceptions[i] = detector.detect(
+                    Frame(seq=t.seq, t_capture=t.t_tick, image=self.frames[i], telem=t.telem))
+                if (i // detector_stride) % 50 == 0:
+                    print(f"  {i + 1}/{self.n}")
+
+        # Ground-truth overlay: scripts/label_frames.py output, filtered to
+        # this episode, keyed by frame_idx for O(1) lookup while scrubbing.
+        self.gt_bboxes: dict[int, list[float] | None] = {}
+        if labels_path is not None:
+            episode_str = str(Path(episode_dir))
+            for lbl in json.loads(labels_path.read_text()):
+                if lbl["episode"] == episode_str:
+                    self.gt_bboxes[lbl["frame_idx"]] = lbl["bbox"]
 
         # Playback rate: n_frames / (game_time span), a single constant delay
         # per step - not per-frame local t_tick deltas. Locally we only ever
@@ -135,11 +192,13 @@ class EpisodeViewer:
         self.root.rowconfigure(1, weight=1)
         self.root.columnconfigure(0, weight=1)
 
+        detector_note = "detector: on (orange)" if self.perceptions is not None else "detector: off"
+        gt_note = f"gt labels: {len(self.gt_bboxes)} (green)" if self.gt_bboxes else "gt labels: none"
         header_text = (
             f"{self.manifest.get('course', '?')}  |  {self.manifest.get('mount', '?')}  |  "
             f"{self.n} ticks  |  addon {self.manifest.get('addon_version', '?')}  |  "
             f"dropped {self.manifest.get('dropped_tick_fraction', 0):.2%}  |  "
-            f"{self._avg_fps:.1f} fps avg (game clock, 1x)"
+            f"{self._avg_fps:.1f} fps avg (game clock, 1x)  |  {detector_note}  |  {gt_note}"
         )
         tk.Label(self.root, text=header_text, font=("monospace", 10), fg=_FG_DIM, bg=_BG,
                  anchor="w", padx=8, pady=4).grid(row=0, column=0, sticky="ew")
@@ -304,6 +363,45 @@ class EpisodeViewer:
             self.canvas.itemconfig(self._canvas_img_id, image=self._photo)
             self.canvas.coords(self._canvas_img_id, ox, oy)
 
+        self._draw_overlays(ox, oy, scale, self.frames.shape[2], self.frames.shape[1])
+
+    def _draw_overlays(self, ox: float, oy: float, scale: float, w: int, h: int) -> None:
+        """Predicted detection (orange circle, from --hsv-lower/--hsv-upper)
+        and manual ground truth (green box, from --labels), in original-image
+        normalized uv converted through the same scale/offset as the frame
+        image itself. Items are hidden rather than deleted when absent for
+        this tick, same reuse-not-recreate reasoning as the frame image."""
+        perception = self.perceptions[self.idx] if self.perceptions is not None else None
+        if perception is not None and perception.target_uv is not None:
+            u, v = perception.target_uv
+            px, py = u * (w / 2) + w / 2, v * (h / 2) + h / 2
+            r_px = math.exp(perception.target_scale)
+            cx, cy, r = px * scale + ox, py * scale + oy, r_px * scale
+            coords = (cx - r, cy - r, cx + r, cy + r)
+            if self._pred_overlay_id is None:
+                self._pred_overlay_id = self.canvas.create_oval(*coords, outline=_PRED_COLOR,
+                                                                  width=2)
+            else:
+                self.canvas.coords(self._pred_overlay_id, *coords)
+                self.canvas.itemconfig(self._pred_overlay_id, state="normal")
+        elif self._pred_overlay_id is not None:
+            self.canvas.itemconfig(self._pred_overlay_id, state="hidden")
+
+        gt_bbox = self.gt_bboxes.get(self.idx)
+        if gt_bbox is not None:
+            u0, v0, u1, v1 = gt_bbox
+            x0, y0 = u0 * (w / 2) + w / 2, v0 * (h / 2) + h / 2
+            x1, y1 = u1 * (w / 2) + w / 2, v1 * (h / 2) + h / 2
+            coords = (x0 * scale + ox, y0 * scale + oy, x1 * scale + ox, y1 * scale + oy)
+            if self._gt_overlay_id is None:
+                self._gt_overlay_id = self.canvas.create_rectangle(*coords, outline=_GT_COLOR,
+                                                                     width=2)
+            else:
+                self.canvas.coords(self._gt_overlay_id, *coords)
+                self.canvas.itemconfig(self._gt_overlay_id, state="normal")
+        elif self._gt_overlay_id is not None:
+            self.canvas.itemconfig(self._gt_overlay_id, state="hidden")
+
     def _render_telem(self, tick) -> None:
         t = tick.telem
         if t is None:
@@ -422,8 +520,42 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("episode_dir", type=Path)
+    ap.add_argument("--hsv-lower", type=int, nargs=3, default=None, metavar=("H", "S", "V"))
+    ap.add_argument("--hsv-upper", type=int, nargs=3, default=None, metavar=("H", "S", "V"))
+    ap.add_argument("--labels", type=Path, default=None,
+                     help="scripts/label_frames.py output, for the ground-truth overlay")
+    ap.add_argument("--close-kernel-px", type=int, default=0,
+                     help="morphological close kernel size - bridges gaps between fragmented "
+                          "rim contours before picking the largest one (0 = disabled)")
+    ap.add_argument("--min-circularity", type=float, default=0.0,
+                     help="reject color-plausible blobs that aren't circular enough "
+                          "(1.0 = perfect circle, 0.0 = disabled)")
+    ap.add_argument("--dino-centroids", type=Path, default=None,
+                     help="scripts/fit_dino_centroids.py output - uses DinoRingDetector instead")
+    ap.add_argument("--dino-score-threshold", type=float, default=0.0,
+                     help="DinoRingDetector: min (sim_pos - sim_neg) to report a detection")
+    ap.add_argument("--dino-region-threshold", type=float, default=DEFAULT_REGION_THRESHOLD,
+                     help="DinoRingDetector: separate, usually stricter threshold for which "
+                          "neighboring patches join the detected region (size estimate) - "
+                          f"default {DEFAULT_REGION_THRESHOLD} from a real sweep against run1's "
+                          "labels (docs/devlog.md, 2026-08-08)")
+    ap.add_argument("--detector-stride", type=int, default=1,
+                     help="run the detector every Nth tick only - DinoRingDetector needs this "
+                          "on anything but a short episode")
     args = ap.parse_args()
-    EpisodeViewer(args.episode_dir).run()
+
+    detector = None
+    if args.dino_centroids is not None:
+        positive_centroid, negative_centroid = load_centroids(args.dino_centroids)
+        detector = DinoRingDetector(positive_centroid, negative_centroid,
+                                     score_threshold=args.dino_score_threshold,
+                                     region_threshold=args.dino_region_threshold)
+    elif args.hsv_lower and args.hsv_upper:
+        detector = HsvRingDetector(tuple(args.hsv_lower), tuple(args.hsv_upper),
+                                    close_kernel_px=args.close_kernel_px,
+                                    min_circularity=args.min_circularity)
+
+    EpisodeViewer(args.episode_dir, detector, args.detector_stride, args.labels).run()
 
 
 if __name__ == "__main__":

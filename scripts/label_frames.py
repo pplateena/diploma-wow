@@ -30,7 +30,7 @@ Usage:
     default data/episodes/ - episodes that fail to load, e.g. schema-stale ones
     like old run1/run3/run4, are skipped with a warning, not fatal)
 
-.venv/bin/python scripts/label_frames.py data/episodes/run5 data/episodes/run6 \\
+.venv/bin/python scripts/label_frames.py data/episodes/run1 \
     --n 30 --out data/labels/ring_bboxes.json
     (or name specific episode dirs explicitly instead)
 

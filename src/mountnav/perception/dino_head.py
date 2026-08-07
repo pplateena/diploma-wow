@@ -1,0 +1,223 @@
+"""Frozen DINOv2 + nearest-centroid ring detector (PROJECT.md Phase 5,
+compressed - see docs/devlog.md 2026-08-07: classical CV (`baseline_cv.py`)
+hit a real ceiling, the DINOv2 domain-gap sanity check passed, this is the
+first real detector built on top of that).
+
+No training loop (yet) - a positive/negative centroid, fit once from the
+manually-labeled gold crops (`scripts/fit_dino_centroids.py`), is the
+simplest possible classifier over frozen features and directly reuses the
+sanity check's validated approach, extended from "classify a given crop"
+to "localize within a whole frame" via DINOv2's native patch grid (one
+forward pass per frame, not a sliding window).
+
+The image processor's default center-crop (resize shortest side to 256,
+crop to 224x224) would silently discard most of a ~1.79-aspect gameplay
+frame's width - checked this empirically before using it (a naive
+center-crop badly clips a wide frame, missing off-center rings entirely).
+`do_center_crop=False` with an explicit non-square `size` avoids that;
+measured cost is not meaningfully higher than the (badly-cropped) default
+at this scale, so there's no real tradeoff to make.
+
+Measured CPU cost: ~0.9-1.1s/frame regardless of grid resolution tested
+(256-720 patch tokens) on this machine - DINOv2-small forward inference is
+the bottleneck, not preprocessing or grid size. GPU (this machine has an
+RTX 3070) measured at ~10ms/frame for the same config - ~90-100x faster,
+checked empirically (docs/devlog.md, 2026-08-08) before relying on it, not
+assumed. `DinoRingDetector`/`fit_dino_centroids.py` auto-select CUDA when
+`torch.cuda.is_available()`, falling back to CPU otherwise - callers doing
+a dense full-episode sweep on CPU should still subsample (see
+--detector-stride in scripts/view_episode.py / scripts/replay.py); on GPU
+it's rarely necessary.
+"""
+from __future__ import annotations
+
+import math
+from time import perf_counter
+
+import numpy as np
+import torch
+from PIL import Image
+from transformers import AutoImageProcessor, AutoModel
+
+from mountnav.schemas import Frame, Perception
+
+MODEL_NAME = "facebook/dinov2-small"
+PATCH_SIZE_PX = 14
+DEFAULT_GRID_TARGET = (252, 448)  # (height, width), both multiples of 14; ~1.78 aspect
+# Empirically swept against 32 real gold labels on run1 (docs/devlog.md,
+# 2026-08-08): a clean minimum in both position and size error around
+# 0.15-0.2, degrading on both sides (looser bleeds into background,
+# stricter starts excluding real rim patches). One episode's worth of
+# labels, not a fully validated global optimum - revisit with more data.
+DEFAULT_REGION_THRESHOLD = 0.2
+
+
+def default_device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.linalg.norm(v)
+
+
+def extract_patch_grid(model, processor, image: np.ndarray,
+                        grid_target: tuple[int, int] = DEFAULT_GRID_TARGET
+                        ) -> tuple[np.ndarray, int, int]:
+    """One forward pass -> (patch_embeddings[N, dim], grid_h, grid_w). No
+    crop: the whole frame is resized (aspect-distorted slightly) to
+    grid_target, so grid cell (gy, gx) maps linearly back to the original
+    image with no offset to account for. Runs on whatever device `model`
+    is already on (`model.to("cuda")` beforehand to use the GPU)."""
+    device = next(model.parameters()).device
+    h_target, w_target = grid_target
+    pil = Image.fromarray(image)
+    inputs = processor(images=pil, do_resize=True, do_center_crop=False,
+                        size={"height": h_target, "width": w_target}, return_tensors="pt")
+    inputs = {k: v.to(device) for k, v in inputs.items()}
+    with torch.no_grad():
+        out = model(**inputs)
+    patches = out.last_hidden_state[0, 1:, :].cpu().numpy()  # drop the CLS token
+    gh, gw = h_target // PATCH_SIZE_PX, w_target // PATCH_SIZE_PX
+    assert patches.shape[0] == gh * gw, f"{patches.shape[0]} patches != {gh}x{gw} grid"
+    return patches, gh, gw
+
+
+def _connected_component(score_grid: np.ndarray, seed_gy: int, seed_gx: int,
+                          min_score: float) -> set[tuple[int, int]]:
+    """4-connected flood fill from the seed patch across every neighbor
+    that also scores >= min_score. A ring's rim forms an unbroken loop in
+    the patch grid, so filling along it reaches every side of the ring
+    without ever having to cross the (dissimilar-looking) hollow interior -
+    connectivity alone doesn't cause the "can't see across the middle"
+    problem; using patch *count* as a size proxy was the actual bug (a
+    thin rim has a small filled area but spans the full diameter)."""
+    gh, gw = score_grid.shape
+    visited = {(seed_gy, seed_gx)}
+    queue = [(seed_gy, seed_gx)]
+    while queue:
+        gy, gx = queue.pop()
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            ny, nx = gy + dy, gx + dx
+            if 0 <= ny < gh and 0 <= nx < gw and (ny, nx) not in visited \
+                    and score_grid[ny, nx] >= min_score:
+                visited.add((ny, nx))
+                queue.append((ny, nx))
+    return visited
+
+
+def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
+                   positive_centroid: np.ndarray, negative_centroid: np.ndarray,
+                   score_threshold: float, region_threshold: float | None = None
+                   ) -> tuple[tuple[float, float] | None, float, float]:
+    """Pure scoring/localization logic, no model involved - the part that's
+    actually worth unit testing without paying for real DINOv2 inference.
+    Returns (target_uv, target_scale, target_visible_p).
+
+    `region_threshold` (defaults to `score_threshold`) is the *separate*
+    bar a neighboring patch must clear to join the flood-filled region
+    around the best patch - kept distinct from `score_threshold` (which
+    only decides "is anything here at all") because the two want
+    different values in practice: `score_threshold` loose enough to not
+    miss a faint ring, `region_threshold` strict enough that the fill
+    doesn't bleed into similar-looking background past the rim's true
+    edge (reported live, 2026-08-08 - the fill was "overflowing outward").
+    """
+    if region_threshold is None:
+        region_threshold = score_threshold
+
+    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
+    sim_pos = norm @ positive_centroid
+    sim_neg = norm @ negative_centroid
+    score = sim_pos - sim_neg
+    best_idx = int(np.argmax(score))
+    best_score = float(score[best_idx])
+
+    if best_score < score_threshold:
+        return None, 0.0, 0.0
+
+    gy, gx = divmod(best_idx, gw)
+    component = _connected_component(score.reshape(gh, gw), gy, gx, region_threshold)
+    rows = [p[0] for p in component]
+    cols = [p[1] for p in component]
+
+    # Position: centroid of the whole detected region, not just the single
+    # best-scoring patch - a lone patch sits wherever on the rim happened
+    # to score highest, not at the ring's actual center (reported live,
+    # 2026-08-08 - predictions were "firing close to rim edge").
+    center_gy = sum(rows) / len(rows)
+    center_gx = sum(cols) / len(cols)
+    u = ((center_gx + 0.5) / gw) * 2 - 1
+    v = ((center_gy + 0.5) / gh) * 2 - 1
+
+    # Size: bounding-box extent of the region, not its patch count/area -
+    # a thin rim loop has a small filled area but spans the full ring
+    # diameter; extent is the property that actually matches how ground
+    # truth bboxes (label_frames.py) and HsvRingDetector define "size".
+    extent_gy = max(rows) - min(rows) + 1
+    extent_gx = max(cols) - min(cols) + 1
+    cell_w, cell_h = w / gw, h / gh
+    area_px = (extent_gx * cell_w) * (extent_gy * cell_h)
+    apparent_radius_px = math.sqrt(area_px / math.pi)
+    target_scale = math.log(max(apparent_radius_px, 1.0))
+    # squash the raw similarity-gap score into (0,1], centered on the threshold
+    target_visible_p = float(1.0 / (1.0 + math.exp(-10.0 * (best_score - score_threshold))))
+    return (u, v), target_scale, target_visible_p
+
+
+def classify_patches_by_bbox(bbox_px: tuple[float, float, float, float], gh: int, gw: int,
+                              w: int, h: int, margin_frac: float = 0.15
+                              ) -> tuple[list[int], list[int]]:
+    """Which grid-cell centers fall inside a pixel bbox (positive) vs.
+    clearly outside it with a margin buffer (negative). Cells in the
+    buffer zone - near the bbox edge, ambiguous whether they're rim or
+    background - count as neither. Used by scripts/fit_dino_centroids.py
+    to turn a manual bbox label into positive/negative patch samples."""
+    x0, y0, x1, y1 = bbox_px
+    bw, bh = x1 - x0, y1 - y0
+    mx, my = bw * margin_frac, bh * margin_frac
+    ex0, ey0, ex1, ey1 = x0 - mx, y0 - my, x1 + mx, y1 + my
+
+    cell_w, cell_h = w / gw, h / gh
+    positive, negative = [], []
+    for idx in range(gh * gw):
+        gy, gx = divmod(idx, gw)
+        cx, cy = (gx + 0.5) * cell_w, (gy + 0.5) * cell_h
+        if x0 <= cx <= x1 and y0 <= cy <= y1:
+            positive.append(idx)
+        elif not (ex0 <= cx <= ex1 and ey0 <= cy <= ey1):
+            negative.append(idx)
+    return positive, negative
+
+
+class DinoRingDetector:
+    def __init__(self, positive_centroid: np.ndarray, negative_centroid: np.ndarray,
+                 score_threshold: float = 0.0, region_threshold: float = DEFAULT_REGION_THRESHOLD,
+                 model_name: str = MODEL_NAME, grid_target: tuple[int, int] = DEFAULT_GRID_TARGET,
+                 device: str | None = None) -> None:
+        self.positive_centroid = _unit(positive_centroid)
+        self.negative_centroid = _unit(negative_centroid)
+        self.score_threshold = score_threshold
+        self.region_threshold = region_threshold
+        self.grid_target = grid_target
+        self.device = device or default_device()
+        self.processor = AutoImageProcessor.from_pretrained(model_name)
+        self.model = AutoModel.from_pretrained(model_name).to(self.device)
+        self.model.eval()
+
+    def detect(self, frame: Frame) -> Perception:
+        t_start = perf_counter()
+        h, w = frame.image.shape[:2]
+        patches, gh, gw = extract_patch_grid(self.model, self.processor, frame.image,
+                                              self.grid_target)
+        target_uv, target_scale, target_visible_p = score_patches(
+            patches, gh, gw, w, h, self.positive_centroid, self.negative_centroid,
+            self.score_threshold, self.region_threshold)
+        latency_ms = (perf_counter() - t_start) * 1000.0
+        return Perception(seq=frame.seq, t_infer_end=perf_counter(), latency_ms=latency_ms,
+                           target_uv=target_uv, target_scale=target_scale,
+                           target_visible_p=target_visible_p, traversability=None)
+
+
+def load_centroids(path) -> tuple[np.ndarray, np.ndarray]:
+    data = np.load(path)
+    return data["positive_centroid"], data["negative_centroid"]

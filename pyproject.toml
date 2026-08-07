@@ -11,10 +11,14 @@ dependencies = [
     "numpy>=1.26",
     "mss>=9",
     "evdev>=1.6",
+    "opencv-python-headless>=4.8",
+    "torch>=2.0",
+    "torchvision>=0.15",
+    "transformers>=4.37",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pillow", "opencv-python-headless"]
+dev = ["pytest", "pillow"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

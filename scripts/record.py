@@ -48,7 +48,12 @@ def _git_sha() -> str:
     except (subprocess.CalledProcessError, FileNotFoundError):
         return "unknown"
 
-# .venv/bin/python scripts/record.py --course Sundapple_Copse_Circuit --mount Bronze_courier --fov 90 --seconds 45 --out data/episodes/run4
+# .venv/bin/python scripts/record.py --course sundapple_copse_circuit_advanced --mount Bronze_courier --fov 90 --seconds 60 --out data/episodes/run1
+# .venv/bin/python scripts/record.py --course wild_preserve_stalom_advanced --mount Bronze_courier --fov 90 --seconds 60 --out data/episodes/run2
+# .venv/bin/python scripts/record.py --course wingrest_roundabout_advanced --mount Bronze_courier --fov 90 --seconds 60 --out data/episodes/run3
+# .venv/bin/python scripts/record.py --course caverns_criss_cross_advanced --mount Bronze_courier --fov 90 --seconds 60 --out data/episodes/run4
+# .venv/bin/python scripts/record.py --course frostland_flyover_advanced --mount Bronze_courier --fov 90 --seconds 60 --out data/episodes/run5
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

@@ -805,6 +805,315 @@ input-vector circle.
 
 ---
 
+## Classical CV ceiling reached, DINOv2 sanity check - 2026-08-07
+
+### Gold vs. blue distinction found: two ring types, not detector confusion
+- **User's key insight:** gold = current checkpoint, blue = next checkpoint
+  (only accessible after reaching current). This reframed the earlier
+  "two incoherent HSV clusters" finding from the first labeling pass
+  entirely - it wasn't detector noise or label imprecision, it was two
+  legitimately different, differently-colored targets, and the original
+  labeling task never distinguished between them.
+- Retroactively classified existing labels by hue (`H<40` = gold) rather
+  than relabeling from scratch. Across the full labeled set (98 labels by
+  the end of this): 20 gold, 70 blue, 8 not-visible - gold is genuinely
+  rare (~12-20% of positive sightings), consistent across every episode,
+  not sampling luck for any single one. `run3`/`run4` had **zero** gold
+  labels even after a second labeling pass - flagged as worth watching,
+  not yet explained.
+
+### `view_episode.py` gained detector-prediction + ground-truth overlays
+- Extended (not duplicated) with `--hsv-lower/--hsv-upper` (runs the
+  detector once upfront over every tick, orange circle) and `--labels`
+  (green box, wherever this episode has a manually labeled frame_idx) -
+  the part of Phase 2's originally-deferred viewer that's now unblocked
+  since a real detector exists. Also added the same `--close-kernel-px`/
+  `--min-circularity` knobs to `scripts/replay.py` for the numeric side.
+
+### Two detector improvements tried, both real, tested first on synthetic shapes
+- **Fragmented rim → merged via morphological close.** User's live
+  testing found small orange (predicted) circles sitting *inside* the
+  true ring rather than covering it - position roughly right, size badly
+  undersized. Cause: a color mask that only catches part of a real,
+  gradient/unevenly-lit rim produces several small disjoint contour
+  fragments, and "pick the largest" grabs one fragment, not the whole
+  ring. `close_kernel_px` (morphological close before `findContours`)
+  bridges gaps up to about that many px, merging fragments back into one
+  contour. Small synthetic test first (arced rim with 15° gaps): with
+  `close_kernel_px=9`, position error went from noticeably-off to
+  matching the true center almost exactly, apparent radius from ~12px to
+  ~65px (true outer radius ~66px) - confirmed with a real pytest test
+  (`test_close_kernel_merges_fragments_into_full_ring`), default 0 (off).
+- **Circularity, on top of area/aspect plausibility.** User's report after
+  trying gold thresholds live: "color can happen anywhere" - true. Aspect
+  ratio is a weak shape filter (a square and a star can both have
+  aspect~1.0); circularity (`4*pi*area/perimeter^2`, 1.0 for a perfect
+  circle) is a real geometric check those can't fake. Synthetic test
+  first: true circle scored 0.887, a same-aspect-ratio star-shaped blob
+  scored 0.372 - clean separation. Added `min_circularity` (default 0,
+  off), tested (`test_circularity_rejects_larger_non_circular_blob...`).
+
+### Verdict: classical CV hit a real ceiling - user's call, backed by evidence
+- **User's assessment after trying gold thresholds + both improvements
+  live:** "too much possible collisions, impossible to pre-calculate
+  upper/lower, impossible to predict circularity... current approach is
+  dead." Correct call, not a setback - PROJECT.md's own D1 rationale
+  already predicted classical CV wouldn't generalize across a full 3D
+  scene's lighting/occlusion/background variety; this is now a real,
+  citable empirical finding, not just an assumption. Nothing built this
+  phase is wasted - the loop/tracker/pursuit/scoring machinery is
+  detector-agnostic, wired against `detect(frame) -> Perception`.
+- **Decision:** skip Phase 4 (auto-labeling from the CV detector) as
+  originally scoped - an unreliable detector would poison a pseudo-labeled
+  training set. Go from manually-labeled data straight into a compressed
+  Phase 5 (frozen backbone + small trained head) instead. Classical CV
+  isn't fully closed off - user's explicit framing: worth reconsidering
+  *after* a trained head exists, e.g. to help auto-label at scale once
+  there's something more reliable to bootstrap from. Minimap considered
+  and explicitly rejected by the user: 2D, no landscape information,
+  irrelevant for open-space navigation - not the same situation as the
+  earlier docs/ideas.md note assumed.
+
+### DINOv2 domain-gap sanity check - de-risked before building anything
+- **Why now, not after building a training pipeline:** flagged as a real
+  risk back when Phase 3 started - DINOv2 was pretrained on natural
+  photos, and nothing guaranteed its frozen features would be informative
+  on WoW's stylized rendering. Cheap to check, expensive to discover late.
+- **Built `scripts/dinov2_sanity_check.py`:** 20 gold-labeled positive
+  crops (bbox + 20% context margin) vs. matched-size random
+  non-overlapping negative crops from the same frames, frozen
+  `facebook/dinov2-small` (CPU, no fine-tuning) CLS embeddings,
+  leave-one-out 1-NN classification + within/cross-class cosine
+  similarity. Installed `torch`/`torchvision`/`transformers` ad hoc into
+  `.venv` for this - not yet in `pyproject.toml` (mid-edit by the user
+  this session, left alone; add for real if this direction is adopted).
+- **Result: 90-95% leave-one-out 1-NN accuracy across 4 random seeds**
+  (chance ~50% with a balanced 20/20 set), consistent within-class vs.
+  cross-class cosine similarity gap (~0.12-0.16 across all seeds). Frozen
+  DINOv2 features are genuinely informative on this game's rendering -
+  the domain-gap risk is not a blocker. Caveat: n=40 is small, this is a
+  sanity check clearing the "worth building a pipeline around this" bar,
+  not a validated benchmark result.
+- **Next, not yet started:** an actual small trained head (linear/MLP) on
+  frozen DINOv2 features, using the growing manually-labeled set as
+  training data directly - no auto-labeling step. More gold labels likely
+  still needed (n=20 is thin for real training, even for a shallow head).
+
+## `DinoRingDetector` - first real detector on frozen DINOv2 - 2026-08-08
+
+### `pyproject.toml`: user handed over control mid-session
+- User: "you can edit toml, forget about my changes" - dropped the earlier
+  hands-off constraint. Moved `opencv-python-headless` from `dev` to core
+  deps (flagged as wrong back on 2026-08-07, `baseline_cv.py`/
+  `label_frames.py` are runtime code, not dev tools) and added
+  `torch`/`torchvision`/`transformers` as real core deps (were ad hoc in
+  `.venv` only, for the sanity check). `pip check`: no broken requirements.
+
+### Why not a sliding-window / cropped approach: the processor's default center-crop badly clips a wide frame
+- **Checked before building anything:** `AutoImageProcessor`'s default
+  behavior (resize shortest edge to 256, center-crop to 224x224) would
+  discard most of a ~1.79-aspect gameplay frame's width (resize gives
+  ~468x256, crop keeps only the central 224 - well under half). Would
+  silently miss any off-center ring. Fixed with `do_center_crop=False` +
+  explicit non-square `size` (252x448, multiples of 14, ~1.78 aspect) -
+  the whole frame gets one forward pass, patch grid maps back to original
+  pixel coordinates with no crop offset to account for.
+- **CPU timing, measured before committing to an approach:** ~0.9-1.1s per
+  forward pass, essentially flat across every grid size tried (256 to 720
+  patch tokens) - the bottleneck is fixed model-forward cost on this CPU,
+  not resolution. So the wider, uncropped grid costs nothing extra over
+  the (badly-cropped) default - no real tradeoff to make, just use it.
+  Consequence: a dense per-tick sweep over a multi-thousand-frame episode
+  would take ~30-45 minutes. Added `--detector-stride` (run the detector
+  every Nth tick only; the tracker already extrapolates through gaps) to
+  both `scripts/replay.py` and `scripts/view_episode.py`.
+
+### `src/mountnav/perception/dino_head.py` - nearest-centroid, no training loop
+- **Design:** extends the sanity check's validated approach (crop
+  classification via cosine similarity to a positive/negative centroid)
+  from "classify a given crop" to "localize within a whole frame," using
+  DINOv2's native patch grid instead of a sliding window - one forward
+  pass per frame, not many. `score_patches` (pure, no model) picks the
+  patch with the highest `sim_pos - sim_neg`, converts its grid position
+  to normalized `uv`. No training loop, no gradient descent - literally
+  averaging embeddings, the simplest possible classifier over frozen
+  features, same spirit as the sanity check.
+- **`src/mountnav/perception/base.py` added:** a `Detector` Protocol,
+  mirroring `capture.base.Grabber`/`actuation.base.Actuator` - now
+  genuinely justified since there are two real detector implementations
+  sharing the same interface (`baseline_cv.py` reasoned explicitly, back
+  when it was the only one, that a Protocol wasn't worth it yet).
+- **Known gap, not fixed:** `target_scale` is set from a single grid
+  cell's size, not a real extent estimate (no equivalent of the HSV
+  detector's contour-area-based size) - `size_error_px` in the results
+  below is consistently, substantially negative (predicted radius too
+  small) because of this, not because DINOv2's localization is bad.
+
+### `scripts/fit_dino_centroids.py` - centroids fit from real gold labels
+- For each of the 20 gold-labeled frames: one forward pass (same grid
+  config the detector uses - consistency matters for nearest-centroid),
+  classify grid patches as positive (center inside the labeled bbox) or
+  negative (clearly outside it, margin buffer excluded as ambiguous) via
+  new `classify_patches_by_bbox`, accumulate, average. **Result: 164
+  positive / 11,267 negative patch embeddings -> `data/labels/
+  dino_centroids.npz`.**
+
+### Caught a real measurement bug before trusting the first result
+- First `scripts/replay.py --dino-centroids ... --detector-stride 15` run
+  against `run5` (2798 ticks, 42 labels) came back with `n_missed: 32/35`
+  positive labels - looked like DINO barely worked at all. **Root cause:
+  `--detector-stride 15` was skipping the detector on most of the exact
+  ticks the labels were scoring against** - a labeled frame_idx landing on
+  a skipped tick reports `error_px: None` regardless of how good the
+  detector actually is there. Not a detector failure, a scoring bug.
+- **Fix:** `run_replay` gained `always_run_on: set[int]` - forces a real
+  detection on specific tick indices regardless of stride.
+  `scripts/replay.py` now loads `--labels` *before* calling `run_replay`
+  and passes every labeled frame_idx for this episode through
+  `always_run_on`, so scoring never silently skips the exact frames it's
+  measuring. Re-ran after the fix.
+- **Lesson, same shape as the labeling-tool lesson above:** check whether
+  a bad number reflects the thing being measured or the measurement
+  itself, before drawing a conclusion from it - the first `n_missed: 32/35`
+  would have read as "DINO doesn't work," which was simply false.
+
+### First real result: median 92px position error, zero training
+- **`run5`, 35 gold labels, `--detector-stride 15`, `always_run_on` fix
+  applied:** mean error 117.0px, **median 92.1px**, 19/35 (54%) under
+  100px, one outlier at 811px. `n_missed: 0` - a detection was produced
+  for every single labeled frame (the earlier classical-CV result missed
+  7/10 and, when it did detect something, averaged 666px error on a
+  *different* HSV range - not a clean apples-to-apples number, but
+  directionally: nearest-centroid DINOv2 with zero gradient-descent
+  training is already clearly ahead of the tuned classical detector's best
+  attempt).
+- **Not yet run on `run1`/`run2`** (also have gold labels) or with a
+  denser stride - `run5` alone, one pass, is a first look, not a
+  validated result.
+
+## GPU support + real size estimation - 2026-08-08
+
+### User tested run1 live: "predictions almost never capture full size, almost always fire close to rim(edge), consistently precise"
+- Matches the known gap flagged in `dino_head.py`'s docstring
+  (`target_scale` was a fixed one-grid-cell floor, not a real extent) -
+  and independently confirms the nearest-centroid *position* signal is
+  good even before any fix: the best-scoring patch reliably lands on the
+  rim itself, not on background or the hollow interior.
+
+### GPU: measured, not assumed - ~90-100x faster
+- This machine has an RTX 3070 (checked via `nvidia-smi`/`lspci`, wasn't
+  obvious from context alone). The `torch` installed earlier was the
+  CPU-only build. Reinstalled with CUDA support (`torch==2.13.0+cu130`,
+  `torch.cuda.is_available()` now `True`), benchmarked the exact same
+  workload (252x448 grid, no-crop) before touching the detector: **~10ms/
+  frame on GPU vs ~900-1100ms/frame on CPU, steady-state, 20-call
+  average.** `DinoRingDetector`/`fit_dino_centroids.py` now auto-select
+  CUDA via `default_device()`, falling back to CPU. Re-fit centroids in
+  6.4s (previously ~20s+). Ran a **dense** (`--detector-stride 1`) full
+  pass over `run1` (2348 ticks) in 1m51s wall-clock - would have been
+  ~35-40 minutes on CPU.
+- `dinov2_sanity_check.py` left CPU-only (unchanged) - not a bottleneck at
+  n=40 crops, not worth the churn.
+
+### Real size estimation: connected-region flood fill, not a fixed floor
+- **Fix:** `_connected_extent` flood-fills from the best-scoring patch
+  across every 4-connected neighbor that also scores >= `score_threshold`
+  - the same boundary already used for "is anything here at all" now also
+  decides which patches belong to the same detected blob. Patch count ->
+  area (same `sqrt(area/pi)` convention as `HsvRingDetector`/label bboxes)
+  -> real `target_scale`, not `0.5 * one grid cell`. Tested first
+  (`test_target_scale_reflects_connected_extent_not_one_patch`): a 2x2
+  connected block correctly produces a larger apparent radius than a
+  single patch, exact expected values checked.
+- **Real-data result, `run1` dense, 32 labels, before -> after:**
+  `size_error_px` was consistently very negative (predicted radius far
+  too small, e.g. -20 to -250px) -> now mostly positive (mean |error|
+  ~81px, now often *too large*). **Bias flipped, magnitude didn't
+  meaningfully shrink.** Honest read: the mechanism is now real (no longer
+  a nonsensical fixed floor), but reusing the same threshold for
+  visibility *and* region growth is too permissive for the growth step -
+  patches that are "ring-ish enough to say something's there" aren't all
+  "confidently rim material," so the flood fill overshoots. `error_px`
+  (position) is untouched by this change and remains the trustworthy
+  number.
+- **Not done:** a separate, stricter `region_threshold` for the flood
+  fill vs. the visibility decision - the obvious next tuning knob, not
+  built yet (didn't want to guess at a value without more real data to
+  check it against).
+
+## Region-growth fix: bbox extent not patch count, centroid not single patch - 2026-08-08
+
+### User tested run1 again, live screenshot: predicted circle overflows the true ring outward, not inward
+- Correctly diagnosed by the user as more than a threshold-tuning problem.
+  Root cause, on inspection: `_connected_extent` returned *patch count*
+  (the filled region's area) as the size proxy. A thin rim loop has a
+  *small* filled area but *spans the full ring diameter* - area and
+  extent are different properties, and using area was simply the wrong
+  measurement, not a tuning issue. The "outward not inward" asymmetry
+  follows naturally: the hollow interior doesn't look ring-like (dissimilar
+  background through the hole) so it was never going to join the fill
+  either way; area *undercounts* real diameter regardless of threshold.
+
+### Fix: bounding-box extent for size, region centroid for position
+- **Insight used:** a ring's rim is an *unbroken loop* in the patch grid,
+  so a flood fill starting anywhere on it reaches every side of the ring
+  through the rim itself - connectivity was never the problem, measuring
+  area instead of bounding-box extent was. Switched `target_scale` to the
+  connected region's bbox extent (`max(rows)-min(rows)+1` etc., converted
+  to px, same `sqrt(area/pi)` convention as `HsvRingDetector`/label
+  bboxes) instead of patch count.
+- **Bonus fix, same root cause:** position was the single best-scoring
+  patch, which sits wherever on the rim happened to score highest - not
+  the ring's center. Explains the user's "fires close to rim edge"
+  observation directly. Switched to the connected region's *centroid*
+  (mean row/col of every patch in the component).
+- **Tested on a synthetic hollow-loop grid before trusting it**
+  (`test_ring_loop_extent_spans_full_diameter_not_just_filled_area`): a
+  5x5 grid with only the 16 border cells "ring-like" (3x3 hollow interior
+  "background") - centroid comes out to the exact geometric center (not a
+  corner), and bbox extent correctly spans the *full* 5x5 grid despite
+  only 16/25 patches being filled. Also added a `region_threshold`
+  parameter (separate from `score_threshold` - the two want different
+  values: loose enough to not miss a faint ring vs. strict enough not to
+  bleed into similar background past the rim's edge) and a test proving a
+  stricter threshold measurably shrinks the region.
+
+### Region threshold: swept against real data, not guessed
+- Cached the (expensive) DINOv2 patch-grid extraction for `run1`'s 32
+  gold-labeled frames *once*, then cheaply re-ran the (pure, no-model)
+  scoring logic across 7 candidate `region_threshold` values against that
+  cache - GPU + the cache made this a ~2-minute experiment, not a
+  multi-hour one. **Clean U-shaped curve, minimum at 0.15-0.2:**
+
+  | region_threshold | mean pos err | median pos err | mean \|size err\| |
+  |---|---|---|---|
+  | 0.00 | 85.4px | 70.3px | 129.3px |
+  | 0.10 | 60.9px | 45.3px | 82.2px |
+  | **0.20** | **54.6px** | **37.1px** | **40.5px** |
+  | 0.30 | 79.8px | 63.7px | 40.6px |
+  | 0.40 | 88.6px | 75.9px | 46.1px |
+
+  Both position *and* size degrade past 0.3 (over-shrinking starts
+  excluding real rim patches, not just background). **Set
+  `DEFAULT_REGION_THRESHOLD = 0.2`** as `DinoRingDetector`'s real default
+  (was falling back to `score_threshold`, i.e. the untuned 0.0 case).
+  `--dino-region-threshold` CLI default updated to match in both scripts -
+  had to fix a real bug in the process: the CLI's own `argparse` default
+  of `None` was overriding the class's default even when the flag wasn't
+  passed (explicit `None` beats a Python default arg), so the class-level
+  default alone wasn't reachable from the CLI until this was caught.
+- **Confirmed end-to-end** via the actual `scripts/replay.py` pipeline
+  (not just the sweep script), `run1` dense pass: **mean 54.6px, median
+  37.1px position error; mean |size error| 40.5px** - down from the
+  region-threshold=0.0 baseline's 85.4px/70.3px/129.3px. n=32, one
+  episode - a real result, not yet a validated benchmark across
+  episodes/courses.
+- **Not swept:** `score_threshold` itself (the visibility decision) -
+  `n_missed: 0` held across the whole sweep, so it wasn't the bottleneck
+  here; left at 0.0.
+
+---
+
 ## Open items carried forward
 
 - `ring_index` / checkpoint progress has no known sanctioned API (§7 V9) —
@@ -824,33 +1133,53 @@ input-vector circle.
 - Phase 2's scrubbing-viewer/overlay/PNG-export checklist items are
   deferred, not done — no detector/tracker output exists yet to overlay.
   Pick up once Phase 3 exists, extending `view_episode.py`.
-- Real WoW ring HSV color/shape still unmeasured — `HsvRingDetector` is
-  built and tested but uncalibrated. Plan: record 5 fresh episodes from
-  different locations, label 20-50 random frames with
-  `scripts/label_frames.py` (samples HSV at each positive click), pick
-  real thresholds from that, then see how the detector actually performs
-  before retuning `min_area_px`/aspect-ratio bounds.
-- User has recorded 5 fresh episodes (reused names `run1`-`run5`,
-  replacing the old stale ones) — schema-current, should load fine via
-  `read_episode`/`EpisodeReader`, but this hasn't been verified yet.
-- 50 frames labeled with the **old point-click tool** into
-  `data/labels/ring_labels.json` — superseded by the bbox format, not
-  usable as-is. `data/labels/ring_bboxes.json` (bbox format) doesn't
-  exist yet — needs a fresh labeling pass with the rebuilt tool.
-- `ring_center_error` (`src/mountnav/replay/scoring.py`) has never run
-  against real labels — only synthetic data so far. Also still open: real
-  bin edges for "binned by range_proxy" (§5.3) - deliberately not guessed
-  at without a real error distribution to look at.
+- **Classical CV (`HsvRingDetector`) is deprioritized, not deleted** — see
+  2026-08-07 entry above. Don't propose further color/shape threshold
+  tuning as the main path; it's a documented dead end for now. Fine to
+  revisit later specifically as an auto-labeling aid once a trained head
+  exists (user's explicit framing).
+- **`DinoRingDetector` (nearest-centroid, no training) got a first real
+  result: median 92px position error on `run5`'s 35 gold labels** — see
+  2026-08-08 entry above. Not yet run on `run1`/`run2` (also have gold
+  labels). `target_scale`/size estimation is a known-bad placeholder (one
+  grid cell, not a real extent) — `size_error_px` numbers are consistently
+  unreliable until this is improved, position numbers are the trustworthy
+  ones for now.
+- **Real next step: an actual trained head** (linear/MLP on frozen DINOv2
+  features) instead of the nearest-centroid stopgap — should beat it once
+  there's enough labeled data. n=20 gold labels is thin even for a shallow
+  head. `run3`/`run4` still have zero gold labels after two labeling
+  passes — worth targeted labeling attention there specifically.
+- `ring_center_error` (`src/mountnav/replay/scoring.py`) has run against
+  real labels now (`run5`, DINOv2 only) — HSV detector still only tested
+  against synthetic data for this metric. Also still open: real bin edges
+  for "binned by range_proxy" (§5.3) - deliberately not guessed at without
+  a bigger real error distribution to look at.
 - No plotting exists for the latency-sensitivity sweep — `scripts/
   replay.py --latency-sweep-ks` prints a `(k, error)` table, not a curve.
-  matplotlib isn't a dependency yet; `pyproject.toml` was mid-edit by the
-  user this session so that call was left alone rather than made
-  unilaterally.
+  matplotlib still isn't a dependency (unlike torch/opencv, not yet needed
+  for anything actually run).
 - `scripts/replay.py`'s ring color is a required CLI arg (`--hsv-lower`/
   `--hsv-upper`), not a config default anywhere yet — fine for now, revisit
   once real values exist and get used repeatedly.
-- `opencv-python-headless` (used by `baseline_cv.py` and
-  `label_frames.py`) is scoped as a `dev` extra in `pyproject.toml`, not a
-  core dependency, even though both are runtime code, not dev tools.
-  Flagged, not fixed — `pyproject.toml` was mid-edit by the user this
-  session.
+- DINOv2 forward inference: ~0.9-1.1s/frame on CPU regardless of
+  patch-grid resolution tried — **resolved 2026-08-08, GPU available
+  (RTX 3070), ~10ms/frame, ~90-100x faster.** `--detector-stride` is now
+  rarely necessary on this machine; still useful as a CPU fallback.
+- **Resolved 2026-08-08**: region-growth used patch-count (area) instead
+  of bbox extent for size, and single-best-patch instead of region
+  centroid for position - both fixed, `region_threshold=0.2` swept
+  against real data. `run1` dense: mean 54.6px / median 37.1px position
+  error, mean |size error| 40.5px. Real result, one episode, not a
+  validated cross-course benchmark yet.
+- With GPU headroom now available, a finer patch grid (more than 252x448)
+  is worth trying for sharper localization - untested so far, resolution
+  was previously capped by flat CPU cost across sizes.
+- `score_threshold` (the visibility decision, separate from
+  `region_threshold`) has never been swept - stayed at 0.0 since
+  `n_missed: 0` throughout the region_threshold sweep, so it wasn't the
+  bottleneck, but it's untuned.
+- Real trained head (linear/MLP on frozen features) still not started -
+  might beat the nearest-centroid+region-growth approach outright rather
+  than needing further heuristic tuning. n=20 gold labels thin; `run3`/
+  `run4` still have zero.

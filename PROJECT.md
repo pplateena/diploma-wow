@@ -584,9 +584,54 @@ this requires one.
 
 ### Later (sketch only — do not build yet)
 
-Phase 4: dataset collection at scale + auto-labeling from the CV detector.
+Phase 4: dataset collection at scale + auto-labeling from the CV detector. **Reconsidered
+2026-08-07:** the CV detector (`baseline_cv.py`) hit a real ceiling in practice — color
+alone isn't unique to the ring in a full 3D scene, and geometric plausibility checks
+(area/aspect/circularity) can't fully rule out collisions either. Auto-labeling a large
+corpus from an unreliable detector would poison the training set, so Phase 4 as
+originally scoped is likely skippable — go from manually-labeled data (`scripts/
+label_frames.py`) straight into a compressed Phase 5 instead. This isn't a wasted
+detour: it's the exact outcome D1 already predicted (frozen backbone + trained head over
+hand-engineered CV), now with real evidence behind it. Classical CV isn't fully closed
+off either — worth reconsidering *after* a trained head exists, e.g. using it to help
+auto-label at scale once there's something more reliable to bootstrap from.
 Phase 5: frozen DINOv2 + ring head; validate on a **held-out course**, not a held-out
 frame split (frames within a run are near-duplicates and will inflate metrics badly).
+**Domain-gap sanity check done 2026-08-07** (`scripts/dinov2_sanity_check.py`,
+`facebook/dinov2-small`, frozen, CPU): leave-one-out 1-NN classification of ring vs.
+background crops (20 gold-labeled positives, matched random negatives) hit 90-95%
+accuracy across 4 seeds (chance ~50%), with a consistent within-class vs. cross-class
+cosine similarity gap (~0.12-0.16). Frozen DINOv2 produces genuinely informative
+features on WoW's stylized rendering — the domain-gap risk flagged earlier is not a
+blocker. n=40 is small; this is a sanity check, not a validated result, but it clears
+the "is this worth building a training pipeline around at all" bar.
+
+**First real detector built 2026-08-08** (`src/mountnav/perception/dino_head.py`,
+`DinoRingDetector`): nearest-centroid over DINOv2's native patch grid (one forward
+pass/frame, no sliding window, no training loop — centroids are just the mean of
+positive/negative patch embeddings from the gold labels, fit via `scripts/
+fit_dino_centroids.py`). Processor's default center-crop would badly clip a
+~1.79-aspect frame (checked before using it) — `do_center_crop=False` with an
+explicit non-square grid target avoids that at no measured extra cost. **First
+result** (`run5`, 35 gold labels, `--detector-stride 15`): median 92px position
+error, 0 missed detections — well ahead of classical CV's best attempt (666px mean).
+Confirmed on `run1` too (dense pass, 32 labels): median 83px. New
+`src/mountnav/perception/base.py` `Detector` Protocol (now genuinely justified — two
+real implementations share it).
+
+**GPU + real size/position estimation, 2026-08-08.** This machine has an RTX 3070 —
+measured ~10ms/frame on GPU vs ~900-1100ms/frame on CPU (~90-100x), not assumed;
+`torch` reinstalled with CUDA support, `DinoRingDetector`/`fit_dino_centroids.py`
+auto-select it. Two real bugs found and fixed from live user testing: (1) size used
+the flood-filled region's *patch count* as an area proxy instead of its *bounding-box
+extent* — a thin rim loop has small area but spans the full ring diameter, so this
+was undercounting regardless of threshold; (2) position used the single
+best-scoring patch (sits wherever on the rim scored highest) instead of the region's
+*centroid*. Both fixed; `region_threshold` (separate, usually stricter than the
+visibility threshold) added and swept against 32 real labels on `run1` — clean
+minimum at 0.2. **Confirmed end-to-end: mean 54.6px / median 37.1px position error,
+mean |size error| 40.5px** (down from 85.4px/70.3px/129.3px at the untuned
+threshold). One episode, real result, not yet a validated cross-course benchmark.
 Phase 6: traversability head.
 Phase 7: Windows actuator (`SendInput` via ctypes, `MOUSEEVENTF_MOVE` relative deltas,
 key control as hold-durations — **not** `pyautogui`, whose absolute positioning is the
