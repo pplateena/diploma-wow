@@ -597,6 +597,147 @@ input-vector circle.
 
 ---
 
+## Phase 3 (loop skeleton) — 2026-08-07
+
+### Walking skeleton: build the whole tick contract thin-but-real, before tuning any one piece
+- **Decision:** rather than build the HSV detector, tracker, and pursuit
+  controller in isolation and wire them together last, built all five
+  Phase 3 modules (actuation, tracking, planning/pursuit, perception/
+  baseline_cv, loop/replay_driver) at once, each a real (if simple, if
+  uncalibrated) implementation, and proved them end to end against a
+  synthetic episode via `scripts/replay.py` before considering any one
+  piece "done." Reasoning: this validates the wiring/tick contract itself
+  - the thing all of Phase 3 actually depends on - rather than risking
+  discovering an interface mismatch only after sinking time into tuning
+  the detector or the pursuit gains individually.
+
+### Replay driver: single deterministic loop, not real threads
+- **Issue:** PROJECT.md's Phase 3 checklist literally says "two-thread loop
+  with size-1 slots," matching D2's live-driver design. Building that
+  literally for replay would mean real OS threads/locks in
+  `scripts/replay.py`, which conflicts with §5.2's own claim that replay
+  is "deterministic, needs no game, and allows hyperparameter sweeps" -
+  real thread interleaving isn't deterministic.
+- **Decision:** `replay_driver.py` runs perception -> tracking -> pursuit
+  inline, per tick, as one loop. D2's two-thread design exists specifically
+  so a *live* 60Hz control loop never blocks on GPU inference - a
+  real-time constraint replay doesn't have (§5.2: clock is "simulated, as
+  fast as possible," not wall-clock). Added a `perception_delay_ticks`
+  parameter to simulate the staleness a live async perception thread's
+  size-1 slot would produce, without needing real concurrency - this is
+  exactly what §5.3's future latency-sensitivity sweep needs (delay
+  Perception by k ticks, replot steering error vs k). Real two-thread
+  concurrency is now explicitly a live-driver (Phase 7) concern, logged as
+  such in PROJECT.md §6 rather than silently dropped.
+
+### HSV ring detector built generic, deliberately not calibrated
+- **Issue:** checked PROJECT.md and this devlog for any prior
+  characterization of the ring's actual color/shape - none exists. Every
+  prior "ring" mention is architectural (the detection head, `ring_index`
+  telemetry) or a forward-looking TODO.
+- **Decision:** `baseline_cv.py`'s `HsvRingDetector` takes `hsv_lower`/
+  `hsv_upper` as required constructor args, not a hardcoded default -
+  same pattern as V7's mouse calibration: build the real, generic,
+  tested mechanism now (HSV range + geometric plausibility on area and
+  aspect ratio, exactly the two checks PROJECT.md's checklist names),
+  calibrate it against the actual game later as its own empirical step.
+  Tested against synthetic colored circles/rectangles (`tests/
+  test_baseline_cv.py`) - detection, no-match, and both plausibility
+  rejections (too small, too elongated) all covered.
+- **Open:** the real WoW ring HSV range is still unknown. Needs a
+  reference screenshot with a ring actually visible to sample real
+  values from - carried forward below.
+
+### Tracker: D4's five states off one staleness ladder
+- **Design:** all five D4 states derive from time-since-last-real-
+  detection, except `DISMOUNTED` which reads straight off telemetry
+  (`is_gliding`/`is_flying`/`is_falling` all false) and overrides
+  everything else - a grounded player was never going to have a ring in
+  frame regardless of what perception thinks it saw. `LOST` -> `STALLED`
+  -> `ABORT` are tunable time thresholds (constructor args), matching how
+  pursuit's gains are exposed rather than baked in (D3).
+- **Note:** D4's "LOST (rotate toward last known bearing)" behavior needed
+  no special-casing in the pursuit controller - `Tracker` keeps returning
+  an extrapolated `NavTarget` toward the last real detection while `LOST`,
+  so pursuit steering toward it *is* that rotation, for free.
+- **Note:** `age_ms` is exposed on every `NavTarget` rather than folded
+  into `confidence`, matching §5.1's explicit design philosophy
+  ("`age_ms` is an input to the policy, not a hidden failure mode. Expose
+  it.") - `confidence` is left as the last real detection's value, not
+  artificially decayed with staleness.
+
+### `scripts/replay.py` verified against a synthetic episode
+- Built a throwaway synthetic episode (a green circle drifting across a
+  64x64 frame, real `Telemetry`/`Tick` via the same `EpisodeWriter` path
+  as `record.py`) purely to smoke-test the CLI end to end, then deleted
+  it - not committed, not real data. **Result:** 4 ticks replayed, all
+  `VISIBLE`, plausible non-zero `dyaw` in the expected direction as the
+  blob drifted off-center. Confirms the whole reader -> detector ->
+  tracker -> pursuit -> actuator -> Tick chain actually runs, not just
+  that each piece's unit tests pass in isolation.
+- Full suite after this phase: 32/32 passing (13 pre-existing + 4
+  baseline_cv + 2 actuation + 7 tracker + 4 pursuit + 2 loop integration).
+
+### Offline scoring (§5.3) + ring-center-error ground-truth decision
+- **Issue:** the last open Phase 3 checklist item, "offline scoring from
+  §5.3," includes ring-center error, which needs a ground-truth ring
+  screen position. Nothing in the project produces one. Considered
+  geometric reprojection (ring world position -> expected screen position
+  via player position/facing/FOV) before ruling it out: it needs altitude
+  and camera pitch, and both are *already* documented as permanently lost
+  telemetry (§3.1 - `UnitPosition` returns z=0 in the open world;
+  `GetUnitPitch` was removed client-side in patch 7.1, no sanctioned
+  replacement for either). Revisiting that would just rediscover a wall
+  the project already hit once.
+- **Decision (user's call):** record 5 fresh episodes from different
+  locations, then manually label 20-50 random frames with a purpose-built
+  tool, and decide the real detector-tuning approach from what that data
+  looks like - rather than either guessing at reprojection or reaching
+  into old stale runs' raw frame bytes as a shortcut (rejected - see
+  `feedback_dont-inspect-user-data` memory).
+- **Built:** `scripts/label_frames.py` - pools frames across one or more
+  episodes, samples N at random, click-to-label the ring center (or 'n'
+  for "not visible"), saves incrementally so an interrupted session loses
+  nothing (same D7 "log everything" instinct as the recorder). On a
+  positive label it also samples the mean HSV of a small patch around the
+  click - directly feeds `baseline_cv.py`'s still-missing
+  `--hsv-lower`/`--hsv-upper` calibration, not a separate follow-up pass.
+  Smoke-tested the data-loading/label-round-trip logic against a synthetic
+  episode (the GUI click-handling itself isn't unit-tested, same as
+  `view_episode.py` - it's inherently interactive).
+- **Built:** `src/mountnav/replay/scoring.py` - `steering_agreement`
+  (RMSE/correlation of dyaw/dpitch vs. human), `ability_timing`
+  (precision/recall on ability events within a configurable window,
+  default ±200ms per §5.3's own wording), `ring_center_error` (consumes
+  `label_frames.py`'s output directly), `latency_sensitivity_sweep`
+  (reruns `run_replay` at each `perception_delay_ticks`, returns a
+  `(k, error)` table - not a rendered plot; matplotlib isn't a dependency
+  yet and `pyproject.toml` was mid-edit by the user this session, so that
+  decision was left alone rather than made unilaterally).
+- **Note:** `ring_center_error` does not implement §5.3's "binned by
+  range_proxy" as a fixed bucketing scheme - it returns raw per-label
+  `(error_px, range_proxy)` records so real bin edges can be chosen once
+  there's an actual error distribution to look at, rather than guessed at
+  with zero real data.
+- **Added:** `EpisodeReader.human_ticks()` and `.image_size` - `Frame`
+  never carries an `Action` (live capture can't know the future), so
+  scoring code needs a separate way to get at the *recorded* human
+  actions for the same episode it's replaying.
+- **Wired into `scripts/replay.py`:** now always prints steering agreement
+  + ability timing (both computable with zero extra data, since the human
+  actions are already in the episode being replayed); `--labels` and
+  `--latency-sweep-ks` are opt-in. Verified end-to-end against a synthetic
+  episode + synthetic labels file (built and deleted, not committed) -
+  all four scoring outputs printed correctly, including a deliberately
+  induced ability-timing miss and a deliberately "not visible" label being
+  skipped.
+- **Result:** full suite 41/41 passing (32 prior + 9 scoring tests).
+- **Still open, blocked on data the user is recording:** real HSV
+  calibration, and a real schema-current human run to replay/score
+  against. Both wait on the 5-run recording + labeling pass.
+
+---
+
 ## Open items carried forward
 
 - `ring_index` / checkpoint progress has no known sanctioned API (§7 V9) —
@@ -616,3 +757,29 @@ input-vector circle.
 - Phase 2's scrubbing-viewer/overlay/PNG-export checklist items are
   deferred, not done — no detector/tracker output exists yet to overlay.
   Pick up once Phase 3 exists, extending `view_episode.py`.
+- Real WoW ring HSV color/shape still unmeasured — `HsvRingDetector` is
+  built and tested but uncalibrated. Plan: record 5 fresh episodes from
+  different locations, label 20-50 random frames with
+  `scripts/label_frames.py` (samples HSV at each positive click), pick
+  real thresholds from that, then see how the detector actually performs
+  before retuning `min_area_px`/aspect-ratio bounds.
+- No real, schema-current recorded human run exists to replay
+  `scripts/replay.py` against — `run1`/`run3`/`run4` are stale (Phase 1).
+  Same 5-run recording pass above closes this too.
+- `ring_center_error` (`src/mountnav/replay/scoring.py`) has never run
+  against real labels — only synthetic data so far. Also still open: real
+  bin edges for "binned by range_proxy" (§5.3) - deliberately not guessed
+  at without a real error distribution to look at.
+- No plotting exists for the latency-sensitivity sweep — `scripts/
+  replay.py --latency-sweep-ks` prints a `(k, error)` table, not a curve.
+  matplotlib isn't a dependency yet; `pyproject.toml` was mid-edit by the
+  user this session so that call was left alone rather than made
+  unilaterally.
+- `scripts/replay.py`'s ring color is a required CLI arg (`--hsv-lower`/
+  `--hsv-upper`), not a config default anywhere yet — fine for now, revisit
+  once real values exist and get used repeatedly.
+- `opencv-python-headless` (used by `baseline_cv.py` and
+  `label_frames.py`) is scoped as a `dev` extra in `pyproject.toml`, not a
+  core dependency, even though both are runtime code, not dev tools.
+  Flagged, not fixed — `pyproject.toml` was mid-edit by the user this
+  session.

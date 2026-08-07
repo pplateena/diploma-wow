@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterator
 
 from mountnav.recorder.writer import read_episode
-from mountnav.schemas import Frame
+from mountnav.schemas import Frame, Tick
 
 
 class EpisodeReader:
@@ -34,3 +34,17 @@ class EpisodeReader:
     def __iter__(self) -> Iterator[Frame]:
         for i in range(len(self)):
             yield self[i]
+
+    @property
+    def image_size(self) -> tuple[int, int]:
+        """(width, height) in pixels - for converting normalized uv error
+        (e.g. from offline scoring) back to pixels."""
+        h, w = self._frames.shape[1:3]
+        return w, h
+
+    def human_ticks(self) -> list[Tick]:
+        """The original recorded Ticks (with the human's Action), in the
+        same order as frames/iteration - offline scoring (§5.3) needs these
+        to compare a replayed run's actions against, and `Frame` alone
+        never carries an Action (live capture doesn't know the future)."""
+        return self._ticks

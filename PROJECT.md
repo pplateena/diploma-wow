@@ -503,18 +503,66 @@ overlays/export checklist items carried forward, to be picked up once Phase 3 ex
 Deliverables: `src/mountnav/loop/`, `tracking/`, `planning/pursuit.py`,
 `perception/baseline_cv.py`, `actuation/{base,null,logging}.py`.
 
-- [ ] Actuator interface + Null and Logging implementations. **No Windows actuator yet.**
-- [ ] Two-thread loop with size-1 slots and the tick contract from §5.1.
-- [ ] HSV ring detector with a geometric plausibility check (aspect ratio, area vs
-      expected range).
-- [ ] Tracker: `NavTarget` construction, screen-space velocity, extrapolation, state
-      machine.
-- [ ] Pure pursuit controller with exposed, tunable gains.
-- [ ] Offline scoring from §5.3.
+- [x] Actuator interface + Null and Logging implementations. **No Windows actuator yet.**
+      `src/mountnav/actuation/{base,null,logging}.py`, 2026-08-07.
+- [x] Loop with the tick contract from §5.1 — **amended scope, replay-only:** implemented
+      as a single deterministic loop (`src/mountnav/loop/replay_driver.py`), not real
+      two-thread/size-1-slot concurrency. §5.2 already specifies replay's clock as
+      "simulated, as fast as possible," not wall-clock — D2's two-thread async design
+      exists to stop a *live* 60Hz loop blocking on GPU inference, which isn't a replay
+      concern, and real threads would make offline scoring/sweeps (§5.3) nondeterministic.
+      A `perception_delay_ticks` parameter simulates the staleness a live async
+      perception thread's size-1 slot would produce, without needing real concurrency.
+      The literal two-thread/size-1-slot loop is deferred to the live driver (Phase 7).
+- [x] HSV ring detector with a geometric plausibility check (aspect ratio, area vs
+      expected range). `src/mountnav/perception/baseline_cv.py`, 2026-08-07 — generic
+      and tested (synthetic colored blobs), but **not calibrated**: the ring's actual
+      HSV color has never been measured (checked this file and `docs/devlog.md` — no
+      color reference exists anywhere), so `hsv_lower`/`hsv_upper` are required
+      constructor args with no default, not a guessed-at "WoW ring color."
+- [x] Tracker: `NavTarget` construction, screen-space velocity, extrapolation, state
+      machine. `src/mountnav/tracking/tracker.py`, 2026-08-07 — all five D4 states
+      (`VISIBLE`/`LOST`/`STALLED`/`DISMOUNTED`/`ABORT`); `DISMOUNTED` reads straight off
+      telemetry, `LOST`→`STALLED`→`ABORT` off tunable time-since-last-detection
+      thresholds. `age_ms` is exposed on every `NavTarget` rather than folded into
+      `confidence` (§5.1's own stated philosophy).
+- [x] Pure pursuit controller with exposed, tunable gains. `src/mountnav/planning/
+      pursuit.py`, 2026-08-07 — proportional + lead closed-form (D3). No turn-rate cap
+      implemented, per D3's own note that this was flagged but explicitly deferred.
+- [x] Offline scoring from §5.3. `src/mountnav/replay/scoring.py`, 2026-08-07 —
+      `steering_agreement` (RMSE/correlation vs. human), `ability_timing`
+      (precision/recall within ±200ms), `latency_sensitivity_sweep` (reruns
+      `run_replay` at each `perception_delay_ticks`, returns the (k, error) table —
+      not a rendered plot; no plotting dependency exists yet). Wired into
+      `scripts/replay.py`, which now always prints steering agreement + ability
+      timing against the episode's own recorded human actions
+      (`EpisodeReader.human_ticks()`, added for this). **`ring_center_error` is a
+      real, tested function but has never been run against real labels** — see
+      below, this needed a design decision on where ground truth even comes from.
 
-**Exit criteria.** Running `scripts/replay.py` over a recorded human run produces a
-`dyaw`/`dpitch` stream scored against the human's, with the steering-error-vs-simulated-
-latency curve plotted. No keystroke has ever been sent.
+**Ground-truth decision for `ring_center_error` (2026-08-07).** Geometric
+reprojection from world coordinates (ring position -> expected screen position via
+player position/facing/FOV) was considered and ruled out: it needs altitude and
+camera pitch, and both are already-documented lost telemetry (§3.1 — `UnitPosition`
+returns z=0 in the open world, `GetUnitPitch` was removed in patch 7.1, neither has
+a sanctioned replacement). **Decision: manual annotation instead.** New
+`scripts/label_frames.py` samples random frames from one or more recorded episodes
+and lets a human click the ring center (or mark "not visible"), saving incrementally
+to a JSON labels file; on a positive label it also samples the mean HSV of a small
+patch around the click, meant to directly inform `baseline_cv.py`'s
+`--hsv-lower`/`--hsv-upper` (still uncalibrated — see above). Plan: record 5 fresh
+runs from different locations, label 20-50 random frames total, then pick real HSV
+thresholds and see how the detector actually performs before deciding anything
+further (e.g. whether `min_area_px`/aspect-ratio bounds need retuning).
+
+**Exit criteria — not yet met, but closer.** `scripts/replay.py` exists, was verified
+end-to-end against a synthetic episode, and now also scores itself against the human
+run it replayed (steering agreement + ability timing) plus optionally ring-center
+error and a latency sweep. What's still missing is entirely data, not code: (1) a
+real, schema-current recorded human run to replay against — `run1`/`run3`/`run4` are
+all stale (§6 Phase 1) — and (2) real HSV calibration + manual labels, both waiting
+on the 5-run recording + labeling pass above. No keystroke has been sent, and none of
+this requires one.
 
 ### Later (sketch only — do not build yet)
 
