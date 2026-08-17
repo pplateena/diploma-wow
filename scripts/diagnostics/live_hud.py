@@ -11,8 +11,8 @@ delivers new frames while the captured window/monitor is actually being
 redrawn (PROJECT.md §7 V5); switching away or fully occluding it stalls this
 window too, which is shown as STALE rather than silently freezing.
 
-    python scripts/live_hud.py
-    python scripts/live_hud.py --backend mss --region 1920,0,1920,1080
+    python scripts/diagnostics/live_hud.py
+    python scripts/diagnostics/live_hud.py --backend mss --region 1920,0,1920,1080
 """
 from __future__ import annotations
 

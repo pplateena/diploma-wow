@@ -2,8 +2,8 @@
 """Dump observed vs nominal calibration-ramp levels; warn on collisions
 (PROJECT.md Phase 0, §7 V4). Run at both low and ultra graphics settings.
 
-    python scripts/calibrate.py --grab            # live, full primary monitor
-    python scripts/calibrate.py --image shot.png  # from a saved screenshot
+    python scripts/diagnostics/calibrate.py --grab            # live, full primary monitor
+    python scripts/diagnostics/calibrate.py --image shot.png  # from a saved screenshot
 """
 from __future__ import annotations
 

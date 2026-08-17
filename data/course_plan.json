@@ -1,0 +1,25 @@
+[
+  {"course": "sundapple_copse_circuit_advanced", "mount": "Bronze_courier", "run_hint": "run1", "section": "main"},
+  {"course": "wild_preserve_stalom_advanced", "mount": "Bronze_courier", "run_hint": "run2", "section": "main"},
+  {"course": "wingrest_roundabout_advanced", "mount": "Bronze_courier", "run_hint": "run3", "section": "main"},
+  {"course": "caverns_criss_cross_advanced", "mount": "Bronze_courier", "run_hint": "run4", "section": "main"},
+  {"course": "frostland_flyover_advanced", "mount": "Bronze_courier", "run_hint": "run5", "section": "main"},
+
+  {"course": "tyrhold_trial", "mount": "flame_painted_sunroc", "run_hint": "run6", "section": "dirty"},
+  {"course": "flowing_forest_flight", "mount": "spawn_of_vyranoth", "run_hint": "run7", "section": "dirty"},
+  {"course": "valkthros_ascent", "mount": "obsidian_worldbreaker", "run_hint": "run8", "section": "dirty"},
+  {"course": "azure_span_sprint", "mount": "soultwisted_deathwalker", "run_hint": "run9", "section": "dirty"},
+  {"course": "archive_ambit", "mount": "firework_rocket", "run_hint": "run10", "section": "dirty"},
+  {"course": "iskaara_tour", "mount": "sandstone_drake", "run_hint": "run11", "section": "dirty"},
+  {"course": "azure_span_stalom", "mount": "arcanovoid_construct", "run_hint": "run12", "section": "dirty"},
+  {"course": "mirror_of_the_sky_dash", "mount": "crimson_shreddertank", "run_hint": "run13", "section": "dirty"},
+  {"course": "river_rapids", "mount": "red_flying_cloud", "run_hint": "run14", "section": "dirty"},
+
+  {"course": "garden_gallivant", "mount": "restoration_deathwalker", "run_hint": "run_control", "section": "control"},
+
+  {"course": "emerald_gardens_ascent", "mount": "red_flying_cloud", "run_hint": "run16", "section": "manual"},
+  {"course": "apex_canopy_river_run", "mount": "red_flying_cloud", "run_hint": "run17", "section": "manual"},
+  {"course": "emberflow_flight", "mount": "onyx_netherwing_drake", "run_hint": "run18", "section": "manual"},
+  {"course": "flashfrost_flyover", "mount": "onyx_netherwing_drake", "run_hint": "run19", "section": "manual"},
+  {"course": "uktulut_coaster", "mount": "quilan", "run_hint": "run20", "section": "manual"}
+]

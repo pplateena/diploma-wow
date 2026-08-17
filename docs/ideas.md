@@ -14,9 +14,10 @@ Logged 2026-08-06.
 - **Text/bool auxiliary state** — additional predicted state beyond
   ring position: enclosed space y/n, obstacle present y/n, etc. Would sit
   next to `Perception`/`NavTarget` as extra signals for the tracker or
-  energy policy. Closest existing hook: `perception/baseline_cv.py` →
-  `vit.py`'s "later" head, and the deferred `traversability` head
-  (Phase 6 sketch).
+  energy policy. Closest existing hook: `perception/dino_head.py`'s
+  frozen-DINOv2 approach (superseded the originally-planned `vit.py`,
+  never built - see docs/devlog.md 2026-08-07/08), and the deferred
+  `traversability` head (Phase 6 sketch).
 
 ## Language / VLM-adjacent
 - **Route from a screenshot + known coordinate** — given a screenshot and

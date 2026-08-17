@@ -45,7 +45,10 @@ from mountnav.actuation.logging import LoggingActuator
 from mountnav.loop.replay_driver import run_replay
 from mountnav.perception.base import Detector
 from mountnav.perception.baseline_cv import HsvRingDetector
-from mountnav.perception.dino_head import DEFAULT_REGION_THRESHOLD, DinoRingDetector, load_centroids
+from mountnav.perception.dino_head import (
+    DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, gold_only_labels,
+    load_centroids,
+)
 from mountnav.planning.pursuit import PurePursuit
 from mountnav.replay.reader import EpisodeReader
 from mountnav.replay.scoring import (
@@ -82,8 +85,10 @@ def main() -> None:
                           "(1.0 = perfect circle, 0.0 = disabled)")
     ap.add_argument("--dino-centroids", type=Path, default=None,
                      help="scripts/fit_dino_centroids.py output - uses DinoRingDetector instead")
-    ap.add_argument("--dino-score-threshold", type=float, default=0.0,
-                     help="DinoRingDetector: min (sim_pos - sim_neg) to report a detection")
+    ap.add_argument("--dino-score-threshold", type=float, default=DEFAULT_SCORE_THRESHOLD,
+                     help="DinoRingDetector: min (sim_pos - sim_neg) to report a detection - "
+                          f"default {DEFAULT_SCORE_THRESHOLD}, see dino_head.py's "
+                          "DEFAULT_SCORE_THRESHOLD comment (docs/devlog.md, 2026-08-16)")
     ap.add_argument("--dino-region-threshold", type=float, default=DEFAULT_REGION_THRESHOLD,
                      help="DinoRingDetector: separate, usually stricter threshold for which "
                           "neighboring patches join the detected region (size estimate) - "
@@ -118,6 +123,16 @@ def main() -> None:
         all_labels = json.loads(args.labels.read_text())
         episode_str = str(Path(args.episode))  # normalize the same way label_frames.py stored it
         my_labels = [lbl for lbl in all_labels if lbl["episode"] == episode_str]
+        # Every detector here only tracks the gold/current-checkpoint ring, but
+        # label_frames.py boxes whichever ring was on screen - an unfiltered
+        # blue-ring label would score as a wrong answer for a correct gold-only
+        # prediction (caught 2026-08-16: 70/98 real labels are blue).
+        n_before = len(my_labels)
+        my_labels = gold_only_labels(my_labels)
+        n_dropped = n_before - len(my_labels)
+        if n_dropped:
+            print(f"dropped {n_dropped} blue-ring labels (gold-only scoring) - "
+                  f"{len(my_labels)} remain")
 
     ticks = run_replay(reader, detector, tracker, pursuit, actuator,
                         perception_delay_ticks=args.perception_delay_ticks,

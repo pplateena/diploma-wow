@@ -148,8 +148,8 @@ mountnav/
 │   ├── capture/                # mss grab, crop, timing
 │   ├── telemetry/             # strip decoder, calibration
 │   ├── perception/
-│   │   ├── baseline_cv.py      # HSV ring detector (Stage 0)
-│   │   └── vit.py              # later
+│   │   ├── baseline_cv.py      # HSV ring detector (Stage 0, deprioritized 2026-08-07)
+│   │   └── dino_head.py        # frozen DINOv2 + nearest-centroid ring detector
 │   ├── tracking/               # NavTarget construction, extrapolation, state machine
 │   ├── planning/
 │   │   ├── pursuit.py          # deterministic steering
@@ -158,8 +158,12 @@ mountnav/
 │   ├── loop/                   # tick contract, threading, live + replay drivers
 │   ├── recorder/               # episode writer
 │   ├── replay/                 # episode reader, offline scoring
-│   └── viewer/                 # scrubber + overlays + strip charts
-├── scripts/                    # record.py, replay.py, view.py, calibrate.py
+│   └── viewer/                 # scrubber + overlays (2026-08-16: label_frames.py/
+│                                # view_episode.py's merge target, see docs/devlog.md)
+├── scripts/                    # record.py, replay.py, view_episode.py, label_frames.py
+│   └── diagnostics/            # calibrate.py, calibrate_input.py, capture_probe.py,
+│                                # live_hud.py — Phase 0 tools, kept for re-diagnosing
+│                                # capture/decode/input if they ever break, not routine use
 ├── data/episodes/              # gitignored
 └── tests/
 ```
@@ -470,6 +474,28 @@ Phase-1 smoke-test recordings, not real training data, so each amendment's cost 
 accepted deliberately rather than chased as a regression; re-record once real data
 collection starts and the schema has stopped moving.
 
+**Recorder UI added 2026-08-16** (`scripts/record_ui.py`, `src/mountnav/recorder/
+{session,plan,ui}.py`) — `scripts/record.py`'s capture->decode->write loop factored
+out into `session.record_episode()` so a persistent-`Grabber` Tk app can share it
+instead of re-paying GStreamer/portal setup per recording. Built in response to
+`scripts/record.py`'s course/mount arguments having turned into an ever-growing hand-
+typed comment block (13 planned runs deep) — that list now lives in `data/
+course_plan.json` (`mountnav.recorder.plan`), and the UI's "fill next from plan"
+button reads it directly, skipping courses `data/episodes/*/manifest.json` already
+shows as recorded. `scripts/record.py`'s CLI is unchanged in behavior, now a thin
+wrapper over the same shared loop.
+
+**Live-tested 2026-08-17 — works, one real bug found and fixed.** Real recording
+(`mirror_of_the_sky_dash`, 1624 frames, 0 decode failures) via the portal picker +
+GStreamer pipeline succeeded end to end. It landed in `scripts/data/episodes/`
+instead of the repo-root `data/episodes/` — `plan.py`'s defaults were cwd-relative,
+not repo-root-anchored; fixed (see `docs/devlog.md`), data recovered intact and
+moved to `data/episodes/run13/`. Also added same-day: manually-typed course/mount
+pairs auto-append to `data/course_plan.json`, the plan reloads live (the user edits
+it directly too), course/mount input is space-underscore normalized, and the next
+output path is suggested from the plan's own highest `run_hint`, not just existing
+episode directories.
+
 ### Phase 2 — Replay harness and viewer
 
 Deliverables: `src/mountnav/replay/`, `src/mountnav/viewer/`, `scripts/replay.py`,
@@ -483,20 +509,30 @@ Deliverables: `src/mountnav/replay/`, `src/mountnav/viewer/`, `scripts/replay.py
       unchanged. `scripts/view_episode.py` (Phase 1) already covers per-run inspection
       via `read_episode()` directly and was left untouched — this reader is additive,
       built for the Phase 3 loop, not a viewer dependency.
-- [ ] Scrubbing viewer with the overlays and strip charts from §5.4 — **deferred**:
-      overlays (predicted ring box, pursuit aim point, traversability grid) need Phase
-      3's detector/tracker output to exist first; drawing overlays for a detector that
-      doesn't exist yet is ahead of need. Revisit once Phase 3 produces something to
-      overlay, extending `view_episode.py` rather than duplicating it.
-- [ ] Export of any frame + overlay to PNG (for figures) — deferred alongside the above
-      (overlay export needs the overlays).
+- [x] Scrubbing viewer with overlays — **done 2026-08-17** as `src/mountnav/viewer/`
+      (`canvas.py`, `episodes.py`, `sampling.py`, `labels_io.py`, `rim_color.py`,
+      `detector_config.py`, `picker.py`, `random_batch_screen.py`, `timeline_screen.py`,
+      `app.py`), entry point `scripts/label_view.py`. Merged `scripts/label_frames.py`
+      (random-batch bbox labeling) and `scripts/view_episode.py` (scrubber + detector
+      overlay) into one app rather than two near-duplicate ones — both needed the same
+      fit-to-canvas/scale/offset/click-mapping logic (the type checker had already
+      flagged it as a repeated fragment), and the "viewer" and "labeler" turned out to
+      be the same screen: `TimelineScreen` *is* the viewer whenever no relabeling
+      happens, and the labeler whenever it does. Detector predictions are now lazy and
+      per-frame (background thread, debounced, cached per detector-rebuild epoch)
+      instead of `view_episode.py`'s old upfront whole-episode batch pass — switching
+      detector config live no longer means re-running over the whole episode, and
+      scrubbing never blocks on a slow detector. `scripts/label_frames.py`/`scripts/
+      view_episode.py` kept alongside, unchanged, for a transition period — not deleted
+      yet (user's explicit call, 2026-08-16 planning discussion).
+- [ ] Export of any frame + overlay to PNG (for figures) — still deferred, no figure
+      need yet.
 
-**Exit criteria (amended 2026-08-07).** Original: "can scrub a recorded run end to
-end, inspect any tick, and export a figure-quality frame" — already substantially met
-by Phase 1's `view_episode.py`, so re-scoped to just the piece that didn't already
-exist and that Phase 3 actually depends on: a `Frame`-producing reader satisfying the
-live-capture interface. Met by `EpisodeReader` + `tests/test_replay_reader.py`. Viewer
-overlays/export checklist items carried forward, to be picked up once Phase 3 exists.
+**Exit criteria (amended 2026-08-07, met 2026-08-17).** Original: "can scrub a
+recorded run end to end, inspect any tick, and export a figure-quality frame" —
+scrub/inspect fully met by `src/mountnav/viewer/`'s `TimelineScreen` (plus overlays,
+which the original criterion didn't even ask for). PNG export remains the one
+carried-forward item, deferred until there's an actual figure need.
 
 ### Phase 3 — Loop skeleton, Stage 0 perception, replay-only
 
@@ -632,6 +668,37 @@ visibility threshold) added and swept against 32 real labels on `run1` — clean
 minimum at 0.2. **Confirmed end-to-end: mean 54.6px / median 37.1px position error,
 mean |size error| 40.5px** (down from 85.4px/70.3px/129.3px at the untuned
 threshold). One episode, real result, not yet a validated cross-course benchmark.
+
+**Ground-truth contamination found and fixed, 2026-08-16.** `scripts/label_frames.py`
+boxes whichever ring is on screen, one per frame — gold (current checkpoint) or blue
+(next) is only knowable after the fact via `hsv_estimate`. `ring_center_error` was
+scoring the gold-only detector against *all* labels regardless of color: 70 of 98
+real labels turned out to be blue, so the 2026-08-08 numbers above were partly scored
+against the wrong ring. Fixed via `gold_only_labels()` (`dino_head.py`), applied at
+every call site that scores or overlays ground truth. **Clean gold-only re-sweep
+(3 episodes, 20 gold labels) is worse than the contaminated number implied:** mean
+60.1px / median 46.2px position error at the old defaults, not 54.6/37.1. Re-tuned
+`region_threshold` (0.2 → **0.25**) against clean data — meaningfully tighter size
+error (32.5px mean |error| vs. 56.2px) at no recall cost. New reusable asset:
+`scripts/sweep_dino_thresholds.py` (caches DINOv2 forward passes once, sweeps the
+pure scoring logic cheaply — same method as the original region_threshold sweep,
+now covering `score_threshold` too and every episode with labels, not just run1).
+
+**False positives quantified for the first time, 2026-08-16.** `ring_center_error`
+silently discarded the "no ring visible" labels it was given — 8 real ones existed
+and were never used. Added false-positive counting on them (`n_false_positives`,
+`false_positive_rate`). Result: **`score_threshold=0.0` fires on 8/8 no-ring
+frames.** Raising it barely moves the needle (still 7/8 at 0.25) until 0.30, which
+costs 10 of 20 real detections — nearest-centroid's decision boundary isn't sharp
+enough for a scalar threshold to fix this alone. Tried feeding the 70 blue-ring
+labels in as hard negatives (`fit_dino_centroids.py --include-blue-as-negative`,
+free — no new data collection): inconclusive, same recall/false-positive tradeoff
+within the noise of n=8 negative labels. Set `DEFAULT_SCORE_THRESHOLD = 0.15` as a
+free partial mitigation (zero recall cost, fp_rate 1.00 → 0.88) pending real negative
+data. **Likely real fix: more "no ring visible" labels, and/or a trained head with
+an actual margin** — nearest-centroid was always a stopgap (see Phase 4/5 note
+above); this is the concrete evidence it's hit its ceiling on precision, not just
+localization accuracy.
 Phase 6: traversability head.
 Phase 7: Windows actuator (`SendInput` via ctypes, `MOUSEEVENTF_MOVE` relative deltas,
 key control as hold-durations — **not** `pyautogui`, whose absolute positioning is the

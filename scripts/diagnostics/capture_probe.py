@@ -11,8 +11,8 @@ GNOME Wayland, where `mss`'s X11 grab returns black frames (confirmed on this
 machine; GNOME 49 also removed the Xorg session entirely, so there is no
 X11 fallback here). `--backend mss` is kept for other machines/sessions.
 
-    python scripts/capture_probe.py --seconds 10 --decode --save probe.png
-    python scripts/capture_probe.py --backend mss --region 1920,0,1920,1080
+    python scripts/diagnostics/capture_probe.py --seconds 10 --decode --save probe.png
+    python scripts/diagnostics/capture_probe.py --backend mss --region 1920,0,1920,1080
 """
 from __future__ import annotations
 

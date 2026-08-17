@@ -1,0 +1,164 @@
+"""Detector selection panel + builder for the timeline screen's live
+"select prediction method and vars" feature - replaces scripts/
+view_episode.py's CLI-only, restart-to-change flags. Reuses the exact same
+detector classes/defaults everything else in this project uses
+(`HsvRingDetector`, `DinoRingDetector`) - no new detection logic here.
+
+Split in two on purpose: `DetectorConfigPanel.get_config()` only ever runs
+on the main thread (it reads Tk `StringVar`s, which aren't safe to touch
+from another thread); the plain-dict config it returns is then handed to
+`build_detector()`, a pure function with no Tk involved, safe to call from
+a background thread - DINOv2 construction loads a real model and shouldn't
+block the UI (same pattern as `mountnav.recorder.ui`'s worker threads).
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, ttk
+
+from mountnav.perception.base import Detector
+from mountnav.perception.baseline_cv import HsvRingDetector
+from mountnav.perception.dino_head import (
+    DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, load_centroids,
+)
+
+_BG = "#101014"
+_FG = "#d8d8e0"
+_FG_DIM = "#7a7a88"
+
+
+def build_detector(config: dict) -> Detector | None:
+    kind = config.get("kind", "none")
+    if kind == "none":
+        return None
+    if kind == "hsv":
+        return HsvRingDetector(
+            tuple(config["hsv_lower"]), tuple(config["hsv_upper"]),
+            close_kernel_px=config.get("close_kernel_px", 0),
+            min_circularity=config.get("min_circularity", 0.0),
+        )
+    if kind == "dino":
+        positive_centroid, negative_centroid = load_centroids(config["centroids_path"])
+        return DinoRingDetector(
+            positive_centroid, negative_centroid,
+            score_threshold=config.get("score_threshold", DEFAULT_SCORE_THRESHOLD),
+            region_threshold=config.get("region_threshold", DEFAULT_REGION_THRESHOLD),
+        )
+    raise ValueError(f"unknown detector kind: {kind!r}")
+
+
+class DetectorConfigPanel:
+    def __init__(self, parent) -> None:
+        self.frame = tk.Frame(parent, bg=_BG)
+        self.kind_var = tk.StringVar(value="none")
+
+        row = tk.Frame(self.frame, bg=_BG)
+        row.pack(fill="x")
+        tk.Label(row, text="detector", font=("monospace", 10), fg=_FG_DIM, bg=_BG).pack(
+            side="left"
+        )
+        kind_combo = ttk.Combobox(row, textvariable=self.kind_var,
+                                   values=["none", "hsv", "dino"], state="readonly", width=8)
+        kind_combo.pack(side="left", padx=(4, 0))
+        kind_combo.bind("<<ComboboxSelected>>", lambda _e: self._show_fields())
+
+        self.hsv_lower_var = tk.StringVar(value="8 85 95")
+        self.hsv_upper_var = tk.StringVar(value="25 250 245")
+        self.close_kernel_var = tk.StringVar(value="0")
+        self.min_circularity_var = tk.StringVar(value="0.0")
+        self._hsv_frame = self._build_hsv_fields()
+
+        self.centroids_var = tk.StringVar(value="data/labels/dino_centroids.npz")
+        self.score_threshold_var = tk.StringVar(value=str(DEFAULT_SCORE_THRESHOLD))
+        self.region_threshold_var = tk.StringVar(value=str(DEFAULT_REGION_THRESHOLD))
+        self._dino_frame = self._build_dino_fields()
+
+        self._show_fields()
+
+    def _entry(self, parent, var) -> tk.Entry:
+        return tk.Entry(parent, textvariable=var, width=8, bg="#1a1a22", fg=_FG,
+                         insertbackground=_FG)
+
+    def _build_hsv_fields(self) -> tk.Frame:
+        f = tk.Frame(self.frame, bg=_BG)
+        for label, var, width in [
+            ("lower (H S V)", self.hsv_lower_var, 12), ("upper (H S V)", self.hsv_upper_var, 12),
+            ("close px", self.close_kernel_var, 5), ("min circ.", self.min_circularity_var, 5),
+        ]:
+            row = tk.Frame(f, bg=_BG)
+            row.pack(fill="x", pady=1)
+            tk.Label(row, text=label, font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                     anchor="w").pack(side="left")
+            tk.Entry(row, textvariable=var, width=width, bg="#1a1a22", fg=_FG,
+                      insertbackground=_FG).pack(side="left")
+        return f
+
+    def _build_dino_fields(self) -> tk.Frame:
+        f = tk.Frame(self.frame, bg=_BG)
+        row = tk.Frame(f, bg=_BG)
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text="centroids", font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                 anchor="w").pack(side="left")
+        tk.Entry(row, textvariable=self.centroids_var, width=28, bg="#1a1a22", fg=_FG,
+                  insertbackground=_FG).pack(side="left")
+        tk.Button(row, text="...", command=self._browse_centroids, bg="#2a2a34", fg=_FG,
+                  activebackground="#3a3a48").pack(side="left", padx=(2, 0))
+        for label, var in [("score th.", self.score_threshold_var),
+                            ("region th.", self.region_threshold_var)]:
+            r = tk.Frame(f, bg=_BG)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                     anchor="w").pack(side="left")
+            tk.Entry(r, textvariable=var, width=8, bg="#1a1a22", fg=_FG,
+                      insertbackground=_FG).pack(side="left")
+        return f
+
+    def _browse_centroids(self) -> None:
+        path = filedialog.askopenfilename(initialdir="data/labels", filetypes=[("npz", "*.npz")])
+        if path:
+            self.centroids_var.set(path)
+
+    def _show_fields(self) -> None:
+        self._hsv_frame.pack_forget()
+        self._dino_frame.pack_forget()
+        kind = self.kind_var.get()
+        if kind == "hsv":
+            self._hsv_frame.pack(fill="x", pady=(4, 0))
+        elif kind == "dino":
+            self._dino_frame.pack(fill="x", pady=(4, 0))
+
+    def get_config(self) -> dict:
+        """Main-thread only - reads Tk StringVars. Raises ValueError with a
+        UI-presentable message on bad numeric input, rather than letting a
+        raw ValueError from int()/float() surface uncaught."""
+        kind = self.kind_var.get()
+        if kind == "none":
+            return {"kind": "none"}
+        if kind == "hsv":
+            try:
+                lower = tuple(int(x) for x in self.hsv_lower_var.get().split())
+                upper = tuple(int(x) for x in self.hsv_upper_var.get().split())
+                if len(lower) != 3 or len(upper) != 3:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("HSV lower/upper must be 3 space-separated integers") from None
+            try:
+                close_kernel_px = int(self.close_kernel_var.get())
+                min_circularity = float(self.min_circularity_var.get())
+            except ValueError:
+                raise ValueError("close px must be an integer, min circ. a number") from None
+            return {"kind": "hsv", "hsv_lower": lower, "hsv_upper": upper,
+                     "close_kernel_px": close_kernel_px, "min_circularity": min_circularity}
+        if kind == "dino":
+            centroids_path = Path(self.centroids_var.get().strip())
+            if not centroids_path.exists():
+                raise ValueError(f"centroids file not found: {centroids_path}")
+            try:
+                score_threshold = float(self.score_threshold_var.get())
+                region_threshold = float(self.region_threshold_var.get())
+            except ValueError:
+                raise ValueError("score/region threshold must be numbers") from None
+            return {"kind": "dino", "centroids_path": centroids_path,
+                     "score_threshold": score_threshold, "region_threshold": region_threshold}
+        raise ValueError(f"unknown detector kind: {kind!r}")

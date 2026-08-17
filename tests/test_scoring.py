@@ -102,6 +102,30 @@ def test_ring_center_error_skips_not_visible_labels():
     assert result["mean_error_px"] is None
 
 
+def test_ring_center_error_counts_false_positive_on_no_ring_frame():
+    perception = Perception(seq=0, t_infer_end=0.0, latency_ms=1.0, target_uv=(0.0, 0.0),
+                             target_scale=0.0, target_visible_p=0.9, traversability=None)
+    agent_ticks = [make_tick(0, 0.0, perception=perception)]  # fired despite no ring
+    labels = [{"frame_idx": 0, "bbox": None}]
+
+    result = ring_center_error(agent_ticks, labels, image_size=(100, 100))
+
+    assert result["n_no_ring_labels"] == 1
+    assert result["n_false_positives"] == 1
+    assert result["false_positive_rate"] == 1.0
+
+
+def test_ring_center_error_no_false_positive_when_detector_stays_silent():
+    agent_ticks = [make_tick(0, 0.0, perception=None)]  # correctly found nothing
+    labels = [{"frame_idx": 0, "bbox": None}]
+
+    result = ring_center_error(agent_ticks, labels, image_size=(100, 100))
+
+    assert result["n_no_ring_labels"] == 1
+    assert result["n_false_positives"] == 0
+    assert result["false_positive_rate"] == 0.0
+
+
 def test_ring_center_error_counts_missed_detection():
     agent_ticks = [make_tick(0, 0.0, perception=None)]  # detector found nothing
     labels = [{"frame_idx": 0, "bbox": [0.0, 0.0, 0.2, 0.2]}]

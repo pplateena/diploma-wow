@@ -44,12 +44,31 @@ from mountnav.schemas import Frame, Perception
 MODEL_NAME = "facebook/dinov2-small"
 PATCH_SIZE_PX = 14
 DEFAULT_GRID_TARGET = (252, 448)  # (height, width), both multiples of 14; ~1.78 aspect
-# Empirically swept against 32 real gold labels on run1 (docs/devlog.md,
-# 2026-08-08): a clean minimum in both position and size error around
-# 0.15-0.2, degrading on both sides (looser bleeds into background,
-# stricter starts excluding real rim patches). One episode's worth of
-# labels, not a fully validated global optimum - revisit with more data.
-DEFAULT_REGION_THRESHOLD = 0.2
+# Re-swept 2026-08-16 against clean gold-only ground truth across 3
+# episodes (the 2026-08-08 sweep that picked 0.2 was contaminated - it
+# scored blue/next-checkpoint ring labels as if they were gold, see
+# `gold_only_labels`). 0.25 minimizes size error (32.5px mean vs. 56.2px
+# at the old 0.2 under clean scoring) while position error stays within
+# the flat 0.0-0.25 score_threshold plateau (n_missed=0 throughout -
+# scripts/sweep_dino_thresholds.py).
+DEFAULT_REGION_THRESHOLD = 0.25
+# False positives on real "no ring visible" frames stay near-total
+# (fp_rate 0.88-1.00) across the whole 0.0-0.25 range and only drop at
+# >=0.30, which costs half of all true detections (n_missed 10/20, n=20
+# gold labels) - nearest-centroid's decision boundary isn't sharp enough
+# for a threshold alone to fix this (tried feeding the 70 already-labeled
+# blue-ring frames in as hard negatives too - inconclusive, n=8 no-ring
+# labels is too thin to tell signal from noise; see
+# scripts/fit_dino_centroids.py --include-blue-as-negative). 0.15 is a
+# free choice in the meantime - zero recall cost, marginal fp improvement
+# (1.00 -> 0.88) over the untuned 0.0.
+DEFAULT_SCORE_THRESHOLD = 0.15
+# Gold (current checkpoint) vs. blue (next checkpoint) - label_frames.py boxes
+# whichever ring the labeler clicked, one per frame, so a saved label's color
+# is only knowable after the fact via hsv_estimate. In the real label set
+# (2026-08-16, 98 labels) this is a clean bimodal split - hue in [7, 30] for
+# gold, [62, 120] for blue, nothing in between - so a single cutoff is safe.
+GOLD_HUE_MAX = 40.0
 
 
 def default_device() -> str:
@@ -191,7 +210,8 @@ def classify_patches_by_bbox(bbox_px: tuple[float, float, float, float], gh: int
 
 class DinoRingDetector:
     def __init__(self, positive_centroid: np.ndarray, negative_centroid: np.ndarray,
-                 score_threshold: float = 0.0, region_threshold: float = DEFAULT_REGION_THRESHOLD,
+                 score_threshold: float = DEFAULT_SCORE_THRESHOLD,
+                 region_threshold: float = DEFAULT_REGION_THRESHOLD,
                  model_name: str = MODEL_NAME, grid_target: tuple[int, int] = DEFAULT_GRID_TARGET,
                  device: str | None = None) -> None:
         self.positive_centroid = _unit(positive_centroid)
@@ -221,3 +241,16 @@ class DinoRingDetector:
 def load_centroids(path) -> tuple[np.ndarray, np.ndarray]:
     data = np.load(path)
     return data["positive_centroid"], data["negative_centroid"]
+
+
+def gold_only_labels(labels: list[dict], gold_hue_max: float = GOLD_HUE_MAX) -> list[dict]:
+    """Every real detector here (`HsvRingDetector`'s tuned hue range,
+    `DinoRingDetector`'s centroids) only targets the gold/current-checkpoint
+    ring, but scripts/label_frames.py boxes whichever ring was on screen -
+    scoring against an unfiltered label set silently compares gold
+    predictions to blue ground truth on those frames (caught 2026-08-16:
+    70/98 real labels turned out to be blue). `bbox=None` ("no ring
+    visible") passes through unfiltered - color doesn't apply to it, and
+    it's the ground truth a false-positive check needs."""
+    return [lbl for lbl in labels
+            if lbl["bbox"] is None or lbl["hsv_estimate"][0] < gold_hue_max]

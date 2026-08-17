@@ -71,7 +71,10 @@ from PIL import Image, ImageTk
 
 from mountnav.perception.base import Detector
 from mountnav.perception.baseline_cv import HsvRingDetector
-from mountnav.perception.dino_head import DEFAULT_REGION_THRESHOLD, DinoRingDetector, load_centroids
+from mountnav.perception.dino_head import (
+    DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, gold_only_labels,
+    load_centroids,
+)
 from mountnav.recorder.writer import read_episode
 from mountnav.schemas import Frame
 
@@ -160,10 +163,16 @@ class EpisodeViewer:
 
         # Ground-truth overlay: scripts/label_frames.py output, filtered to
         # this episode, keyed by frame_idx for O(1) lookup while scrubbing.
+        # Gold-only, matching what the detectors above actually track - a
+        # saved label boxes whichever ring was on screen (gold=current
+        # checkpoint, blue=next), so an unfiltered blue box drawn next to an
+        # orange gold prediction looks like a wrong detection when it isn't
+        # comparable at all (caught 2026-08-16: 70/98 real labels are blue).
         self.gt_bboxes: dict[int, list[float] | None] = {}
         if labels_path is not None:
             episode_str = str(Path(episode_dir))
-            for lbl in json.loads(labels_path.read_text()):
+            all_labels = json.loads(labels_path.read_text())
+            for lbl in gold_only_labels(all_labels):
                 if lbl["episode"] == episode_str:
                     self.gt_bboxes[lbl["frame_idx"]] = lbl["bbox"]
 
@@ -532,8 +541,10 @@ def main() -> None:
                           "(1.0 = perfect circle, 0.0 = disabled)")
     ap.add_argument("--dino-centroids", type=Path, default=None,
                      help="scripts/fit_dino_centroids.py output - uses DinoRingDetector instead")
-    ap.add_argument("--dino-score-threshold", type=float, default=0.0,
-                     help="DinoRingDetector: min (sim_pos - sim_neg) to report a detection")
+    ap.add_argument("--dino-score-threshold", type=float, default=DEFAULT_SCORE_THRESHOLD,
+                     help="DinoRingDetector: min (sim_pos - sim_neg) to report a detection - "
+                          f"default {DEFAULT_SCORE_THRESHOLD}, see dino_head.py's "
+                          "DEFAULT_SCORE_THRESHOLD comment (docs/devlog.md, 2026-08-16)")
     ap.add_argument("--dino-region-threshold", type=float, default=DEFAULT_REGION_THRESHOLD,
                      help="DinoRingDetector: separate, usually stricter threshold for which "
                           "neighboring patches join the detected region (size estimate) - "

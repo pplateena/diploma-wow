@@ -92,18 +92,35 @@ def ring_center_error(agent_ticks: list[Tick], labels: list[dict],
                        image_size: tuple[int, int]) -> dict:
     """`labels`: this episode's subset of scripts/label_frames.py's output
     (entries with "frame_idx" and "bbox", bbox=None meaning "no ring
-    visible" - those are skipped, there's nothing to measure distance to).
-    `bbox` is `[u0, v0, u1, v1]` in normalized coords, covering the ring's
-    full inferred extent even where partially occluded (labeling tool's
-    policy) - ground truth is the box's center and apparent radius (from
-    its area, same "log apparent radius" convention as `Perception.
-    target_scale`, so it's directly comparable to the detector's own size
-    estimate)."""
+    visible"). Callers should pre-filter `labels` to the detector's own
+    target color first (see `mountnav.perception.dino_head.
+    gold_only_labels`) - every real detector here only tracks the gold/
+    current-checkpoint ring, but a saved label boxes whichever ring was on
+    screen, so an unfiltered blue-ring box would silently score as a wrong
+    answer for a correct gold-only prediction. `bbox` is `[u0, v0, u1, v1]`
+    in normalized coords, covering the ring's full inferred extent even
+    where partially occluded (labeling tool's policy) - ground truth is the
+    box's center and apparent radius (from its area, same "log apparent
+    radius" convention as `Perception.target_scale`, so it's directly
+    comparable to the detector's own size estimate).
+
+    `bbox=None` labels don't contribute a position/size record (there's
+    nothing to measure distance to) but do feed `false_positive_rate` -
+    real negative ground truth for "did the detector fire when it
+    shouldn't have," which nothing scored before 2026-08-16 despite the
+    labels already existing."""
     w, h = image_size
     records = []
+    n_no_ring = 0
+    n_false_positives = 0
     for lbl in labels:
         bbox = lbl["bbox"]
         if bbox is None:
+            n_no_ring += 1
+            tick = agent_ticks[lbl["frame_idx"]]
+            perception = tick.perception
+            if perception is not None and perception.target_uv is not None:
+                n_false_positives += 1
             continue
         u0, v0, u1, v1 = bbox
         gt_center = ((u0 + u1) / 2, (v0 + v1) / 2)
@@ -134,6 +151,9 @@ def ring_center_error(agent_ticks: list[Tick], labels: list[dict],
         "n_labels_with_ring": len(records),
         "n_missed": len(records) - len(found),
         "mean_error_px": sum(found) / len(found) if found else None,
+        "n_no_ring_labels": n_no_ring,
+        "n_false_positives": n_false_positives,
+        "false_positive_rate": n_false_positives / n_no_ring if n_no_ring else None,
     }
 
 

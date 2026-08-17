@@ -1114,6 +1114,105 @@ input-vector circle.
 
 ---
 
+## Ground-truth contamination fix, false-positive metric, re-sweep - 2026-08-16
+
+### User ran the detector on unlabeled runs, live: two issues
+- "we have issue with matching anything, not specifically ring... best
+  scenario would be to return 0 rings, if there are none" - false
+  positives on ring-free frames.
+- "rings are a bit too big, now big issue" - still oversized after the
+  2026-08-08 region-growth fix, though less severe.
+- User's own framing for how to spend time right now: more labels are
+  the definite next step (20 runs, 50 random frames each, then train,
+  then AI-assisted labeling reviewed by hand) - but wanted to exhaust the
+  cheap threshold/knob ideas *before* that, not instead of it.
+
+### Investigated the label data before touching thresholds - found a real bug
+- `scripts/label_frames.py` boxes exactly one ring per frame - whichever
+  was on screen - and only `hsv_estimate` reveals after the fact whether
+  it was gold (current checkpoint) or blue (next). Checked the real
+  label set (98 labels): **70 are blue, only 20 are gold.** Hue values
+  are a clean bimodal split (7-30 vs. 62-120, nothing between) so the
+  color call itself isn't ambiguous.
+- `ring_center_error` (`scoring.py`) never filtered by color - every
+  detector here only tracks gold, so on the 70 blue-labeled frames it
+  was measuring the gold-only prediction against the *wrong ring's* box.
+  The 2026-08-08 result (mean 54.6px/median 37.1px on "32 labels") was
+  actually 12 gold + 20 blue on `run1` - contaminated, not the number to
+  trust.
+- **Fix:** `gold_only_labels()` added to `dino_head.py` (`bbox is None or
+  hsv_estimate[0] < GOLD_HUE_MAX`), applied at every site that consumes
+  labels as ground truth: `scripts/replay.py` (filters before scoring
+  and before building `always_run_on`, prints how many blue labels were
+  dropped) and `scripts/view_episode.py` (filters the GT overlay too -
+  drawing a blue box next to an orange gold prediction was reading as a
+  wrong detection when the two aren't comparable at all).
+
+### Also found: 8 real "no ring visible" labels existed and were silently discarded
+- `ring_center_error` skipped every `bbox=None` label - correct for
+  position/size (nothing to measure distance to) but it threw away the
+  *only* real negative ground truth available, and nothing computed a
+  false-positive rate at all despite the user's complaint being exactly
+  that. Added `n_no_ring_labels`/`n_false_positives`/
+  `false_positive_rate` to `ring_center_error`'s return dict, reusing
+  the same already-passed-in labels rather than a new function.
+
+### Re-swept against clean data - genuinely different numbers, not just re-labeled
+- New `scripts/sweep_dino_thresholds.py`: same cache-once-sweep-cheap
+  method as 2026-08-08's region_threshold sweep, extended to cover
+  `score_threshold` too (never swept before) and every episode with
+  labels (run1/run2/run5, 20 gold + 8 no-ring), not just run1.
+- **Clean gold-only baseline is worse than the contaminated number
+  implied:** mean 60.1px / median 46.2px / mean |size err| 56.2px at the
+  old defaults (region_threshold=0.2, score_threshold=0.0) - vs. the
+  reported 54.6/37.1/40.5. The earlier result was partly an artifact of
+  scoring against the wrong ring, not purely a better detector.
+- **region_threshold re-tuned: 0.25 beats 0.2 on clean data** - mean
+  |size err| drops to 32.5px (from 56.2px) with position error
+  unaffected (n_missed=0 holds across the whole 0.0-0.25 score_threshold
+  range regardless of region_threshold). Set as the new
+  `DEFAULT_REGION_THRESHOLD`.
+- **score_threshold: swept for the first time, and it's bad news.**
+  `fp_rate` (false positives on the 8 no-ring labels) is 1.00 at
+  threshold 0.0 and barely moves - still 0.88 at 0.25 - only dropping to
+  0.38 at 0.30, which costs 10 of 20 real detections (n_missed jumps
+  from 0 to 10). Nearest-centroid's positive/negative gap just isn't
+  sharp enough for a scalar cutoff to separate "ring" from "confident
+  wrong guess" - this is a boundary-sharpness problem, not a
+  threshold-tuning problem, mirroring how the 2026-08-07 classical-CV
+  dead end was a *representation* problem, not a color-range-tuning one.
+  Set `DEFAULT_SCORE_THRESHOLD = 0.15` anyway, since it's a strictly
+  free move in this data (fp_rate 1.00 -> 0.88, n_missed stays 0).
+- **Tried the one free lever available: blue-ring patches as hard
+  negatives.** 70 blue labels already exist and were entirely unused for
+  fitting - added `--include-blue-as-negative` to
+  `fit_dino_centroids.py` (feeds every patch inside a blue bbox into the
+  negative centroid). Result: inconclusive. At matched recall the
+  false-positive rate lands in the same place as the plain fit; n=8
+  no-ring labels is too thin to distinguish a real effect from sampling
+  noise. Not adopted as the default fit. Kept as an opt-in flag - worth
+  revisiting once there are more no-ring labels to evaluate against.
+- **Confirmed end-to-end** via `scripts/replay.py` (not just the sweep
+  script) on `run1` with the fix applied: 33 raw labels -> 20 dropped as
+  blue -> 13 remain (12 gold + 1 no-ring); mean_error_px=55.1, n_missed=0,
+  false_positive_rate=1.0 (1/1, consistent with the cross-episode 0.88-1.00
+  finding above, just a smaller sample on this one episode).
+
+### Read on the two user-reported symptoms
+- "too big": real, and now correctly measured (was previously
+  underestimated by the blue-label contamination) - `region_threshold=
+  0.25` is a genuine improvement, not a full fix.
+- "matches anything": real, quantified, and **not fixable by threshold
+  tuning alone** - the honest next step is more negative-labeled data
+  (the user's own planned next round of labeling should include
+  explicit "no ring visible" frames, not just ring frames) and/or an
+  actual trained head, not further knob search. This matches the
+  "not started: trained head" item already open below - the false-
+  positive problem is a second, independent reason to prioritize it,
+  not just the size/position accuracy ceiling.
+
+---
+
 ## Open items carried forward
 
 - `ring_index` / checkpoint progress has no known sanctioned API (§7 V9) —
@@ -1138,18 +1237,32 @@ input-vector circle.
   tuning as the main path; it's a documented dead end for now. Fine to
   revisit later specifically as an auto-labeling aid once a trained head
   exists (user's explicit framing).
-- **`DinoRingDetector` (nearest-centroid, no training) got a first real
-  result: median 92px position error on `run5`'s 35 gold labels** — see
-  2026-08-08 entry above. Not yet run on `run1`/`run2` (also have gold
-  labels). `target_scale`/size estimation is a known-bad placeholder (one
-  grid cell, not a real extent) — `size_error_px` numbers are consistently
-  unreliable until this is improved, position numbers are the trustworthy
-  ones for now.
+- **`DinoRingDetector` (nearest-centroid, no training), current real result
+  on clean gold-only ground truth (2026-08-16, 3 episodes, 20 gold + 8
+  no-ring labels):** mean 60.1px / median 46.2px position error, mean
+  |size err| 32.5px at the current tuned defaults (`region_threshold=
+  0.25`, `score_threshold=0.15`). The earlier 54.6/37.1/40.5 numbers were
+  contaminated by blue-ring labels scored as gold — see the 2026-08-16
+  entry above, don't cite the old numbers as current.
+- **False-positive rate is the real open problem, not position/size
+  accuracy**: `score_threshold` swept for the first time (2026-08-16) —
+  fp_rate on real no-ring frames stays 0.88-1.00 across nearly the whole
+  range, only dropping at the cost of half of all true detections.
+  Nearest-centroid's decision boundary isn't sharp enough; a scalar
+  threshold can't fix it alone. n=8 no-ring labels is thin — more
+  explicit "no ring visible" labeling would directly help diagnose this
+  further, not just more ring labels.
 - **Real next step: an actual trained head** (linear/MLP on frozen DINOv2
-  features) instead of the nearest-centroid stopgap — should beat it once
-  there's enough labeled data. n=20 gold labels is thin even for a shallow
-  head. `run3`/`run4` still have zero gold labels after two labeling
-  passes — worth targeted labeling attention there specifically.
+  features) instead of the nearest-centroid stopgap — two independent
+  reasons now, not just localization accuracy: (1) should beat
+  nearest-centroid on position/size once there's enough labeled data, and
+  (2) a real margin/decision boundary is very likely required to fix the
+  false-positive problem above, which threshold tuning alone can't.
+  n=20 gold labels is thin even for a shallow head. `run3`/`run4` still
+  have zero gold labels after two labeling passes. User's own plan:
+  record ~20 more runs, label 50 random frames each, train, then use the
+  trained model to assist further labeling (human-reviewed) — include
+  explicit no-ring frames in that pass, not just ring ones.
 - `ring_center_error` (`src/mountnav/replay/scoring.py`) has run against
   real labels now (`run5`, DINOv2 only) — HSV detector still only tested
   against synthetic data for this metric. Also still open: real bin edges
@@ -1166,20 +1279,339 @@ input-vector circle.
   patch-grid resolution tried — **resolved 2026-08-08, GPU available
   (RTX 3070), ~10ms/frame, ~90-100x faster.** `--detector-stride` is now
   rarely necessary on this machine; still useful as a CPU fallback.
-- **Resolved 2026-08-08**: region-growth used patch-count (area) instead
-  of bbox extent for size, and single-best-patch instead of region
-  centroid for position - both fixed, `region_threshold=0.2` swept
-  against real data. `run1` dense: mean 54.6px / median 37.1px position
-  error, mean |size error| 40.5px. Real result, one episode, not a
-  validated cross-course benchmark yet.
+- **Resolved 2026-08-08, revised 2026-08-16**: region-growth used
+  patch-count (area) instead of bbox extent for size, and
+  single-best-patch instead of region centroid for position - both
+  fixed. `region_threshold` re-swept 2026-08-16 against clean gold-only
+  ground truth (the 2026-08-08 sweep was contaminated by blue-ring
+  labels) - new default 0.25, not 0.2. Current real result: mean 60.1px
+  / median 46.2px position error, mean |size err| 32.5px. See the
+  2026-08-16 entry above for the full story.
 - With GPU headroom now available, a finer patch grid (more than 252x448)
   is worth trying for sharper localization - untested so far, resolution
   was previously capped by flat CPU cost across sizes.
-- `score_threshold` (the visibility decision, separate from
-  `region_threshold`) has never been swept - stayed at 0.0 since
-  `n_missed: 0` throughout the region_threshold sweep, so it wasn't the
-  bottleneck, but it's untuned.
+- **Resolved 2026-08-16**: `score_threshold` swept for the first time
+  (`scripts/sweep_dino_thresholds.py`) - bad news, not a clean win like
+  `region_threshold`. False positives on real no-ring frames stay
+  near-total (fp_rate 0.88-1.00) until threshold >=0.30, which costs half
+  of all true detections. Set to 0.15 as a free partial mitigation
+  (zero recall cost). The false-positive problem itself is still open -
+  see the entry above and the trained-head bullet below.
 - Real trained head (linear/MLP on frozen features) still not started -
-  might beat the nearest-centroid+region-growth approach outright rather
-  than needing further heuristic tuning. n=20 gold labels thin; `run3`/
-  `run4` still have zero.
+  now has two independent motivations: better position/size accuracy,
+  and (found 2026-08-16) a real decision boundary/margin that
+  nearest-centroid's threshold can't provide, needed to fix the
+  false-positive rate. n=20 gold labels thin; `run3`/`run4` still have
+  zero. Tried the one free lever available without new labeling - blue
+  labels as hard negatives (`fit_dino_centroids.py
+  --include-blue-as-negative`) - inconclusive at n=8 no-ring labels, not
+  adopted as default.
+
+---
+
+## Repo cleanup + persistent-grabber recorder UI - 2026-08-16
+
+### User's ask, investigated before any changes
+Three non-breakthrough requests: (1) clean out not-needed/deprecated code,
+(2) a simple record UI - create the `PortalGrabber` (window picker) once,
+then start/restart recording sessions by request with new course/mount/
+output-path args, (3) a labeler UI (file browser w/ labeled-unlabeled
+status, random-slicing-pool selection, per-run timeline for manual
+labeling, later an assisted-labeler upgrade) and possibly a merged viewer
+- explicitly "investigate what can be done, discuss the plan, only then
+changes." Full investigation + plan discussed via AskUserQuestion before
+any code moved - see below for what was decided.
+
+### Cleanup
+- Repo is small (~5k lines) - no real dead weight, but real clutter:
+  deleted `scripts/dinov2_sanity_check.py` (one-off, already run,
+  conclusion is in this file/PROJECT.md, memory already says don't
+  re-run it); moved `calibrate.py`/`calibrate_input.py`/
+  `capture_probe.py`/`live_hud.py` to `scripts/diagnostics/` (Phase-0
+  exit-criteria tools, not routine-use, but the ones you'd reach for
+  again if capture/decode/input ever breaks - not deleted); fixed a
+  stale `perception/vit.py` reference in `docs/ideas.md` (never built,
+  `dino_head.py` superseded that plan).
+  `perception/baseline_cv.py` explicitly NOT touched - user already
+  decided (2026-08-07) to keep it as a possible future auto-labeling
+  aid, not a cleanup candidate.
+- Decided via AskUserQuestion: labeler+viewer merge into one app under
+  `src/mountnav/viewer/` (matches `PROJECT.md` §2.2's original,
+  never-built repo-layout plan for that path) - recorder stays a
+  separate app (different lifecycle: live capture needs WoW running,
+  labeler/viewer is offline browsing of saved episodes). Old
+  `label_frames.py`/`view_episode.py` kept alongside the new app for a
+  transition period, not deleted immediately. `record.py`'s CLI stays
+  as-is, UI is additive (headless/scripted recording still needs it).
+  Sequential build with checkpoints, not all three phases in one pass -
+  live-tests the recorder UI against real WoW before starting the
+  bigger labeler/viewer merge.
+
+### Found live, mid-investigation: record.py's course/mount comment block was real, in-progress user data
+- While reading `record.py` to scope the recorder UI, its comment block
+  of past invocations (originally run1-run5) had grown to run6-run12
+  plus a separate `run_control` entry, added by the user directly to
+  the working tree *during this conversation* - genuine uncommitted
+  planning data, not clutter, caught before doing anything destructive
+  with it (the original plan had been to just delete this block as
+  part of the UI work). Flagged to the user rather than touched. User
+  confirmed: extract it, don't just delete it.
+- Separately noticed (via `recorded_courses()`, built for the UI, run
+  against real `data/episodes/`): **all 13 planned runs (`run1`-
+  `run12` + `run_control`) already exist on disk** - recorded live by
+  the user between messages in this same conversation, not something
+  I did. Relevant to know before any future recording-strategy
+  discussion; not otherwise acted on here.
+
+### Recorder UI
+- Extracted `scripts/record.py`'s capture->decode->write loop into
+  `mountnav.recorder.session.record_episode()` - takes an already-
+  constructed `Grabber`/`InputReader` (never owns their lifecycle) plus
+  either a `deadline` (perf_counter time, what the CLI uses) or a
+  `stop_event` (what the UI's Stop button sets), and an `on_tick`
+  callback for live progress. `scripts/record.py` is now a thin wrapper
+  over this - same CLI, same behavior, verified via the existing test
+  suite plus new tests using a fake duck-typed Grabber/InputReader (no
+  real capture device or display needed - `tests/
+  test_recorder_session.py`).
+- `mountnav.recorder.plan` - the extracted course/mount list
+  (`data/course_plan.json`, tracked in git - only `data/episodes/` and
+  `data/labels/` are gitignored, not `data/` itself), plus
+  `recorded_courses()` (reads live from `data/episodes/*/manifest.json`
+  - deliberately not a stored status field, can't go stale) and
+  `next_unrecorded_entry()` (first plan entry not yet recorded, in plan
+  order). `tests/test_recorder_plan.py` covers all of it with temp
+  dirs, no real episodes needed.
+- `mountnav.recorder.ui.RecorderApp` (`scripts/record_ui.py`): Connect
+  once (backend choice + Connect button, builds one `Grabber` + one
+  `InputReader` on a background thread so Tk keeps rendering while the
+  portal picker, if it appears, blocks for up to 120s), then a form
+  (course/mount/fov/out/optional seconds, "Fill next from plan") with
+  Start/Stop reusing the same connected grabber for as many sessions as
+  wanted. Every worker thread (connect, each recording session) reports
+  back through a `queue.Queue` drained by a `root.after()` poll - direct
+  Tk widget access from a non-main thread isn't safe, this is the
+  standard pattern around that.
+- Smoke-tested widget construction (`RecorderApp()` builds without
+  error, correctly suggests `run13` as the next output dir given the
+  real `data/episodes/` state) - a real display was available in this
+  environment for that. **Not tested against a real portal picker,
+  GStreamer pipeline, or WoW window** - no live game available here.
+  Next step before trusting it for real recording: run it live.
+
+### User's live test, 2026-08-17: worked, found one real bug
+- User ran the recorder live: `mirror_of_the_sky_dash`/
+  `crimson_shreddertank`, 1624 frames, **0 decode failures, 0% dropped
+  fraction** - portal picker, GStreamer pipeline, capture->decode->write
+  loop all genuinely work end to end.
+- Landed in the wrong place: `scripts/data/episodes/run13/` instead of
+  the repo-root `data/episodes/run13/`. Root cause: `plan.py`'s
+  `DEFAULT_PLAN_PATH`/`DEFAULT_EPISODES_ROOT` were plain
+  `Path("data/...")` - cwd-relative, so launching `record_ui.py` from
+  inside `scripts/` (not the repo root) silently wrote there instead.
+  Found by noticing an unexpected `?? scripts/data/` in `git status`,
+  not by the user reporting it directly - verified real (byte-exact
+  `frames.bin` size check against the manifest, `ticks.jsonl` line
+  count matched `n_frames`) and moved intact to `data/episodes/run13/`
+  before touching any code, then fixed: both defaults now anchor to
+  `Path(__file__).resolve()...` (repo root), same pattern
+  `session.py`'s `REPO_ROOT` already used. `scripts/record.py`'s own
+  `--out` is unaffected (always a plain user-supplied CLI arg, not one
+  of these defaults).
+- User's follow-up requests, same session: manually-typed course/mount
+  pairs that aren't already in the plan get auto-appended to `data/
+  course_plan.json` (tagged `section="manual"`) when a recording
+  starts; the plan is reloaded live (mtime-checked every UI poll tick,
+  not just once at startup) since the user edits the file directly too;
+  course/mount input gets `" " -> "_"` normalized (`normalize_name`);
+  and the "next out dir" suggestion is now driven by the *plan's*
+  highest `run_hint` number (not just existing `data/episodes/`
+  directories) so a plan entry added ahead of actually recording it
+  still reserves its number - `next_run_out_dir` takes the max across
+  both sources, never colliding with either. `save_plan` writes one
+  entry per line with a blank line between `section` groups (not
+  `json.dumps`'s single-line default) to preserve the file's existing
+  hand-edited, human-readable style.
+- 72/72 tests pass (`tests/test_recorder_plan.py` extended with
+  `save_plan`/`normalize_name`/updated `next_run_out_dir` coverage).
+
+---
+
+## Merged labeler/viewer - src/mountnav/viewer/ - 2026-08-17
+
+### The last piece of the 2026-08-16 plan, built after the recorder UI's live test passed
+User: recording works, hasn't reviewed footage yet, wants the merged
+labeler/viewer built before committing anything so they can review
+everything together. Re-read scripts/label_frames.py and scripts/
+view_episode.py in full (not from memory) before designing, to build on
+exact current behavior rather than a stale recollection.
+
+### Package layout - pure logic separated from Tk, matching this project's usual split
+- `episodes.py` - `discover_episodes()` reads only manifest.json per
+  episode (never `read_episode()`, which memmaps frames.bin and parses
+  every ticks.jsonl line) - the picker screen listing 20 real episodes
+  stays instant regardless of episode size. `DEFAULT_EPISODES_ROOT`/
+  `DEFAULT_LABELS_PATH` are plain relative paths, deliberately **not**
+  repo-root-anchored like `mountnav.recorder.plan` - the 98 real labels
+  already store `episode` as a relative path string
+  (`str(Path("data/episodes/runN"))`), and anchoring here would silently
+  stop matching them. Run `scripts/label_view.py` from the repo root,
+  same unwritten requirement the two older scripts already had.
+- `sampling.py` - random-batch pool built from each episode's manifest
+  `n_frames` directly, not by loading every tick like the original
+  `label_frames.py._load_pool` did - doesn't scale as episode count grows
+  (already at 20).
+- `labels_io.py` - same `data/labels/ring_bboxes.json` schema, unchanged.
+  New: `upsert_label()` - replaces an existing (episode, frame_idx) entry
+  instead of appending a duplicate, needed because the timeline screen
+  (unlike the original append-only `label_frames.py`) lets the user
+  revisit and relabel *any* frame, including already-labeled ones.
+  Without this, a duplicate would corrupt every consumer that assumes one
+  label per frame (`sampling.py`'s exclusion set, `ring_center_error`,
+  the GT-overlay lookup).
+- `rim_color.py` - `_sample_rim_hsv` extracted from `label_frames.py`
+  unchanged, now actually tested directly (it wasn't before).
+- `canvas.py` - `FrameCanvas`: the fit-to-canvas/scale/offset/click-
+  mapping/overlay-drawing logic that had grown independently in both old
+  scripts (the type checker had flagged the duplication), now one widget
+  both new screens share.
+- `detector_config.py` - live detector picker (none/HSV/DINOv2) +
+  parameters, replacing `view_episode.py`'s CLI-only flags. Split
+  `get_config()` (Tk-thread-only, reads StringVars) from `build_detector()`
+  (pure, thread-safe) on purpose - DINOv2 construction loads a real model
+  and must not block the UI, same reasoning as `mountnav.recorder.ui`'s
+  worker-thread pattern.
+- `picker.py` / `random_batch_screen.py` / `timeline_screen.py` / `app.py`
+  - the three screens plus the app that swaps between them.
+
+### Design call the user explicitly deferred to me (2026-08-16): merge viewer into the labeler
+Went with one screen, not two: `TimelineScreen` **is** the viewer whenever
+no relabeling happens, and the labeler whenever it does - same widget,
+same overlays, no mode toggle needed. Reasoning already recorded in the
+2026-08-16 investigation entry (>70% feature overlap, shared canvas math);
+this session confirmed it in practice - viewing and relabeling share every
+piece of state (loaded episode, GT overlay, detector overlay) so a
+separate mode would have meant either duplicating that state or awkwardly
+passing it between two screens for no benefit.
+
+### Real behavior changes from the two old scripts, not just a straight port
+- **Detector predictions are lazy, not an upfront batch pass.** The old
+  `view_episode.py` ran the detector over every `stride`-th tick *before*
+  the window even appeared, blocking on it - fine for a fixed CLI config,
+  bad for a live "change detector settings" panel (would mean re-running
+  over the whole episode on every config change). Now: background thread,
+  per-frame, cached by `(detector_rebuild_epoch, frame_idx)`, ~150ms
+  debounced against the slider so fast scrubbing doesn't fire a detection
+  per intermediate frame. Verified live: applied an HSV detector against a
+  real 2348-tick episode, scrubbed, relabeled, cleared - no stutter, no
+  stale predictions left showing after a config change (epoch bump makes
+  old cache entries simply unreachable, not explicitly cleared).
+- **GT overlay color-codes gold vs. blue instead of filtering to gold-
+  only.** `view_episode.py` filtered to `gold_only_labels()` (2026-08-16
+  fix) because it only ever scored a gold-only detector. This tool is for
+  *editing* labels, so it shows whatever's there regardless of color -
+  gold-tinted outline vs. blue-tinted outline - rather than hiding a real
+  blue-ring label the user might want to look at or fix.
+- **Undo semantics differ by screen on purpose, not by oversight.**
+  Random-batch mode: 'u' undoes the *last thing this session labeled* and
+  steps back (matches the original sequential-queue behavior). Timeline
+  mode: 'u' clears whatever label exists for the *currently displayed*
+  frame - there's no "last" in a random-access scrubber, so "undo" has to
+  mean something else there.
+
+### Bug caught before it shipped: double-destroy on "< Back"
+First draft had each screen's own "< Back" button call `self.destroy()`
+*and then* call `on_back()` (→ `app.show_picker` → `_swap()` → destroys
+`self._screen` again) - would have raised `TclError` on an already-
+destroyed Tk frame every single time a screen was left. Caught by
+reasoning through the callback chain before testing, not by hitting the
+crash - fixed by making `_swap()` the *only* place that ever calls
+`.destroy()`; both screens' "< Back" buttons now just call `on_back`
+directly. Documented in both screens' `destroy()` docstrings so it isn't
+reintroduced.
+
+### Tested for real, not just constructed
+A display was available in this sandbox (as with the recorder UI), so
+beyond widget-construction smoke tests: ran the actual 2-click-bbox flow
+against real episode data (`data/episodes/run1`, 1920x1072 frames) via
+synthetic click events into a **temp** labels file - verified `n`/undo,
+verified the timeline screen's live HSV-detector apply (background thread
++ poll loop) actually activates and the debounced detection populates a
+prediction, verified relabel-and-clear round-trips correctly, and ran a
+7-step navigation sequence (picker → random batch → picker → timeline →
+picker → timeline → picker) with no double-destroy crash. Confirmed
+`data/labels/ring_bboxes.json` (98 real labels) was untouched by any of
+this afterward. Not tested: DINOv2 detector construction specifically (no
+need to pay the model-load cost in a smoke test; the construction path is
+identical to what `fit_dino_centroids.py`/`replay.py` already exercise for
+real) - real interactive mouse/keyboard use by the user is still the next
+real test, same caveat as the recorder UI before its live test.
+93/93 tests pass (21 new: `test_viewer_episodes.py`, `test_viewer_
+sampling.py`, `test_viewer_labels_io.py`, `test_viewer_rim_color.py`,
+`test_viewer_detector_config.py`).
+
+### Bug: live detection never actually ran during playback - 2026-08-17
+User: "any chance we have dino live when space is pressed and video is
+playing?" - it should have already been live, and wasn't. Root cause: the
+150ms debounce-after-idle (`_schedule_detection`) was designed for
+scrubbing (don't fire a detection for every intermediate frame while
+dragging the slider), but playback re-renders every ~20-30ms at normal
+speed - *faster* than the 150ms window - so every frame during Play
+cancelled and rescheduled the previous frame's pending detection before it
+ever fired. Detection only ever ran once scrubbing/playback actually
+stopped and stayed idle past 150ms - i.e. never during continuous
+playback, exactly the reported symptom.
+
+**Fix: replaced the debounce with a single-in-flight, chase-the-latest-
+frame design** (`_request_detection`/`_launch_detection`, `mountnav.
+viewer.timeline_screen`). At most one detection thread runs at a time; if
+one's already running when a new frame renders, the new frame's index is
+just remembered (`_latest_wanted_idx`) and picked up the instant the
+current one finishes (`_poll()`'s `detect_done`/`detect_error` handling).
+This self-throttles to whatever the detector can actually keep up with -
+every frame for a fast one, only the newest frame for a slow one - with no
+arbitrary timeout to tune, and it's strictly better for scrubbing too (a
+paused frame's prediction now appears immediately instead of after a
+150ms wait). No new dependency, no new thread-safety surface - same
+queue+poll pattern already in use, just a different trigger policy.
+
+**Verified live, not just by re-reading the logic:** applied an HSV
+detector, started Play, and confirmed 22 distinct frame indices actually
+received real (not stale/cached-only) detections during a single ~1.2s
+playback burst (idx 0 -> 73) - real evidence detection is running
+continuously during playback now, not just once per pause. 93/93 tests
+still pass (no test coverage added specifically for this - it's a Tk
+timing/threading interaction, exercised via the same live playback
+smoke-test method as the rest of this tool, not a unit-testable pure
+function).
+
+### That fix was incomplete - real DINO still didn't show live, second bug found
+User tried it for real: "doesn't seem like it started to work live." The
+first fix's live test only used `HsvRingDetector` (near-instant, <1ms) -
+re-tested with the real `DinoRingDetector` (GPU, ~10-30ms/frame in this
+UI's actual per-call overhead) and found the overlay still never updated
+during playback, despite detection genuinely running: 44 real results
+computed over one 5s playback burst, `canvas._pred` changed **zero**
+times. Root cause: `_apply_perception`'s staleness guard was
+`key != (self._detector_epoch, self.idx)` - it discarded any result that
+didn't match the *exact* frame currently on screen. During continuous
+playback the displayed frame has essentially always advanced by the time
+even a fast detection completes, so every result was "stale" by this
+check and got silently thrown away - the chase-the-latest-frame fix above
+made detection *run* continuously, but nothing it produced was ever
+allowed to actually show.
+
+**Fix:** dropped the frame-index half of the check, keeping only
+`key[0] != self._detector_epoch` (still discard a result from a since-
+replaced detector - that one's a real correctness issue, not a staleness
+nitpick). A same-epoch prediction lagging the display by a frame or two
+during smooth playback is what "live" is supposed to look like for a
+detector slower than the frame rate - exact per-frame accuracy was never
+the ask. Re-ran the identical DINO playback test: 31 visible overlay
+updates in 5s, all carrying a real detection.
+
+**Lesson, noted for next time:** the first fix's live test used the fast
+detector as a stand-in for "a detector," which hid a bug that only shows
+up with a slower one - should have tested with the specific detector the
+user actually asked about (DINO) the first time, not the cheapest one
+available.

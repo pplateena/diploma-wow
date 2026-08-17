@@ -21,8 +21,8 @@ SAFETY:
   - Movement is injected in small chunks with short sleeps between them, to
     look like a real mouse's report rate rather than one giant instant jump.
 
-    python scripts/calibrate_input.py --dyaw-counts 1000
-    python scripts/calibrate_input.py --dpitch-counts 500   # no telemetry
+    python scripts/diagnostics/calibrate_input.py --dyaw-counts 1000
+    python scripts/diagnostics/calibrate_input.py --dpitch-counts 500   # no telemetry
                                                               # ground truth
                                                               # for pitch -
                                                               # eyeball it
