@@ -22,6 +22,42 @@ _FG_DIM = "#7a7a88"
 _ACCENT = "#39ff6a"
 
 
+class _CheckToggle:
+    """A plain clickable Label standing in for `tk.Checkbutton` - on Linux,
+    GTK theme engines (Fedora's included) frequently draw the native
+    indicator glyph in a fixed color the theme controls, which `tk.
+    Checkbutton`'s `selectcolor`/`fg` options can't reliably override,
+    making the checkmark invisible against a dark background (reported
+    live, 2026-08-18: "black on black"). Drawing the glyph ourselves as
+    label text sidesteps native theme rendering entirely - full, portable
+    control over its color.
+
+    No Tk variable trace is used to stay in sync with external changes
+    (e.g. "Select all") - a trace callback would try to `.configure()` a
+    since-destroyed Label after the next `refresh()` rebuilds every row,
+    since the underlying `BooleanVar`s persist across refreshes but the
+    widgets don't. Callers that mutate the variable directly must call
+    `.render()` afterward instead (see `PickerScreen._set_all`)."""
+
+    def __init__(self, parent, variable: tk.BooleanVar) -> None:
+        self.var = variable
+        self.label = tk.Label(parent, font=("monospace", 13), bg=_BG, cursor="hand2")
+        self.label.bind("<Button-1>", self._on_click)
+        self.render()
+
+    def _on_click(self, _event=None) -> None:
+        self.var.set(not self.var.get())
+        self.render()
+
+    def render(self) -> None:
+        checked = self.var.get()
+        self.label.configure(text="[x]" if checked else "[ ]",
+                              fg=_ACCENT if checked else _FG_DIM)
+
+    def pack(self, **kw) -> None:
+        self.label.pack(**kw)
+
+
 class PickerScreen:
     def __init__(self, parent, on_start_random_batch: Callable[[list, Path], None],
                  on_open_timeline: Callable[[Path], None],
@@ -32,6 +68,7 @@ class PickerScreen:
         self._on_start_random_batch = on_start_random_batch
         self._on_open_timeline = on_open_timeline
         self._checked: dict[Path, tk.BooleanVar] = {}
+        self._toggles: dict[Path, _CheckToggle] = {}
 
         self.frame = tk.Frame(parent, bg=_BG)
 
@@ -82,6 +119,7 @@ class PickerScreen:
     def refresh(self) -> None:
         for child in self._rows_frame.winfo_children():
             child.destroy()
+        self._toggles = {}
         self._episodes = discover_episodes(self.episodes_root)
         labels = load_labels(self.labels_path)
 
@@ -99,8 +137,9 @@ class PickerScreen:
 
             row = tk.Frame(self._rows_frame, bg=_BG)
             row.pack(fill="x")
-            tk.Checkbutton(row, variable=var, bg=_BG, activebackground=_BG,
-                            selectcolor="#1a1a22").pack(side="left")
+            toggle = _CheckToggle(row, var)
+            toggle.pack(side="left", padx=(2, 6))
+            self._toggles[ep.path] = toggle
             tk.Label(row, text=ep.path.name, font=("monospace", 9), fg=_FG, bg=_BG,
                      width=20, anchor="w").pack(side="left")
             tk.Label(row, text=ep.course, font=("monospace", 9), fg=_FG, bg=_BG,
@@ -121,6 +160,8 @@ class PickerScreen:
     def _set_all(self, value: bool) -> None:
         for var in self._checked.values():
             var.set(value)
+        for toggle in self._toggles.values():
+            toggle.render()
 
     def _start_random_batch(self) -> None:
         try:

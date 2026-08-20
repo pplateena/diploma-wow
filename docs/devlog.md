@@ -1615,3 +1615,260 @@ detector as a stand-in for "a detector," which hid a bug that only shows
 up with a slower one - should have tested with the specific detector the
 user actually asked about (DINO) the first time, not the cheapest one
 available.
+
+### Stratified random-batch sampling - 2026-08-18
+User asked directly: "have you introduced smart video slicing to receive
+maximum amount of useful frames?" Honest answer at the time: no -
+`sample_pool` was plain independent-uniform random. That can (and, over
+enough draws, will) clump picks close together in time by chance - at
+~50fps capture, several picks landing within a couple seconds of each
+other are near-duplicates, wasting labeling effort instead of covering
+more of the episode.
+
+**Fix:** `sample_pool` now defaults to `stratified=True` - divides the
+pool (already ordered episode-by-episode, frame_idx ascending within each
+- see `build_pool`) into `n` roughly equal contiguous chunks and picks one
+random element per chunk, guaranteeing spread instead of hoping for it.
+`stratified=False` keeps the old plain-random behavior available. No
+picker.py change needed - `PickerScreen._start_random_batch` already just
+calls `sample_pool(pool, n)`, so it picked up the new default for free.
+
+Verified against the real pool (20 episodes, 52,586 unlabeled frames): a
+50-frame draw landed in every episode, worst-case gap between two picks in
+the same episode was 110 frames (~2s at ~50fps), most gaps in the
+hundreds-to-thousands range. 97/97 tests pass (`tests/
+test_viewer_sampling.py` extended with stratified-spread, default-is-
+stratified, and n<=0 coverage).
+
+### Picker checkboxes invisible on Linux/GTK - "black on black" - 2026-08-18
+User: "make checks more visible, they are black on black background,
+maybe thats fedora themes." Real cause, not actually Fedora-specific:
+`tk.Checkbutton`'s indicator glyph is drawn by the native GTK theme engine
+on Linux, and `selectcolor`/`fg` frequently can't override that native
+rendering - a known, long-standing Tk annoyance, not something specific
+to this app's dark palette or this user's distro.
+
+**Fix:** replaced `tk.Checkbutton` in `picker.py` with `_CheckToggle` - a
+plain clickable `Label` showing `[x]`/`[ ]` as literal text, colored
+directly (`_ACCENT` green when checked, `_FG_DIM` gray when unchecked) -
+no native indicator involved at all, so no theme engine can override it.
+ASCII text, not a unicode checkbox glyph, to avoid any font-availability
+risk. No Tk variable trace to stay in sync with "Select all"/"Deselect
+all" (a trace callback would try to reconfigure an already-destroyed
+Label after the next `refresh()` rebuilds every row, since the underlying
+`BooleanVar`s persist across refreshes but the widgets don't) - callers
+that mutate the variable directly now call `.render()` explicitly instead
+(`PickerScreen._set_all`). Verified live: click-to-toggle, Select
+all/Deselect all, and refresh all update the visible glyph and color
+correctly, in sync with the underlying `BooleanVar` state. 97/97 tests
+still pass (no new tests - this is a rendering/color fix, not new
+logic).
+
+---
+
+## Re-tuned with 5x the label data - 2026-08-18
+
+User labeled 400 new frames with the merged labeler. Real jump: 98 ->
+**493 labels total**, no-ring 8 -> **56** (across 16 episodes, not
+clustered in 1-2), gold 20 -> **45**, spanning **17 episodes** instead of
+3. This is the first time the false-positive sweep has had enough data to
+actually trust, not just the best available.
+
+- Refit centroids (`fit_dino_centroids.py`, now 353 positive / 25,357
+  negative patch embeddings from 45 gold frames, up from 164/11,267).
+- Re-swept (`sweep_dino_thresholds.py`) - a real, smooth precision/recall
+  curve is visible now, not noise: `fp_rate` 1.00 / 0.88 / 0.54 / 0.29 /
+  0.11 at `score_threshold` 0.0 / 0.15 / 0.20 / 0.25 / 0.30, missing 0 / 1
+  / 6 / 13 / 21 of 45 gold detections respectively. **Set
+  `DEFAULT_SCORE_THRESHOLD = 0.20`** (was 0.15) - a real fp_rate cut
+  (~1.00 -> 0.54) for a cheap recall cost (13%), not just the "free, zero-
+  cost" pick the thin n=8 data could only support before.
+  `region_threshold` re-checked, still 0.25 - same tradeoff shape as
+  before, no change.
+- Re-tried blue-ring-as-hard-negative with the much larger blue set (392,
+  up from 70): genuinely conclusive this time, and the answer is mixed,
+  not a clean win. At the high-recall end it's a real small improvement
+  (fp_rate 0.54 -> 0.50 at ~87% recall, score_threshold 0.20 -> 0.15).
+  At the aggressive/low-recall end it's actually *worse* than the plain
+  fit (e.g. ~45-55% recall: plain interpolates to roughly fp≈0.13, blue-
+  neg measures 0.21) - the two curves cross rather than one dominating.
+  Not adopted as the shipped centroid default; `--include-blue-as-
+  negative` stays available for whoever wants that specific tradeoff.
+- Confirmed end-to-end via `scripts/replay.py` on `run1` (not just the
+  sweep script): mean_error_px=60.8, n_missed=1/12, consistent with the
+  aggregate sweep.
+
+**Read on the bigger picture:** false positives are measurably, genuinely
+better now (real evidence, not a guess) - but the structural ceiling
+described in the 2026-08-16 entry is unchanged: even the most aggressive
+setting swept (0.30) only gets fp_rate to 0.11 by giving up nearly half of
+all real detections. Nearest-centroid still can't get both good precision
+*and* good recall at once. With 353 positive / 25k+ negative patch
+embeddings and explicit no-ring image-level examples now available, a
+real trained head (linear/MLP probe on frozen DINOv2 features) is
+substantially better-supported by data than it was at n=20 gold labels -
+this is the natural next step, not another threshold sweep.
+
+---
+
+## Trained head: first real result beats nearest-centroid - 2026-08-18
+
+User: "start on the trained head." Built `mountnav.perception.trained_head`
+(`LinearHead`/`MlpHead` - plain PyTorch, not scikit-learn, since torch is
+already a dependency and it keeps the door open to an MLP without a
+second training-loop implementation; `TrainedHeadDetector`,
+`save_head`/`load_head`) and `scripts/train_dino_head.py`.
+
+### Refactor first: shared localization, not a second copy
+`dino_head.score_patches` did two jobs at once - compute the nearest-
+centroid score, then flood-fill/extent/position localization. Split into
+`localize_from_scores(score, gh, gw, w, h, score_threshold,
+region_threshold)` (pure, score-source-agnostic) + `score_patches` as a
+thin wrapper computing the centroid-diff score and calling it.
+`TrainedHeadDetector` calls `localize_from_scores` directly with
+`sigmoid(head(patch))` as the score - same downstream logic, not a fork.
+Confirmed behavior-preserving: all of `tests/test_dino_head.py` passed
+unchanged after the refactor, no test edits needed.
+
+### Held out by episode, not frame - and had to pick which ones carefully
+`HOLDOUT_EPISODES = {run5, run10, run15, run20}` - PROJECT.md's own stated
+methodology (hold out a *course*, frames within a run are near-duplicates
+and inflate metrics). Real constraint: gold labels are heavily
+concentrated (run1: 12, run18: 17 - together 29 of all 45 gold labels).
+Held out 4 *other* episodes with decent-but-not-dominant coverage instead
+(10 gold / 20 no-ring combined) so training doesn't lose a third of its
+already-thin positive signal. Provisional, not permanent - revisit once
+gold labels are less concentrated.
+
+### Training data: the no-ring class nearest-centroid's fit never used at the patch level
+Gold labels -> positive/negative patches via `classify_patches_by_bbox`
+(same as `fit_dino_centroids.py`). No-ring labels -> *every* patch in the
+frame is negative - 234 positive / 40,525 negative patches available from
+training episodes alone. Subsampled negatives to 30:1 against positives
+(7,020 kept) rather than using the raw ~173:1 imbalance directly as a
+`pos_weight` - better-conditioned optimization for this little data,
+standard practice at this imbalance level. `BCEWithLogitsLoss` with
+`pos_weight` matching the post-subsample ratio, Adam, 200 epochs,
+weight_decay=1e-4. Trained in seconds on GPU.
+
+### First result: real, but the initial threshold sweep range was wrong
+`--score-thresholds 0.3...0.8` showed fp_rate stuck at ~1.0 the whole
+range and identical position/size numbers across it - looked broken.
+Checked score distributions directly on a holdout no-ring frame before
+concluding anything: most patches score very low (median 0.005) but
+occasional confident spikes (max 0.99) appear even on frames with no
+ring - the swept range simply never got high enough to exclude them.
+Added `--eval-only` to the training script (load an already-trained head,
+skip training, just re-sweep - cheap to explore thresholds without
+retraining every time) and swept up to 0.999.
+
+### Real result, held-out episodes, never seen during training:
+| score_th | region_th | recall | fp_rate | mean pos | median pos | mean\|size\| |
+|---|---|---|---|---|---|---|
+| 0.90 | 0.95 | 100% | 0.75 | 41.1 | 21.4 | 40.7 |
+| 0.95 | 0.95 | 90% | 0.50 | 31.0 | 21.0 | 43.1 |
+| 0.98 | 0.95 | 80% | 0.30 | 29.5 | 19.6 | 45.7 |
+
+`region_threshold` swept 0.4->0.99: same U-shape as `DinoRingDetector`'s
+region_threshold sweep - size error keeps improving with a stricter
+threshold, position error gets worse past ~0.95 (over-shrinking excludes
+real rim patches). **0.95 balances both.**
+
+**Beats nearest-centroid at matched recall, on both axes that matter:**
+at ~80% recall, nearest-centroid interpolates to roughly fp_rate≈0.13-0.4
+depending on exact recall point with median position 36-47px; the trained
+head gets fp_rate 0.30 with median position 19.6-23.2px - genuinely
+better precision *and* better localization, not a tradeoff between them.
+Size error is the one metric that's *worse* than nearest-centroid (45.7px
+vs. ~27-42px) - plausible explanation: the classifier was trained purely
+for patch-level positive/negative separation, never explicitly for
+"produce a spatially smooth score field the flood-fill can extend
+correctly through" - not investigated further yet.
+
+Set `DEFAULT_SCORE_THRESHOLD = 0.98`, `DEFAULT_REGION_THRESHOLD = 0.95` in
+`trained_head.py` - favors precision over recall deliberately (missed
+detections degrade gracefully via the tracker's D4 extrapolation; a
+confident false positive doesn't - same reasoning already applied to
+`DinoRingDetector`'s threshold choice). n=10 gold / 20 no-ring holdout is
+still thin - a real result, not a fully validated benchmark.
+
+### Wired into the real tools, not just the sweep script
+`scripts/replay.py --dino-head <path>` (`TrainedHeadDetector`, alongside
+`--hsv-lower`/`--dino-centroids`) and `mountnav.viewer.detector_config`
+(third detector kind, "trained", in the timeline screen's live panel).
+Confirmed end-to-end on `run5` (holdout episode) via the real
+`replay.py` pipeline: mean_error_px=20.9, n_missed=0/6,
+false_positive_rate=0.57 (4/7) - consistent with the aggregate sweep
+given the much smaller per-episode n. Live-tested in the merged
+viewer: applied the trained detector, pressed Play, confirmed 26 visible
+prediction updates over a 4s playback burst - live detection (the
+2026-08-17 fix) works for this detector kind too, not just DINO/HSV.
+
+104/104 tests pass (7 new: `tests/test_trained_head.py` - `LinearHead`/
+`MlpHead` forward-pass shapes, save/load round-trips including a real bug
+caught and fixed - `load_head` wasn't persisting `MlpHead`'s `hidden`
+size, always reconstructing with the default regardless of what was
+actually trained - plus `localize_from_scores` exercised directly with a
+synthetic score array).
+
+## Trained head size error fixed: decoupled size threshold - 2026-08-21
+
+User: "where can we go further on the trained head? prediction size is
+the real issue currently." Ran the `region_threshold` sweep first
+(`--eval-only`, wider range 0.5->0.99): a real U-shape, same as the
+2026-08-18 entry describes, but no single value serves both metrics -
+size error keeps improving all the way to 0.99 (29.1px) while position
+error gets sharply worse past ~0.95 (mean 29.5px -> 52.2px, median 19.6px
+-> 36.2px). The shipped default (0.95) already sits at the position-error
+minimum, so retuning this one knob only trades position accuracy for size
+accuracy, not a free win.
+
+### Diagnosis: the sigmoid score field is saturated
+Checked real score distributions on true rim patches from 5 holdout gold
+frames before assuming anything: median score 0.995, p75 0.999 - but 25%
+of rim patches (occluded/partial-rim ones) score under 0.92, some as low
+as 0.02. The sigmoid squashes almost the entire "yes, ring" range into
+[0.9, 1.0]. That explains both symptoms from one cause: a loose threshold
+lets ambiguous background patches bleed into the region (size
+overestimated, echoes the 2026-08-08 "overflowing outward" bug in
+`DinoRingDetector`'s early tuning); a strict threshold keeps only the
+highest-confidence core, so the region shrinks to a noisy few-patch
+cluster and the centroid destabilizes (echoes the 2026-08-08 "sits on rim
+edge" bug). One threshold can't hit both targets because it's answering
+two different questions.
+
+Tested (not assumed) whether a monotonic reparametrization could help -
+ran the same sweep in raw pre-sigmoid logit space instead of post-sigmoid
+probability. Reproduced the *exact same* curve (region_th=3.0 logits ~
+mean_pos 30.6/median 19.6/size 43.0, matching sigmoid region_th=0.94
+almost exactly) - expected in hindsight, since flood-fill only depends on
+rank order and sigmoid is monotonic, but worth confirming empirically
+rather than chasing a dead end.
+
+### Fix: a third, separate threshold for size only
+Added `size_threshold` (optional, default `None`) to
+`localize_from_scores` - the region still grows via `region_threshold`
+(so position, which uses the whole region's centroid, is untouched), but
+the size extent is computed from only the subset of that region scoring
+above the stricter `size_threshold`, falling back to the full region if
+nothing qualifies. `DinoRingDetector` passes `None` (unaffected, cosine-
+difference score field is smooth and was never observed to need this -
+`score_patches`'s tests still pass unchanged).
+
+Swept against the 4 held-out episodes at the shipped `region_threshold=
+0.95`: size error dropped from 45.7px to a stable 28.7-31.5px across the
+whole `size_threshold in [0.985, 0.998]` range - not a knife-edge fluke.
+Position (29.5px mean / 19.6px median) and fp_rate (0.30) both completely
+unchanged, since they never depended on this threshold. **Set
+`DEFAULT_SIZE_THRESHOLD = 0.995`** in `trained_head.py` (middle of the
+stable range). Trained head's size accuracy is now *better* than
+`DinoRingDetector`'s (28.7-31.5px vs. ~27-42px) rather than the one
+metric it lost on.
+
+Wired through: `TrainedHeadDetector.__init__`/`.detect()`,
+`scripts/replay.py --head-size-threshold`, the viewer's `detector_config`
+panel (third field for the "trained" kind), `scripts/
+train_dino_head.py`'s `--eval-only` sweep (`--size-thresholds`, now a 3D
+sweep). 107/107 tests pass (3 new in `test_trained_head.py`: shrinks
+extent without moving position, falls back to the full region when
+nothing clears the stricter bar, default ordering sanity check).

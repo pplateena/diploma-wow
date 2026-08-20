@@ -52,17 +52,23 @@ DEFAULT_GRID_TARGET = (252, 448)  # (height, width), both multiples of 14; ~1.78
 # the flat 0.0-0.25 score_threshold plateau (n_missed=0 throughout -
 # scripts/sweep_dino_thresholds.py).
 DEFAULT_REGION_THRESHOLD = 0.25
-# False positives on real "no ring visible" frames stay near-total
-# (fp_rate 0.88-1.00) across the whole 0.0-0.25 range and only drop at
-# >=0.30, which costs half of all true detections (n_missed 10/20, n=20
-# gold labels) - nearest-centroid's decision boundary isn't sharp enough
-# for a threshold alone to fix this (tried feeding the 70 already-labeled
-# blue-ring frames in as hard negatives too - inconclusive, n=8 no-ring
-# labels is too thin to tell signal from noise; see
-# scripts/fit_dino_centroids.py --include-blue-as-negative). 0.15 is a
-# free choice in the meantime - zero recall cost, marginal fp improvement
-# (1.00 -> 0.88) over the untuned 0.0.
-DEFAULT_SCORE_THRESHOLD = 0.15
+# Re-swept 2026-08-18 with much more real data (45 gold / 56 no-ring
+# labels across 17 episodes, up from 20/8 across 3 - the earlier n=8
+# no-ring set was too thin to trust) - a real, smooth precision/recall
+# curve is visible now, not just noise: fp_rate 1.00/0.88/0.54/0.29/0.11
+# at score_threshold 0.0/0.15/0.20/0.25/0.30, missing 0/1/6/13/21 of 45
+# gold detections respectively. 0.20 is the new default: a real fp_rate
+# cut (~1.00 -> 0.54) for a cheap recall cost (13% missed) - the
+# structural ceiling (fp_rate never gets low without gutting recall) is
+# unchanged and still argues for a trained head eventually, but this is a
+# genuine, not just "free," improvement now that there's data to trust.
+# Re-tried blue-ring-as-hard-negative with the much larger blue set (392,
+# up from 70): a real but small win at the high-recall end (fp_rate 0.54
+# -> 0.50 at ~87% recall) that inverts at the aggressive end (worse than
+# plain at ~45-55% recall) - not a clean win, not adopted as the shipped
+# centroid default; see scripts/fit_dino_centroids.py
+# --include-blue-as-negative if revisiting this.
+DEFAULT_SCORE_THRESHOLD = 0.20
 # Gold (current checkpoint) vs. blue (next checkpoint) - label_frames.py boxes
 # whichever ring the labeler clicked, one per frame, so a saved label's color
 # is only knowable after the fact via hsv_estimate. In the real label set
@@ -124,30 +130,48 @@ def _connected_component(score_grid: np.ndarray, seed_gy: int, seed_gx: int,
     return visited
 
 
-def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
-                   positive_centroid: np.ndarray, negative_centroid: np.ndarray,
-                   score_threshold: float, region_threshold: float | None = None
-                   ) -> tuple[tuple[float, float] | None, float, float]:
-    """Pure scoring/localization logic, no model involved - the part that's
-    actually worth unit testing without paying for real DINOv2 inference.
-    Returns (target_uv, target_scale, target_visible_p).
+def localize_from_scores(score: np.ndarray, gh: int, gw: int, w: int, h: int,
+                          score_threshold: float, region_threshold: float,
+                          size_threshold: float | None = None
+                          ) -> tuple[tuple[float, float] | None, float, float]:
+    """Flood-fill/region-growth/extent localization given a precomputed
+    per-patch score array (shape `(gh*gw,)`, higher = more ring-like).
+    Factored out of `score_patches` (2026-08-18) so `DinoRingDetector`'s
+    nearest-centroid score and a trained head's classifier score
+    (`mountnav.perception.trained_head`) share the exact same downstream
+    localization instead of two copies - only *how a patch gets a score*
+    should differ between detectors, not what happens after. Returns
+    (target_uv, target_scale, target_visible_p).
 
-    `region_threshold` (defaults to `score_threshold`) is the *separate*
-    bar a neighboring patch must clear to join the flood-filled region
-    around the best patch - kept distinct from `score_threshold` (which
-    only decides "is anything here at all") because the two want
-    different values in practice: `score_threshold` loose enough to not
-    miss a faint ring, `region_threshold` strict enough that the fill
-    doesn't bleed into similar-looking background past the rim's true
-    edge (reported live, 2026-08-08 - the fill was "overflowing outward").
+    `region_threshold` is the *separate* bar a neighboring patch must clear
+    to join the flood-filled region around the best patch - kept distinct
+    from `score_threshold` (which only decides "is anything here at all")
+    because the two want different values in practice: `score_threshold`
+    loose enough to not miss a faint ring, `region_threshold` strict enough
+    that the fill doesn't bleed into similar-looking background past the
+    rim's true edge (reported live, 2026-08-08 - the fill was "overflowing
+    outward").
+
+    `size_threshold` (2026-08-21) is a *third*, optional bar, stricter than
+    `region_threshold`, applied only to which of the already-grown region's
+    patches count toward the size extent - position still uses the full
+    region's centroid. Needed for `TrainedHeadDetector`: its sigmoid score
+    field is heavily saturated (measured: median score on real rim patches
+    0.995, but 25% of rim patches - occluded/partial - score under 0.92),
+    so one threshold can't serve both jobs well - loose enough to keep the
+    position centroid stable (needs most of the true rim) inflates size via
+    background bleed-through, strict enough to trim that bleed shrinks to a
+    noisy few-patch core that biases the centroid. Decoupling them removed
+    that tradeoff: swept 2026-08-21 against 4 held-out episodes, size error
+    45.7px -> 28.7-31.5px stable across size_threshold in [0.985, 0.998],
+    position/fp_rate unchanged (docs/devlog.md). Left `None` (the default)
+    for `DinoRingDetector`, whose cosine-difference score field is smooth
+    and was never observed to need this - a monotonic reparametrization
+    (checked directly, not assumed: raw pre-sigmoid logits reproduce the
+    exact same region-growth curve as post-sigmoid probabilities, since
+    flood-fill only depends on rank order) can't fix a saturation problem,
+    but a genuinely different threshold applied to a different question can.
     """
-    if region_threshold is None:
-        region_threshold = score_threshold
-
-    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
-    sim_pos = norm @ positive_centroid
-    sim_neg = norm @ negative_centroid
-    score = sim_pos - sim_neg
     best_idx = int(np.argmax(score))
     best_score = float(score[best_idx])
 
@@ -172,15 +196,42 @@ def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
     # a thin rim loop has a small filled area but spans the full ring
     # diameter; extent is the property that actually matches how ground
     # truth bboxes (label_frames.py) and HsvRingDetector define "size".
-    extent_gy = max(rows) - min(rows) + 1
-    extent_gx = max(cols) - min(cols) + 1
+    # `size_threshold`, if given, further restricts which of the region's
+    # patches count toward that extent (see docstring above).
+    size_rows, size_cols = rows, cols
+    if size_threshold is not None:
+        core = [(gy_, gx_) for gy_, gx_ in component if score[gy_ * gw + gx_] >= size_threshold]
+        if core:
+            size_rows = [p[0] for p in core]
+            size_cols = [p[1] for p in core]
+    extent_gy = max(size_rows) - min(size_rows) + 1
+    extent_gx = max(size_cols) - min(size_cols) + 1
     cell_w, cell_h = w / gw, h / gh
     area_px = (extent_gx * cell_w) * (extent_gy * cell_h)
     apparent_radius_px = math.sqrt(area_px / math.pi)
     target_scale = math.log(max(apparent_radius_px, 1.0))
-    # squash the raw similarity-gap score into (0,1], centered on the threshold
+    # squash the raw score into (0,1], centered on the threshold
     target_visible_p = float(1.0 / (1.0 + math.exp(-10.0 * (best_score - score_threshold))))
     return (u, v), target_scale, target_visible_p
+
+
+def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
+                   positive_centroid: np.ndarray, negative_centroid: np.ndarray,
+                   score_threshold: float, region_threshold: float | None = None
+                   ) -> tuple[tuple[float, float] | None, float, float]:
+    """Pure scoring/localization logic, no model involved - the part that's
+    actually worth unit testing without paying for real DINOv2 inference.
+    Returns (target_uv, target_scale, target_visible_p). `region_threshold`
+    defaults to `score_threshold` - see `localize_from_scores` for why
+    they're usually different in practice."""
+    if region_threshold is None:
+        region_threshold = score_threshold
+
+    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
+    sim_pos = norm @ positive_centroid
+    sim_neg = norm @ negative_centroid
+    score = sim_pos - sim_neg
+    return localize_from_scores(score, gh, gw, w, h, score_threshold, region_threshold)
 
 
 def classify_patches_by_bbox(bbox_px: tuple[float, float, float, float], gh: int, gw: int,

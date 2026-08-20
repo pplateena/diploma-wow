@@ -2,7 +2,8 @@
 "select prediction method and vars" feature - replaces scripts/
 view_episode.py's CLI-only, restart-to-change flags. Reuses the exact same
 detector classes/defaults everything else in this project uses
-(`HsvRingDetector`, `DinoRingDetector`) - no new detection logic here.
+(`HsvRingDetector`, `DinoRingDetector`, `TrainedHeadDetector`) - no new
+detection logic here.
 
 Split in two on purpose: `DetectorConfigPanel.get_config()` only ever runs
 on the main thread (it reads Tk `StringVar`s, which aren't safe to touch
@@ -21,6 +22,13 @@ from mountnav.perception.base import Detector
 from mountnav.perception.baseline_cv import HsvRingDetector
 from mountnav.perception.dino_head import (
     DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, load_centroids,
+)
+from mountnav.perception.trained_head import (
+    DEFAULT_HEAD_PATH,
+    DEFAULT_REGION_THRESHOLD as HEAD_DEFAULT_REGION_THRESHOLD,
+    DEFAULT_SCORE_THRESHOLD as HEAD_DEFAULT_SCORE_THRESHOLD,
+    DEFAULT_SIZE_THRESHOLD as HEAD_DEFAULT_SIZE_THRESHOLD,
+    TrainedHeadDetector, load_head,
 )
 
 _BG = "#101014"
@@ -45,6 +53,14 @@ def build_detector(config: dict) -> Detector | None:
             score_threshold=config.get("score_threshold", DEFAULT_SCORE_THRESHOLD),
             region_threshold=config.get("region_threshold", DEFAULT_REGION_THRESHOLD),
         )
+    if kind == "trained":
+        head = load_head(config["head_path"])
+        return TrainedHeadDetector(
+            head,
+            score_threshold=config.get("score_threshold", HEAD_DEFAULT_SCORE_THRESHOLD),
+            region_threshold=config.get("region_threshold", HEAD_DEFAULT_REGION_THRESHOLD),
+            size_threshold=config.get("size_threshold", HEAD_DEFAULT_SIZE_THRESHOLD),
+        )
     raise ValueError(f"unknown detector kind: {kind!r}")
 
 
@@ -59,7 +75,8 @@ class DetectorConfigPanel:
             side="left"
         )
         kind_combo = ttk.Combobox(row, textvariable=self.kind_var,
-                                   values=["none", "hsv", "dino"], state="readonly", width=8)
+                                   values=["none", "hsv", "dino", "trained"],
+                                   state="readonly", width=8)
         kind_combo.pack(side="left", padx=(4, 0))
         kind_combo.bind("<<ComboboxSelected>>", lambda _e: self._show_fields())
 
@@ -73,6 +90,12 @@ class DetectorConfigPanel:
         self.score_threshold_var = tk.StringVar(value=str(DEFAULT_SCORE_THRESHOLD))
         self.region_threshold_var = tk.StringVar(value=str(DEFAULT_REGION_THRESHOLD))
         self._dino_frame = self._build_dino_fields()
+
+        self.head_path_var = tk.StringVar(value=DEFAULT_HEAD_PATH)
+        self.head_score_threshold_var = tk.StringVar(value=str(HEAD_DEFAULT_SCORE_THRESHOLD))
+        self.head_region_threshold_var = tk.StringVar(value=str(HEAD_DEFAULT_REGION_THRESHOLD))
+        self.head_size_threshold_var = tk.StringVar(value=str(HEAD_DEFAULT_SIZE_THRESHOLD))
+        self._trained_frame = self._build_trained_fields()
 
         self._show_fields()
 
@@ -114,19 +137,48 @@ class DetectorConfigPanel:
                       insertbackground=_FG).pack(side="left")
         return f
 
+    def _build_trained_fields(self) -> tk.Frame:
+        f = tk.Frame(self.frame, bg=_BG)
+        row = tk.Frame(f, bg=_BG)
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text="head", font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                 anchor="w").pack(side="left")
+        tk.Entry(row, textvariable=self.head_path_var, width=28, bg="#1a1a22", fg=_FG,
+                  insertbackground=_FG).pack(side="left")
+        tk.Button(row, text="...", command=self._browse_head, bg="#2a2a34", fg=_FG,
+                  activebackground="#3a3a48").pack(side="left", padx=(2, 0))
+        for label, var in [("score th.", self.head_score_threshold_var),
+                            ("region th.", self.head_region_threshold_var),
+                            ("size th.", self.head_size_threshold_var)]:
+            r = tk.Frame(f, bg=_BG)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                     anchor="w").pack(side="left")
+            tk.Entry(r, textvariable=var, width=8, bg="#1a1a22", fg=_FG,
+                      insertbackground=_FG).pack(side="left")
+        return f
+
     def _browse_centroids(self) -> None:
         path = filedialog.askopenfilename(initialdir="data/labels", filetypes=[("npz", "*.npz")])
         if path:
             self.centroids_var.set(path)
 
+    def _browse_head(self) -> None:
+        path = filedialog.askopenfilename(initialdir="data/labels", filetypes=[("pt", "*.pt")])
+        if path:
+            self.head_path_var.set(path)
+
     def _show_fields(self) -> None:
         self._hsv_frame.pack_forget()
         self._dino_frame.pack_forget()
+        self._trained_frame.pack_forget()
         kind = self.kind_var.get()
         if kind == "hsv":
             self._hsv_frame.pack(fill="x", pady=(4, 0))
         elif kind == "dino":
             self._dino_frame.pack(fill="x", pady=(4, 0))
+        elif kind == "trained":
+            self._trained_frame.pack(fill="x", pady=(4, 0))
 
     def get_config(self) -> dict:
         """Main-thread only - reads Tk StringVars. Raises ValueError with a
@@ -161,4 +213,17 @@ class DetectorConfigPanel:
                 raise ValueError("score/region threshold must be numbers") from None
             return {"kind": "dino", "centroids_path": centroids_path,
                      "score_threshold": score_threshold, "region_threshold": region_threshold}
+        if kind == "trained":
+            head_path = Path(self.head_path_var.get().strip())
+            if not head_path.exists():
+                raise ValueError(f"head file not found: {head_path}")
+            try:
+                score_threshold = float(self.head_score_threshold_var.get())
+                region_threshold = float(self.head_region_threshold_var.get())
+                size_threshold = float(self.head_size_threshold_var.get())
+            except ValueError:
+                raise ValueError("score/region/size threshold must be numbers") from None
+            return {"kind": "trained", "head_path": head_path,
+                     "score_threshold": score_threshold, "region_threshold": region_threshold,
+                     "size_threshold": size_threshold}
         raise ValueError(f"unknown detector kind: {kind!r}")

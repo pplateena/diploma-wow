@@ -699,6 +699,51 @@ data. **Likely real fix: more "no ring visible" labels, and/or a trained head wi
 an actual margin** — nearest-centroid was always a stopgap (see Phase 4/5 note
 above); this is the concrete evidence it's hit its ceiling on precision, not just
 localization accuracy.
+
+**Re-tuned with real data, 2026-08-18.** User labeled 400 more frames via the merged
+labeler: 98 → 493 labels, no-ring 8 → 56 (across 16 episodes, not 1-2), gold 20 → 45,
+across 17 episodes. Re-swept — a real precision/recall curve, not noise: `fp_rate`
+1.00/0.88/0.54/0.29/0.11 at `score_threshold` 0.0/0.15/0.20/0.25/0.30, missing 0/1/6/
+13/21 of 45 gold detections. **Set `DEFAULT_SCORE_THRESHOLD = 0.20`** — a real cut
+(~1.00 → 0.54 fp_rate) for a cheap recall cost (13%), not just the free pick the
+earlier n=8 data could support. Blue-as-hard-negative re-tried with the now-392-large
+blue set: genuinely conclusive this time, and mixed — a small real win at high recall,
+worse than plain at low recall (the curves cross, neither dominates); not adopted as
+the shipped default. The structural ceiling is unchanged (even 0.30 only reaches
+fp_rate 0.11 by giving up half of all detections), but with 353 positive / 25k+
+negative patch embeddings now available, a real trained head is substantially
+better-supported by data than at n=20 — the natural next step, not another sweep.
+
+**Trained head built, 2026-08-18** — `mountnav.perception.trained_head` (`LinearHead`,
+plain PyTorch logistic regression over frozen DINOv2 patch embeddings), `scripts/
+train_dino_head.py`. `dino_head.score_patches` refactored into `localize_from_scores`
+(shared flood-fill/region-growth logic) + a thin centroid-diff wrapper, so
+`TrainedHeadDetector` reuses the exact same localization as `DinoRingDetector` -
+different score source only. Held out 4 episodes never used in training (PROJECT.md's
+own methodology: a course, not a frame split). **Real result on those held-out
+episodes: at ~80% recall, fp_rate 0.30 with median position error 19.6-23.2px** -
+genuinely better than nearest-centroid's ~0.13-0.4/36-47px at comparable recall, on
+both axes at once, not a tradeoff. Size error is the one metric that got worse
+(45.7px vs. ~27-42px) - the classifier was trained for patch-level separation, not
+explicitly for a spatially-smooth score field the flood-fill extends cleanly through.
+`DEFAULT_SCORE_THRESHOLD=0.98`/`DEFAULT_REGION_THRESHOLD=0.95` set favoring precision
+(missed detections degrade gracefully via D4's extrapolation; false positives don't).
+Wired into `scripts/replay.py --dino-head` and the merged viewer's live detector
+panel (third kind, "trained") - confirmed end-to-end on a real holdout episode via
+both, including live playback detection. n=10/20 holdout labels is still thin - a
+real result, not a fully validated benchmark; more labels (especially gold, still
+concentrated in just 2 episodes) is the natural way to firm this up further.
+
+**Size error fixed, 2026-08-21** — diagnosed (not assumed) why size error was worse
+than nearest-centroid's: the sigmoid score field is saturated (median 0.995 on real
+rim patches, but 25% of rim patches score under 0.92), so `region_threshold` alone
+can't both keep the position centroid stable (wants loose) and exclude background
+bleed from the size extent (wants strict). Added a separate `size_threshold`
+(`localize_from_scores`, optional, `None` for `DinoRingDetector` which never needed
+it) restricting only which of the grown region's patches count toward the bounding-
+box extent, position unaffected. `DEFAULT_SIZE_THRESHOLD=0.995` cut size error
+45.7px -> 28.7-31.5px (stable across a wide range, not a fluke), position/fp_rate
+unchanged — now *better* than `DinoRingDetector`'s size accuracy, not worse.
 Phase 6: traversability head.
 Phase 7: Windows actuator (`SendInput` via ctypes, `MOUSEEVENTF_MOVE` relative deltas,
 key control as hold-durations — **not** `pyautogui`, whose absolute positioning is the

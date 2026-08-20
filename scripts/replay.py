@@ -25,6 +25,12 @@ Pick exactly one detector:
                              centroid (see dino_head.py). ~1s/frame on CPU
                              - use --detector-stride on anything but a
                              short episode.
+  --dino-head               TrainedHeadDetector - frozen DINOv2 + a trained
+                             linear/MLP probe (scripts/train_dino_head.py),
+                             2026-08-18 - beats nearest-centroid on both
+                             false-positive rate and position accuracy at
+                             matched recall, see trained_head.py's module
+                             docstring.
 
     python scripts/replay.py --episode data/episodes/run5 \\
         --hsv-lower 50 100 100 --hsv-upper 70 255 255 \\
@@ -32,6 +38,10 @@ Pick exactly one detector:
 
     python scripts/replay.py --episode data/episodes/run5 \\
         --dino-centroids data/labels/dino_centroids.npz --detector-stride 15 \\
+        --labels data/labels/ring_bboxes.json
+
+    python scripts/replay.py --episode data/episodes/run5 \\
+        --dino-head data/labels/dino_head_linear.pt \\
         --labels data/labels/ring_bboxes.json
 """
 from __future__ import annotations
@@ -49,6 +59,12 @@ from mountnav.perception.dino_head import (
     DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, gold_only_labels,
     load_centroids,
 )
+from mountnav.perception.trained_head import (
+    DEFAULT_REGION_THRESHOLD as HEAD_DEFAULT_REGION_THRESHOLD,
+    DEFAULT_SCORE_THRESHOLD as HEAD_DEFAULT_SCORE_THRESHOLD,
+    DEFAULT_SIZE_THRESHOLD as HEAD_DEFAULT_SIZE_THRESHOLD,
+    TrainedHeadDetector, load_head,
+)
 from mountnav.planning.pursuit import PurePursuit
 from mountnav.replay.reader import EpisodeReader
 from mountnav.replay.scoring import (
@@ -58,6 +74,11 @@ from mountnav.tracking.tracker import Tracker
 
 
 def _build_detector(args) -> Detector:
+    if args.dino_head is not None:
+        return TrainedHeadDetector(load_head(args.dino_head),
+                                    score_threshold=args.head_score_threshold,
+                                    region_threshold=args.head_region_threshold,
+                                    size_threshold=args.head_size_threshold)
     if args.dino_centroids is not None:
         positive_centroid, negative_centroid = load_centroids(args.dino_centroids)
         return DinoRingDetector(positive_centroid, negative_centroid,
@@ -67,7 +88,7 @@ def _build_detector(args) -> Detector:
         return HsvRingDetector(tuple(args.hsv_lower), tuple(args.hsv_upper),
                                 close_kernel_px=args.close_kernel_px,
                                 min_circularity=args.min_circularity)
-    raise SystemExit("pass either --hsv-lower/--hsv-upper or --dino-centroids")
+    raise SystemExit("pass one of --hsv-lower/--hsv-upper, --dino-centroids, --dino-head")
 
 
 def main() -> None:
@@ -94,6 +115,20 @@ def main() -> None:
                           "neighboring patches join the detected region (size estimate) - "
                           f"default {DEFAULT_REGION_THRESHOLD} from a real sweep against run1's "
                           "labels (docs/devlog.md, 2026-08-08)")
+    ap.add_argument("--dino-head", type=Path, default=None,
+                     help="scripts/train_dino_head.py output - uses TrainedHeadDetector instead")
+    ap.add_argument("--head-score-threshold", type=float, default=HEAD_DEFAULT_SCORE_THRESHOLD,
+                     help="TrainedHeadDetector: min sigmoid(head(patch)) to report a detection - "
+                          f"default {HEAD_DEFAULT_SCORE_THRESHOLD}, probability space (0,1), not "
+                          "comparable to --dino-score-threshold's cosine-difference range")
+    ap.add_argument("--head-region-threshold", type=float, default=HEAD_DEFAULT_REGION_THRESHOLD,
+                     help="TrainedHeadDetector: region-growth threshold, probability space - "
+                          f"default {HEAD_DEFAULT_REGION_THRESHOLD}")
+    ap.add_argument("--head-size-threshold", type=float, default=HEAD_DEFAULT_SIZE_THRESHOLD,
+                     help="TrainedHeadDetector: separate, stricter threshold restricting which "
+                          "of the region's patches count toward the size extent - decouples "
+                          "size from position since the sigmoid score field is saturated "
+                          f"(default {HEAD_DEFAULT_SIZE_THRESHOLD}, docs/devlog.md 2026-08-21)")
     ap.add_argument("--detector-stride", type=int, default=1,
                      help="run the detector every Nth tick only (skipped ticks extrapolate) - "
                           "DinoRingDetector needs this on anything but a short episode")
