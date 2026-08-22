@@ -72,8 +72,7 @@ from PIL import Image, ImageTk
 from mountnav.perception.base import Detector
 from mountnav.perception.baseline_cv import HsvRingDetector
 from mountnav.perception.dino_head import (
-    DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, gold_only_labels,
-    load_centroids,
+    DEFAULT_REGION_THRESHOLD, DEFAULT_SCORE_THRESHOLD, DinoRingDetector, load_centroids,
 )
 from mountnav.recorder.writer import read_episode
 from mountnav.schemas import Frame
@@ -163,16 +162,11 @@ class EpisodeViewer:
 
         # Ground-truth overlay: scripts/label_frames.py output, filtered to
         # this episode, keyed by frame_idx for O(1) lookup while scrubbing.
-        # Gold-only, matching what the detectors above actually track - a
-        # saved label boxes whichever ring was on screen (gold=current
-        # checkpoint, blue=next), so an unfiltered blue box drawn next to an
-        # orange gold prediction looks like a wrong detection when it isn't
-        # comparable at all (caught 2026-08-16: 70/98 real labels are blue).
         self.gt_bboxes: dict[int, list[float] | None] = {}
         if labels_path is not None:
             episode_str = str(Path(episode_dir))
             all_labels = json.loads(labels_path.read_text())
-            for lbl in gold_only_labels(all_labels):
+            for lbl in all_labels:
                 if lbl["episode"] == episode_str:
                     self.gt_bboxes[lbl["frame_idx"]] = lbl["bbox"]
 

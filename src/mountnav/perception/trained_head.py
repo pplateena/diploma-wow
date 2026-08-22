@@ -37,7 +37,11 @@ from mountnav.perception.dino_head import (
 from mountnav.schemas import Frame, Perception
 
 PATCH_DIM = 384  # facebook/dinov2-small hidden size - checked, not assumed
-DEFAULT_HEAD_PATH = "data/labels/dino_head_linear.pt"
+# 2026-08-21: all trained checkpoints (DINO heads and YOLO) now live under
+# data/models/, consolidated from their separate training-script output dirs
+# so scripts/live_control.py and label_view.py's detector panel can switch
+# between them by path alone - see that directory for what's been trained.
+DEFAULT_HEAD_PATH = "data/models/dino_mlp_full.pt"
 # Swept 2026-08-18 (scripts/train_dino_head.py --eval-only) against 4
 # held-out episodes never seen during training (10 gold / 20 no-ring
 # labels) - a real tradeoff, same U-shape as DinoRingDetector's
@@ -48,7 +52,20 @@ DEFAULT_HEAD_PATH = "data/labels/dino_head_linear.pt"
 # - missed detections degrade gracefully via the tracker's extrapolation
 # (D4), a confident false positive doesn't. n=10/20 holdout labels is
 # still thin - a real result, not yet a fully validated benchmark.
-DEFAULT_SCORE_THRESHOLD = 0.98
+# Retrained 2026-08-21 with 873 labels (up from 493): 82 gold / 102
+# no-ring, up from 45/56 - the same 4 holdout episodes now carry 19 gold /
+# 28 no-ring, a much more trustworthy sample than n=10/20. Re-swept
+# score_threshold on the retrained head - the recall/fp_rate curve at the
+# old 0.98 default shifted (fp_rate improved to 0.21, but recall dropped
+# to ~58%, 8/19 missed) - a real change surfaced by the larger, more
+# representative holdout, not a regression from retraining. 0.96 balances
+# better: fp_rate 0.32 (close to the old 0.30 target), ~74% recall
+# (14/19), mean/median position 27.5/22.1px, size 21.0px - size accuracy
+# improved further too (was 28.7-31.5px) with the bigger training set.
+# region_threshold re-checked (0.85/0.90/0.95): 0.90 gives slightly better
+# position (24.1/17.0px) but worse size (~27px) than 0.95's 21-25.8px -
+# kept 0.95 to preserve the size-accuracy win size_threshold was built for.
+DEFAULT_SCORE_THRESHOLD = 0.96
 DEFAULT_REGION_THRESHOLD = 0.95
 # Swept 2026-08-21 (docs/devlog.md) after diagnosing *why* size error
 # (45.7px) was worse than DinoRingDetector's: the sigmoid score field is

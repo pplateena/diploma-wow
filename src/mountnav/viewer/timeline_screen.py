@@ -28,7 +28,6 @@ from time import perf_counter
 from tkinter import ttk
 from typing import Callable
 
-from mountnav.perception.dino_head import GOLD_HUE_MAX
 from mountnav.recorder.writer import read_episode
 from mountnav.schemas import Frame
 from mountnav.viewer.canvas import FrameCanvas, to_uv
@@ -42,7 +41,6 @@ _FG_DIM = "#7a7a88"
 _FAIL = "#ff4040"
 _ACCENT = "#39ff6a"
 _GT_COLOR_GOLD = "#e0c040"
-_GT_COLOR_BLUE = "#40a0ff"
 _DEFAULT_SPEED = 1.0
 _FADE_S = 0.2
 _POLL_MS = 100
@@ -211,26 +209,18 @@ class TimelineScreen:
     # -- ground truth -----------------------------------------------------------
 
     def _load_gt(self) -> None:
-        """Unlike scripts/view_episode.py (gold-only, since it only ever
-        scored a gold-only detector), this shows *any* label for the frame
-        - it's an editing tool now, and the user may want to see/relabel a
-        blue-ring box too. Gold vs. blue is color-coded on the overlay
-        instead of filtered out, so it's never ambiguous which is shown."""
         episode_str = str(self.episode_dir)
-        self.gt_bboxes: dict[int, tuple[list[float] | None, float | None]] = {}
+        self.gt_bboxes: dict[int, list[float] | None] = {}
         for lbl in load_labels(self.labels_path):
             if lbl["episode"] == episode_str:
-                hue = lbl["hsv_estimate"][0] if lbl["hsv_estimate"] else None
-                self.gt_bboxes[lbl["frame_idx"]] = (lbl["bbox"], hue)
+                self.gt_bboxes[lbl["frame_idx"]] = lbl["bbox"]
 
     def _refresh_gt_overlay(self) -> None:
-        entry = self.gt_bboxes.get(self.idx)
-        if entry is None or entry[0] is None:
+        bbox = self.gt_bboxes.get(self.idx)
+        if bbox is None:
             self.canvas.set_gt_bbox(None)
             return
-        bbox, hue = entry
-        color = _GT_COLOR_BLUE if (hue is not None and hue >= GOLD_HUE_MAX) else _GT_COLOR_GOLD
-        self.canvas.set_gt_bbox(bbox, color)
+        self.canvas.set_gt_bbox(bbox, _GT_COLOR_GOLD)
 
     # -- detector -----------------------------------------------------------------
 

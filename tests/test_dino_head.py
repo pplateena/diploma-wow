@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mountnav.perception.dino_head import classify_patches_by_bbox, gold_only_labels, score_patches
+from mountnav.perception.dino_head import classify_patches_by_bbox, score_patches
 
 DIM = 8
 
@@ -156,18 +156,6 @@ def test_target_scale_reflects_connected_extent_not_one_patch():
     import math
     assert scale_one_patch == pytest.approx(math.log(math.sqrt(100 * 100 / math.pi)), abs=1e-6)
     assert scale_2x2_block == pytest.approx(math.log(math.sqrt(4 * 100 * 100 / math.pi)), abs=1e-6)
-
-
-def test_gold_only_labels_drops_blue_keeps_gold_and_no_ring():
-    labels = [
-        {"bbox": [0, 0, 0.1, 0.1], "hsv_estimate": [15.0, 200.0, 200.0]},  # gold
-        {"bbox": [0, 0, 0.1, 0.1], "hsv_estimate": [105.0, 200.0, 200.0]},  # blue
-        {"bbox": None, "hsv_estimate": None},  # no ring visible
-    ]
-
-    kept = gold_only_labels(labels)
-
-    assert kept == [labels[0], labels[2]]
 
 
 def test_classify_patches_by_bbox_separates_center_from_corners():

@@ -1872,3 +1872,574 @@ train_dino_head.py`'s `--eval-only` sweep (`--size-thresholds`, now a 3D
 sweep). 107/107 tests pass (3 new in `test_trained_head.py`: shrinks
 extent without moving position, falls back to the full region when
 nothing clears the stricter bar, default ordering sanity check).
+
+## MlpHead tried, real negative result - not adopted - 2026-08-21
+
+User: "try mlp head." Trained `MlpHead` (`--kind mlp`) at hidden=32 and
+hidden=8, evaluated against the same 4 held-out episodes and the same
+`LinearHead`-matched operating points (`score_threshold=0.98`,
+`region_threshold=0.95`, `size_threshold=0.995`) for a fair comparison,
+not just eyeballing different rows of a sweep table.
+
+At the linear head's own shipped operating point (fp_rate=0.30, 2/10
+gold missed), both MLP variants are worse on position, not better:
+
+| head | mean pos | median pos | mean\|size\| |
+|---|---|---|---|
+| LinearHead (shipped) | 29.5 | 19.6 | 30.5 |
+| MlpHead, hidden=32 | 43.7 | 25.7 | 28.3 |
+| MlpHead, hidden=8 | 39.6 | 22.2 | 27.0 |
+
+Consistent across both hidden sizes and across other threshold rows in
+the sweep, not a one-row fluke. Size accuracy is roughly a wash (MLP
+occasionally slightly better), but position is clearly worse both times.
+Plausible cause: with only ~350 positive training patches, the MLP's
+extra capacity doesn't fix an underfitting problem (`LinearHead` was
+already at train_acc 0.995, i.e. not underfitting) - it just has more
+freedom to fit training-set idiosyncrasies that don't generalize as
+cleanly as the simpler linear decision boundary does. Matches the
+module's own docstring caveat on `MlpHead` ("only worth reaching for if
+`LinearHead` measurably underfits, checked via held-out eval, not
+assumed to be needed").
+
+**Not adopted** - `dino_head_linear.pt`/`LinearHead` stays the shipped
+default, nothing in `trained_head.py` or `train_dino_head.py`'s defaults
+changed. Experiment checkpoints were written to a scratch path, not
+`data/labels/`. Worth revisiting once there's meaningfully more gold
+label data (the user started a new labeling pass alongside this) - an
+MLP might earn its capacity once there's enough data that `LinearHead`
+starts to actually underfit, which it doesn't yet.
+
+## Retrained on 873 labels (up from 493) - real threshold shift, not a regression - 2026-08-21
+
+User labeled 370 more frames across every episode except `run_control`:
+493 -> 873 total labels, gold 45 -> 82, blue 392 -> 689, no-ring 56 -> 102.
+Real qualitative improvement, not just more of the same: gold labels went
+from concentrated almost entirely in `run1`/`run18` (29/45 = 64%) to
+spread across 14 episodes (44/82 = 54%, and the previously gold-empty
+`run3`/`run4` now have 2 each). `HOLDOUT_EPISODES` (`run5`/`run10`/
+`run15`/`run20`) kept unchanged - no reason to churn a working split,
+and it now carries 19 gold / 28 no-ring, a far more trustworthy holdout
+than the previous n=10/20.
+
+### Trained head retrained
+`LinearHead` retrained on the larger set (475 positive / 78,123 negative
+patches available, same 30:1 subsample ratio). Re-swept `score_threshold`
+against the bigger holdout: at the old shipped default (0.98), fp_rate
+*improved* to 0.21, but recall dropped hard - 8/19 missed (~58%, down
+from ~80% on the old n=10 holdout). Not a retraining regression - it's
+the larger, more representative holdout surfacing real hard cases the
+tiny n=10 sample never had a chance to include. Re-swept a finer
+`score_threshold` range (0.90-0.98) to find the new right balance:
+
+| score_th | recall | fp_rate | mean pos | median pos | mean\|size\| |
+|---|---|---|---|---|---|
+| 0.94 | 79% (15/19) | 0.46 | 36.6 | 23.5 | 21.9 |
+| 0.96 | 74% (14/19) | 0.32 | 27.5 | 22.1 | 21.0 |
+| 0.97 | 63% (12/19) | 0.29 | 22.9 | 20.7 | 22.0 |
+| 0.98 (old default) | 58% (11/19) | 0.21 | 19.8 | 20.6 | 23.8 |
+
+**Set `DEFAULT_SCORE_THRESHOLD = 0.96`** (down from 0.98) - closest match
+to the old fp_rate≈0.30 target while keeping recall closer to the
+previous ~80% ballpark than 0.97/0.98 do. `region_threshold` re-checked
+at 0.85/0.90/0.95 with `size_threshold` fixed at 0.995: 0.90 gives
+slightly better position (24.1/17.0px vs 0.95's 27.5/22.1px) but worse
+size (~27px vs 21-25.8px) - kept `region_threshold=0.95` to preserve the
+2026-08-21 size-accuracy fix rather than trade it back away. Size
+accuracy itself also improved with more training data regardless of
+threshold choice (21-22px vs the previous 28.7-31.5px).
+
+Confirmed end-to-end via `replay.py --labels` on holdout `run5` (now 12
+gold / 11 no-ring labels, up from 6/7): mean_error_px=26.0, n_missed=1/12,
+fp_rate=0.55 (6/11) - consistent with the aggregate sweep numbers
+(mean_pos=27.5 across all 4 holdout episodes). 107/107 tests pass
+(nothing added - the retrain only changes a checkpoint file and one
+module constant, no new logic).
+
+### Nearest-centroid baseline refit too, for a current comparison
+Refit `DinoRingDetector`'s centroids on the same 873 labels (`scripts/
+fit_dino_centroids.py` - 633 positive / 46,199 negative patches) and
+re-swept `score_threshold` (`scripts/sweep_dino_thresholds.py`, same
+non-held-out methodology as always used for this detector) purely to
+keep the documented comparison current - not retuning `DinoRingDetector`
+itself, it's not the active detector. The bigger, more representative
+no-ring set shows its structural ceiling is worse than previously
+measured: fp_rate 0.69 at the old shipped default (was 0.54 on the
+smaller set), and even the most aggressive swept value (0.30) still
+costs ~45% of detections for fp_rate 0.15 - consistent with the
+2026-08-18 estimate ("~47%"), just measured on better data now.
+`DinoRingDetector.DEFAULT_SCORE_THRESHOLD` (0.20) left unchanged.
+
+## First live-control build: Phase 7 brought forward - 2026-08-21
+
+User: "at this point i consider the ring detector plausible, i would like
+to test it out in real game" - implement mouse-movement steering off the
+trained head, speed/abilities managed by the user, RMB held by the user
+throughout (steering fully on the model), toggled by F3. This is
+PROJECT.md's Phase 7 (originally scoped for well after Phases 6/8/9),
+brought forward early at the user's explicit request now that the
+detector itself is trusted enough to try live - the code below is scoped
+narrowly to exactly what was asked, not the full Phase 7 plan.
+
+### Reused, not rebuilt
+`scripts/diagnostics/calibrate_input.py` (2026-08, D8) had already solved
+the hard parts: confirmed `evdev.UInput` synthetic mouse input is read by
+WoW identically to real input (Wine/Proton, GNOME Wayland), confirmed the
+Warden-visibility reasoning for why that's safe here specifically, and
+measured a real, rate-independent calibration constant - 0.1253°/count
+(7.98 counts/degree) for yaw, confirmed at two very different injection
+speeds. `mountnav.recorder.session.record_episode`'s capture->decode loop
+(grab, compare timestamps to detect a genuinely new frame, `decode_strip`,
+crop `F.BLOCK_PX` off the top) is the exact same shape the live loop
+needs, just swapping "write to disk" for "detect/track/steer/inject."
+`TrainedHeadDetector`/`Tracker`/`PurePursuit` are used completely
+unmodified - this is the same `Detector -> Tracker -> PurePursuit ->
+Actuator` tick contract `scripts/replay.py` already runs offline (§5.1/
+§5.2), just against a live capture and a real actuator instead of a
+recorded episode and `LoggingActuator`.
+
+### Built
+- `mountnav.actuation.uinput_actuator.UInputActuator` - the first real
+  `Actuator`. Converts `Action.dyaw`/`dpitch` (deg/s) into integer
+  `REL_X`/`REL_Y` counts using the measured 0.1253°/count constant,
+  tracking wall-clock dt between `send()` calls itself (the `Actuator`
+  interface carries no timestamp). Only ever injects relative motion -
+  never touches any button, so it can compose with the user's own
+  physically-held RMB (two evdev devices merging at the compositor's
+  logical pointer, same as calibrate_input.py's own synthetic-RMB +
+  synthetic-motion combination already proved works) without any risk of
+  leaving RMB "stuck." A real correctness bug avoided up front, not found
+  after: naively truncating each tick's fractional count to an integer
+  would silently drop any sustained command under ~1 count/tick (a slow
+  but real turn command could truncate to 0 forever) - `_rate_to_counts`
+  carries the fractional remainder across ticks so small commands still
+  accumulate into real motion. Tested directly (5 tests,
+  `tests/test_uinput_actuator.py`) since it's pure math; the device I/O
+  itself was smoke-tested the same way calibrate_input.py's was
+  (construct-and-close, confirms `/dev/uinput` permissions, no real
+  injection) rather than unit-tested.
+- `mountnav.actuation.live_input.LiveInputMonitor` - background evdev
+  listener (same device-discovery pattern as `mountnav.recorder.
+  input_capture.InputReader`, stripped to two signals) for the toggle
+  key's down-edge (arm/disarm) and RMB's real hold state - a sanity check
+  the user really is holding RMB, since dyaw/dpitch are meaningless
+  without it (WoW only pans the camera otherwise). Warns, doesn't block,
+  if armed while RMB isn't detected as held.
+- `scripts/live_control.py` - the live loop itself. Starts disarmed;
+  toggled by F3 (`--toggle-key`, any evdev key name). Deliberately
+  single-threaded/synchronous rather than PROJECT.md D2's real two-thread
+  async design - D2 exists to stop a *slow* detector blocking a live
+  loop, and the original motivation (CPU DINOv2, ~900-1100ms/frame) does
+  not apply to the trained head on this machine's GPU (~10ms/frame,
+  2026-08-08) - logged as a deliberate simplification to revisit if real
+  testing shows tick rate is actually a problem, not silently scoped down.
+  While disarmed the loop still runs end-to-end every tick (capture,
+  detect, track, steer, and *still* calls `actuator.send()` with a
+  zeroed action) rather than skipping actuator calls - this keeps
+  `UInputActuator`'s internal dt tracking continuous, so arming doesn't
+  produce one big injected jump from a stale timestamp. `--dry-run` swaps
+  in `LoggingActuator` for testing the loop without any real injection.
+
+### Left honestly unverified: pitch sign
+Yaw's sign was empirically confirmed end-to-end back in the V7
+calibration work (positive `REL_X` -> positive/clockwise `facing` delta,
+matching `PurePursuit`'s `u>0` -> positive `dyaw` convention). Pitch was
+never separately measured - no telemetry ground truth exists for it
+(`GetUnitPitch` removed client-side in 7.1) - and whether positive
+`dpitch` should map to positive or negative `REL_Y` depends on the
+in-game mouse-invert setting, which isn't something code can check.
+Shipped a geometrically-reasoned default (un-inverted) behind
+`--pitch-sign {1,-1}`, documented prominently in both the module and
+script docstrings and the runtime SAFETY notes, rather than either
+guessing silently or blocking the whole feature on a measurement that
+needs the user present and watching the camera. First live test should
+isolate/verify this before trusting closed-loop control near terrain.
+
+112/112 tests passing (5 new). Not committed yet.
+
+### Bug found on first real run: mouse never moved, no errors anywhere
+User ran it against the live game: clean startup log, F3 armed
+successfully (tracker state printed VISIBLE, so detection was working),
+but the mouse never actually moved at all. Root cause: `UInputActuator`'s
+virtual device declared *only* `{EV_REL: [REL_X, REL_Y]}` - no `EV_KEY`
+capabilities at all - unlike `calibrate_input.py`'s already-proven-working
+device, which declares `BTN_LEFT`/`BTN_RIGHT` too (even though it only
+ever writes `BTN_RIGHT`). A relative-motion device with *zero* buttons can
+fail udev's `ID_INPUT_MOUSE` classification, so libinput never creates a
+pointer for it - every `REL_X`/`REL_Y` event goes nowhere, silently, no
+exception anywhere in the stack, exactly matching what was observed.
+Fixed by matching calibrate_input.py's exact capability set
+(`BTN_LEFT`/`BTN_RIGHT` declared, never written to - declaring a
+capability isn't the same as sending that event, so "never touches any
+button" still holds behaviorally). Also added the same 0.5s post-
+construction settle delay `calibrate_input.py` already uses (let udev/the
+compositor notice the new device) - not confirmed to be the actual cause
+here, but cheap and matches the one precedent that's known to work rather
+than leaving an unexplained difference in place. 112/112 tests still pass
+(the fix doesn't touch `_rate_to_counts`, only device construction).
+Not yet re-tested against the live game.
+
+### Second live report: direction correct, steering too slow to converge
+User re-tested after the udev fix: mouse now moves, in the correct
+direction, but too slowly to actually reach the required heading before
+the character passes a checkpoint - "if it has limitations for the
+amount of movement, those limitations should be raised higher." The real
+limitation is `PurePursuit`'s `k_p=30.0`/`k_lead=1.0` - `_rate_to_counts`
+itself has no cap, it's a straight multiply.
+
+Raised `scripts/live_control.py`'s own `--k-p`/`--k-lead` CLI *defaults*
+only (90.0/3.0, a 3x bump) - deliberately not `PurePursuit`'s class
+default or `replay.py`'s own `--k-p`/`--k-lead` defaults, both of which
+also serve as the offline-scoring baseline compared against real human
+runs (`scripts/test_pursuit.py`, `replay.py`'s steering-agreement RMSE) -
+changing those would silently move an unrelated, already-established
+comparison point. This keeps the blast radius to exactly the live-control
+script being iterated on.
+
+3x is an untuned first guess, not a measurement - flagged as such in the
+new default's own help text. Also added a periodic status line
+(`--status-interval-s`, default 1s) printing tick rate, commanded dyaw/
+dpitch, and `UInputActuator`'s actual injected counts
+(`last_injected`/`last_dt`, new public attributes added for exactly this)
+- so the next report can distinguish "gain is still too low" from "tick
+rate is the real bottleneck" (screen capture + DINOv2 + Python overhead
+in the live path could plausibly be slower than replay's offline ~10ms/
+frame GPU number) from "WoW's own skyriding turn-rate cap is the actual
+ceiling" (noted as a real possibility, never investigated, in `pursuit.
+py`'s own docstring since Phase 3) - measuring instead of guessing again
+if raising the gain alone doesn't fully fix it. 112/112 tests still pass
+(no logic changed, just defaults + diagnostics). Not yet re-tested live.
+
+## YOLO comparison, at supervisor's direction - 2026-08-21
+Development shift, not a continuation of the live-control tuning above:
+supervisor wants a YOLO detector tried against the exact same manual
+labels the DINO trained head uses, so the two can be compared honestly
+rather than assumed. Added:
+
+- `scripts/prepare_yolo_dataset.py`: builds an Ultralytics-format dataset
+  (`data/yolo/`, gitignored - regenerable) from `ring_bboxes.json` -
+  single class `gold_ring`, split by the *exact same* `HOLDOUT_EPISODES`
+  as `train_dino_head.py` (val = holdout) so the two detectors' held-out
+  numbers sit on the same episodes. No-ring frames -> background images
+  (empty label). Blue (next-checkpoint) frames excluded by default,
+  mirroring `train_dino_head.py`'s own default (a blue label contributes
+  nothing there unless `--include-blue-as-negative`) -
+  `--include-blue-as-background` available if that's worth revisiting.
+- `scripts/train_yolo.py`: fine-tunes `yolov8n.pt` (nano - ~130 positive
+  training images is squarely "don't hand it more capacity than it can
+  support" territory, same reasoning that picked `LinearHead` over
+  `MlpHead`), then runs a holdout evaluation using the *same metric
+  definitions* as `train_dino_head.py`'s table (mean/median position
+  error px, mean size error px, n_missed, fp_rate) so the numbers are
+  directly comparable, not eyeballed. Only one sweep axis (confidence
+  threshold on the top box) vs. DINO's three (score/region/size) - YOLO
+  regresses a box directly, no flood-fill localization step needed.
+- `src/mountnav/perception/yolo_head.py`: `YoloRingDetector`, same
+  `Detector` protocol and `target_uv`/`target_scale` conventions as the
+  DINO detectors - drop-in for `Tracker`/`PurePursuit`.
+- Wired into `label_view.py`'s detector config panel (`detector_config.
+  py`): `"yolo"` kind, weights-path + conf-threshold fields, same
+  main-thread-config/background-thread-build split as the other kinds.
+- `ultralytics>=8.4` added to `pyproject.toml`. Installing it pulled in
+  GUI `opencv-python` alongside the project's already-pinned
+  `opencv-python-headless`, both writing into the same `cv2/` package dir
+  - a real conflict (silently made whichever installed last "win" on
+  disk). Fixed by uninstalling the GUI variant and force-reinstalling
+  headless clean. `.gitignore` gained `data/yolo/`, `runs/` (ultralytics'
+  own training-output dir), and root-level `/*.pt` (auto-downloaded base
+  checkpoints - scoped to repo-root only so it doesn't shadow
+  `data/labels/*.pt`, which is tracked).
+
+First real run, 100 epochs, GPU (~2-3s/epoch): holdout eval against the
+same 27 gold / 39 no-ring holdout labels `train_dino_head.py` uses -
+
+    conf_th  mean_pos  median_pos  mean_size  n_missed  fp_rate
+       0.10      75.9         6.5        5.6         6     0.15
+       0.25      70.1         6.2        4.4         7     0.08
+       0.40      43.9         4.9        4.2        10     0.05
+       0.50      46.5         5.4        4.4        11     0.05
+
+vs. the DINO trained head's current numbers at its own best operating
+point (score_th=0.96): fp_rate 0.32, ~74% recall, mean/median position
+27.5/22.1px, size 21.0px (against a smaller, 19-gold holdout at the time
+that table was built; the holdout has since grown to 27 gold as more
+runs got labeled). At YOLO's conf_th=0.25 (7/27 missed = 74% recall,
+matching DINO's recall almost exactly): fp_rate less than half (0.08 vs
+0.32), median position 6.2px vs 22.1px (~3.5x tighter), size error 4.4px
+vs 21.0px (~5x tighter). Steady-state inference measured at 4.4ms/frame
+(GPU) vs DINO's measured ~10ms/frame - also faster, not just more
+accurate here.
+
+One real caveat, not glossed over: YOLO's *mean* position error (70.1px)
+is far higher than its *median* (6.2px) - DINO's mean/median are much
+closer together (27.5/22.1). That gap means a handful of holdout frames
+get a badly-wrong detection (probably a confident false-positive-shaped
+box on background clutter) while most are very tight - worth digging into
+before calling this a clean win, not just reporting the median. Recall is
+also still capped similarly to DINO's (both miss roughly a quarter of
+holdout golds) - a difference in *how wrong the misses/wrong ones are*,
+not yet a difference in *whether it detects at all*.
+
+Not yet swept further (hyperparameters, more epochs, `yolov8s`/other base
+sizes) or tested live. Training run: `runs/detect/runs/yolo_ring/train/`
+(gitignored; the doubled `runs/` in the path is a one-off from the first
+invocation passing `--project runs/yolo_ring` against ultralytics' own
+`runs_dir` setting, which already anchors at this repo's `runs/` -
+`train_yolo.py`'s default is now just `yolo_ring`, so future runs land at
+`runs/detect/yolo_ring/<name>/` without the duplication).
+
+## Found and fixed: gold/blue split was a sampling bug, not a real ring color - 2026-08-21
+User added many more labels and asked to redo the YOLO/DINO comparison on
+the full set. Rebuilding the YOLO dataset only produced 368 usable images
+out of 1580 total labels - user immediately flagged this as wrong ("i was
+labeling all the images as current checkpoint or missing, what is
+happening here?"). Investigated instead of assuming either side was
+right: pulled real crops from both the "gold" (hue <40) and "blue" (hue
+60-130) hue clusters and looked at them directly. **All of them show the
+same gold-rimmed ring** - the hue split has never tracked ring color at
+all. Root cause: `sample_rim_hsv()` (`src/mountnav/viewer/rim_color.py`)
+excludes a small central square as "hollow interior" then picks the most
+*saturated* pixels in what's left as the rim color - but every ring's
+interior has a bright, saturated teal/cyan glow effect that often extends
+past that small excluded square, and that glow is frequently more
+saturated than the semi-translucent gold rim itself (especially against
+dim backgrounds) - so the sampler was grabbing glow color, not rim color,
+on a majority of frames. The "clean bimodal split" the original
+2026-08-16 `GOLD_HUE_MAX=40.0` default was tuned against was real, but it
+reflected "did the sampler grab glow or rim," never "which ring is this."
+
+This means **every gold/blue filter across the whole perception pipeline
+has been silently discarding real positive labels since 2026-08-16** -
+`gold_only_labels()`, `build_training_patches()`'s `is_gold` branch, both
+`prepare_yolo_dataset.py` and `train_yolo.py`'s holdout filtering, the
+`fit_dino_centroids.py --include-blue-as-negative` flag, and the
+timeline viewer's gold/blue GT overlay coloring. Confirmed with the user
+there's no second ring color to preserve (every bbox label is the current
+checkpoint) and removed the whole split rather than patching the
+sampler: `GOLD_HUE_MAX`/`gold_only_labels()` deleted from `dino_head.py`,
+every call site (`train_dino_head.py`, `prepare_yolo_dataset.py`,
+`train_yolo.py`, `replay.py`, `view_episode.py`, `sweep_dino_thresholds.py`,
+`fit_dino_centroids.py`, `timeline_screen.py`) updated to treat every
+bbox label as positive. `hsv_estimate` stays in the label data (still
+useful to eyeball a frame) but nothing filters on it anymore. 111/111
+tests pass (1 test for the removed function deleted, not replaced -
+there's nothing left to test).
+
+**Real effect: usable positive labels went from ~175 to ~1580 for both
+detector families**, and the label set is now episode-diverse instead of
+concentrated wherever the sampler happened to land on the rim.
+
+## Full corrected-dataset comparison: 4 experiments, YOLO wins decisively - 2026-08-21
+Rebuilt `data/yolo/` (1226 train / 354 val images, up from 368 total) and
+retrained everything on the corrected labels, per the user's request to
+also "experiment with yolo/dino training to test whether enhancement of
+results is possible" - kept every run in its own named directory/file so
+they're directly comparable, not overwritten:
+
+- `runs/detect/yolo_ring/nano_full/` - yolov8n, 100 epochs.
+- `runs/detect/yolo_ring/small_full/` - yolov8s, 100 epochs (interrupted
+  by the user stopping their shell at epoch 51/100 - `results.csv`/
+  `last.pt` were intact, so resumed via `YOLO(last.pt).train(resume=True)`
+  rather than restarting from scratch; completed cleanly to epoch 100).
+- `data/models/dino_linear_full.pt` - `LinearHead` retrained on the full
+  set. Default sweep range (0.3-0.8) came back fp_rate=1.00 everywhere -
+  the much larger, more diverse positive class (12,833 patches vs. the
+  old ~350) shifted the useful threshold range much higher; re-swept
+  0.9-0.999 instead.
+- `data/models/dino_mlp_full.pt` - `MlpHead` retrained on the full set -
+  worth re-trying since the earlier negative result (docs/devlog.md,
+  2026-08-21 "MlpHead tried") was measured at only ~350 positive patches;
+  now there are 12,833.
+
+Holdout eval, same 310 gold / 44 no-ring labels (episodes run5/10/15/20,
+grown from 19/28 - the corrected filter recovers real labels in these
+episodes too, not just training ones):
+
+    detector      operating point   recall   fp_rate  mean_pos  median_pos  size
+    YOLO nano     conf=0.25         96%      0.09      6.3px     3.7px     3.3px
+    YOLO nano     conf=0.50         93%      0.00      4.6px     3.7px     3.1px
+    YOLO small    conf=0.25         94.5%    0.02      6.2px     3.4px     3.0px
+    YOLO small    conf=0.40         93.9%    0.00      4.9px     3.4px     3.0px
+    DINO Linear   score=0.98        68.7%    0.16     50.1px    24.5px    31.8px
+    DINO MLP      score=0.98        87.1%    0.18     47.4px    22.3px    29.7px
+    DINO MLP      score=0.99        79.7%    0.14     44.0px    21.4px    30.3px
+
+**YOLO wins decisively either size** - roughly 10x tighter position/size
+error than DINO at comparable or better recall/fp_rate, and nano is
+already excellent (the nano-vs-small gap is minor next to the YOLO-vs-DINO
+gap) - plus nano's faster (~4.4ms/frame measured vs. DINO's ~10ms).
+**MLP now beats Linear for DINO, reversing the earlier verdict** - real
+capacity headroom once there's enough data. **DINO's full-dataset recall
+is still below its old flawed-subset number** (68.7-87.1% vs. the old
+~74%) even though fp_rate improved - the previously-excluded
+glow-contaminated-hue frames appear to be genuinely harder cases (dimmer/
+occluded), so the corrected model has to generalize across a broader,
+harder distribution than before, not an easier one.
+
+## Consolidated all trained checkpoints into data/models/ - 2026-08-21
+User wants to try live control with all 5 trained models themselves, so
+needs to switch between them without editing paths across two separate
+training-script output locations. Moved/copied every checkpoint into one
+flat, gitignored directory with distinct names: `dino_linear_smallset.pt`
+(the original, pre-fix small-subset training - kept as a reference point,
+not deleted), `dino_linear_full.pt`, `dino_mlp_full.pt`,
+`yolo_nano_full.pt`, `yolo_small_full.pt` (YOLO copied rather than moved -
+the source `runs/detect/yolo_ring/<name>/` directories keep their full
+training provenance: `results.csv`, `args.yaml`, loss plots).
+
+`scripts/live_control.py` gained `--detector {trained,yolo}` + `--weights`
+(replacing the old `--dino-head`-only, trained-detector-only CLI), now
+built via `mountnav.viewer.detector_config.build_detector()` - the exact
+same builder `label_view.py`'s detector panel already uses, so live
+control and the offline viewer pick models the identical way rather than
+two parallel construction paths. `DetectorConfigPanel`'s default paths
+(head/yolo browse dialogs, `DEFAULT_HEAD_PATH`) updated to point at
+`data/models/` too. 111/111 tests pass; smoke-tested both `--detector
+trained` and `--detector yolo` build all the way through to the portal
+picker step (real screen-capture interaction needed past that point,
+can't automate further).
+
+## Live-control UI, reusing the recorder UI's pattern - 2026-08-21
+User wants to try live control with all 5 models themselves, without
+retyping the CLI per model. Same actual shape as `mountnav.recorder.ui.
+RecorderApp` solved for recording (2026-08-16): connect the expensive
+stuff once, then Start/Stop many sessions against it.
+
+First extracted `scripts/live_control.py`'s loop into `mountnav.
+actuation.live_session.run_live_control()` - same duplication concern
+that motivated `record_episode`'s extraction from `scripts/record.py` -
+so the CLI and a new UI share one loop instead of two copies.
+`scripts/live_control.py` is now a thin wrapper around it (built/closes
+its own `Grabber`/`LiveInputMonitor`/detector/actuator per invocation,
+same as before - CLI behavior unchanged, just the loop body moved).
+
+New `mountnav.actuation.ui.LiveControlApp` (`scripts/live_control_ui.py`)
+- Connect/Disconnect for `Grabber`+`LiveInputMonitor` (persistent across
+sessions, mirrors `RecorderApp`'s `Grabber`+`InputReader`); embeds
+`mountnav.viewer.detector_config.DetectorConfigPanel` directly for model
+selection - the *same* widget `label_view.py`'s timeline screen uses, not
+a reimplementation, so picking a model here is the identical choice
+(validated at Start time that the chosen kind is `trained`/`yolo`, since
+the panel also offers `none`/`hsv`/`dino` which don't make sense for live
+control - left the panel itself untouched rather than restricting it for
+one caller). k_p/k_lead/pitch-sign/record-dir/dry-run exposed; toggle key
+and counts-per-degree left at their CLI defaults, not exposed, to keep
+the interface small. Detector construction and the session loop both run
+on a background thread, same `queue.Queue` + `root.after()` poll pattern
+as `RecorderApp`.
+
+111/111 tests pass. Constructed and rendered the real Tk window
+(`root.update()`) to catch layout errors - no visual screenshot possible
+(this is the Wayland/portal-capture machine; X screenshot tools like
+`import`/`xdotool` don't see Wayland-native windows, the same restriction
+`capture/portal_grab.py` exists to work around).
+
+## Real bug found from a recorded session: "spinning off" on lost detections - 2026-08-21
+User: "seems like after detection ring was found, then sent signal to move
+mouse and if next frames there are no new detections, old mouse move keeps
+being sent resulting in spins off." Investigated the recorded episode
+(`data/episodes/live_dino_linear`, `rt=36-38s` requested, found the exact
+window by scanning `ticks.jsonl` for `telem.race_time`, not the timeline
+UI's frame scrubber - the user flagged its frame-index display gets cut
+off/hard to use for this).
+
+**Confirmed with real numbers, `rt=36.58-37.39`:**
+```
+rt=36.58  normal: uv=(-0.036,-0.001), dyaw=-7.3
+rt=36.65  ONE noisy detection: uv jumps to (0.204,0.124) - a huge jump vs.
+          the last ~10 ticks sitting near (-0.02,-0.02). Tracker computes
+          rate = Δuv/Δt = (3.26, 1.70) uv/s.
+rt=36.74  no more detections - tracker extrapolates: uv = last_uv +
+          rate·age_s, clamped to [-1,1]
+rt=36.85  extrapolated uv already pinned at u=1.0 (screen edge)
+rt=37.00-37.31  state=LOST, dyaw FROZEN at 209.8 for 6 straight ticks
+          (~650ms), dpitch climbing to 205 - injecting large mouse counts
+          every tick with literally nothing detected
+rt=37.39  a real detection arrives, snaps back to normal
+rt=37.70  DISMOUNTED (plausibly caused by the spin itself)
+```
+Scanned the whole ~100s episode for `|dyaw|`/`|dpitch| > 100`: **35+
+occurrences** - not a fluke, a systemic pattern.
+
+**Root cause, two compounding gaps:** (1) `Tracker.update()`'s rate
+estimate is a raw, unbounded one-step finite difference - one noisy/
+false-positive detection can produce an implausible "velocity." (2) That
+rate gets frozen and reused unchanged for the *entire* extrapolation
+window - the extrapolated *position* is clamped to the screen edge, but
+the *rate* isn't clamped or decayed, and `PurePursuit.steer()` never
+reads `NavTarget.age_ms` at all despite the tracker's own docstring
+explicitly designing `age_ms` to be "an input to the policy" (D4).
+
+**Not fixed at the Tracker/PurePursuit level** (both are shared with
+offline replay/scoring; more than one reasonable fix exists - decay the
+rate, cap pursuit's output, reject implausible jumps - not decided). Per
+the user's explicit request while evaluating detector quality in
+isolation ("i want to only steer while the actual detection is caught,
+so no detection would be no movement... to better understand where it
+lacks and whether any of models is good enough"): added
+`steer_on_fresh_detection_only` to `mountnav.actuation.live_session.
+run_live_control` (default **True**) - only a NavTarget with `age_ms ==
+0.0` (this exact tick's real detection) ever drives `pursuit.steer()`;
+every extrapolated/stale tick commands zero. The full `target` (including
+extrapolation) is still recorded, so nothing is lost for later analysis -
+only the *acted-on* steering is gated. `scripts/live_control.py` gained
+`--extrapolate-steering` to restore the old behavior; the UI gained a
+matching checkbox (checked by default). Also fixed a real gap in the UI's
+recorded manifest while touching this code - it wasn't recording the
+detector's own thresholds (score/region/size or conf), unlike the CLI.
+
+New `tests/test_live_session.py` (3 tests, real fakes for grabber/
+monitor/detector, no mocking framework - same style as `test_loop.py`):
+reproduces the exact bug scenario (two detections establishing a big
+rate, then silence) and confirms zero command by default, a real nonzero
+command with `steer_on_fresh_detection_only=False`, and that normal fresh
+detections still steer correctly. 114/114 tests pass.
+
+## FallbackDetector: combine YOLO's precision with the trained head's recall - 2026-08-21
+User, after live-testing both: "yolo is very precise, but often can't
+find the ring, while trained head is worse in precision and sizes while
+providing best overall results - seeing the rings in harder moments...
+use yolo when it works, if yolo doesn't find nothing, try to use trained
+head." New `mountnav.perception.fallback.FallbackDetector` - generic over
+`Detector`, not YOLO/DINO-specific: runs `primary.detect()`, and only if
+`target_uv is None`, runs `secondary.detect()` instead. Wraps the combined
+latency as one measurement (not just the primary's or just the
+secondary's own number). 3 new tests (`tests/test_fallback.py`, fake
+detectors, no mocking framework).
+
+Wired into both entry points: `scripts/live_control.py` gained
+`--fallback-detector`/`--fallback-weights` (+ mirrored threshold flags,
+same shapes as the primary's) - omit for the old single-detector
+behavior. `live_control_ui.py` gained a second, optional
+`DetectorConfigPanel` labeled "fallback detector" - leaving it at kind
+`none` (the default) disables it; any other kind wraps the primary in a
+`FallbackDetector`. Both record which fallback (if any) was used into the
+episode manifest. 117/117 tests pass.
+
+**Known follow-up, explicitly deferred by the user until after testing
+this:** YOLO sometimes locks onto the next/blue checkpoint ring instead
+of the current/bigger one when both are visible in frame - a real
+multi-detection disambiguation problem (which ring is "the" target when
+more than one plausible detection exists), not something
+`FallbackDetector` addresses at all (it only ever asks "did the primary
+find *something*", not "did it find the *right* something"). Not started.
+
+## UI: auto-suggested recording name + launch-cwd fix - 2026-08-21
+Two small additions to `live_control_ui.py`. (1) The record-dir field now
+auto-fills as `data/episodes/live_<primary>_<fallback-if-any>_<n>`
+(weights filename stems, `n` picked to skip existing dirs) - regenerated
+via `trace_add("write", ...)` on both panels' `kind_var`/`head_path_var`/
+`yolo_weights_var`, no changes to `DetectorConfigPanel` itself needed.
+Only overwrites the field while it still holds the last auto-suggested
+value (or is empty) - typing a name of your own stops it from being
+clobbered on the next model change (verified directly). (2)
+`scripts/live_control_ui.py` now `os.chdir()`s to the repo root as the
+first thing in `main()`, before constructing the app - every relative
+path the UI touches (`data/models/` browse defaults, the new
+`data/episodes/...` auto-suggestion) is repo-root-relative, and launching
+from a shortcut/different terminal/cwd would otherwise silently break
+them (`mountnav` itself already imports fine from any cwd via its
+editable install, so this was the one remaining gap). Deliberately NOT
+applied to `scripts/live_control.py`'s CLI - every path there is an
+explicit required argument, and forcing repo-root cwd would risk breaking
+a legitimate relative-to-caller's-cwd path the user typed themselves.

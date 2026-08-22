@@ -744,11 +744,85 @@ it) restricting only which of the grown region's patches count toward the boundi
 box extent, position unaffected. `DEFAULT_SIZE_THRESHOLD=0.995` cut size error
 45.7px -> 28.7-31.5px (stable across a wide range, not a fluke), position/fp_rate
 unchanged — now *better* than `DinoRingDetector`'s size accuracy, not worse.
+Tried `MlpHead` (hidden=8/32) against the same holdout - a real negative result,
+consistently worse on position at matched recall/fp_rate (39.6-43.7px vs
+`LinearHead`'s 29.5px); not adopted, `LinearHead` isn't underfitting yet at this
+label count.
+
+**Retrained on 873 labels, 2026-08-21** — user labeled 370 more frames across every
+episode but `run_control`: gold 45→82, no-ring 56→102, and gold coverage spread from
+2 dominant episodes to 14. Same `HOLDOUT_EPISODES`, now backed by 19 gold/28 no-ring
+(was 10/20) — a real, more trustworthy holdout, not just more data. Re-swept
+`score_threshold` on the retrained head: the larger holdout surfaced real cases the
+old n=10 sample missed (fp_rate at the old 0.98 default improved to 0.21, but recall
+dropped to ~58%) — not a regression, a more honest measurement. **Set
+`DEFAULT_SCORE_THRESHOLD=0.96`** (fp_rate 0.32, ~74% recall, mean/median position
+27.5/22.1px, size 21.0px — size accuracy improved further with more training data).
+`DinoRingDetector`'s centroids refit on the same 873 labels for a current comparison
+(not retuned, not the active detector) — its structural ceiling confirmed worse than
+previously measured (fp_rate 0.69 at its own default with the bigger, more
+representative no-ring set). 107/107 tests still pass.
+
+**YOLO comparison started, at supervisor's direction, 2026-08-21** — not a
+continuation of the DINO tuning above, a parallel detector tried against the same
+labels for an honest comparison. `scripts/prepare_yolo_dataset.py` builds an
+Ultralytics-format dataset from `ring_bboxes.json` (single class, same
+`HOLDOUT_EPISODES` split as the DINO head); `scripts/train_yolo.py` fine-tunes
+`yolov8n.pt` and holdout-evaluates with the same metric definitions as
+`train_dino_head.py`'s table. First run (100 epochs): at matched recall (~74%,
+conf_threshold=0.25), fp_rate 0.08 (vs. DINO's 0.32), median position 6.2px (vs.
+22.1px), size error 4.4px (vs. 21.0px), inference 4.4ms/frame (vs. ~10ms). One real
+caveat: YOLO's *mean* position error (70.1px) is far above its median (6.2px) —
+DINO's mean/median sit close together — meaning a handful of holdout frames get a
+badly-wrong detection while most are very tight; not yet investigated. Wired into
+`label_view.py`'s detector panel as a fourth kind (`YoloRingDetector`,
+`src/mountnav/perception/yolo_head.py`, same `Detector` protocol/conventions as the
+DINO detectors). Not yet tested live, not yet swept further (epochs, base model
+size). `ultralytics` added as a dependency.
+
+**Found and fixed a critical bug: the gold/blue ring-color split was never real,
+2026-08-21.** Redoing the comparison on a larger label set surfaced it - rebuilding
+the YOLO dataset only produced 368 of 1580 labels, and the user caught it
+immediately. Visual inspection of real crops from both hue clusters showed the same
+gold-rimmed ring in every case: `sample_rim_hsv()`'s "most saturated pixel" rim-color
+sampling was picking up each ring's bright interior glow effect instead of its rim on
+most frames, since the glow is often more saturated than the translucent gold rim -
+not a real second ring color. `GOLD_HUE_MAX`/`gold_only_labels()` and every call site
+that filtered on it (DINO training, both YOLO scripts, `fit_dino_centroids.py`,
+`replay.py`, `view_episode.py`, the timeline viewer's GT overlay) removed - every
+bbox label is now treated as positive. Usable labels went from ~175 to ~1580.
+
+**Retrained all 4 detector variants on the corrected full dataset (1226 train / 354
+val images):** YOLO nano/small (`runs/detect/yolo_ring/{nano,small}_full/`) and DINO
+Linear/MLP (`data/models/dino_{linear,mlp}_full.pt`) - MLP re-tried since the earlier
+negative result was measured at only ~350 positive patches, now 12,833. Holdout
+(310 gold/44 no-ring): **YOLO still wins decisively** (~10x tighter position/size
+error than DINO at comparable-or-better recall/fp_rate), and **MLP now beats Linear**
+for DINO, reversing the earlier verdict. DINO's full-dataset recall is still below
+its old flawed-subset number despite better fp_rate - the previously-excluded frames
+are genuinely harder cases, not just more of the same. All 5 trained checkpoints
+(including the pre-fix reference) consolidated into `data/models/`; `scripts/
+live_control.py` reworked to select detector kind + weights via `--detector`/
+`--weights` (same `build_detector()` the viewer uses), so any of them can be tried
+live without editing code. See `docs/devlog.md` for full numbers.
 Phase 6: traversability head.
-Phase 7: Windows actuator (`SendInput` via ctypes, `MOUSEEVENTF_MOVE` relative deltas,
-key control as hold-durations — **not** `pyautogui`, whose absolute positioning is the
-wrong primitive for mouselook and whose latency eats the budget). First live run on the
-easiest course, with an abort key bound to something hittable without looking.
+Phase 7: live actuator — steering only, brought forward early to 2026-08-21 at the
+user's request ("i consider the ring detector plausible, i would like to test it out
+in real game"). `mountnav.actuation.uinput_actuator.UInputActuator` — **not**
+`SendInput`/ctypes as originally planned here: this machine runs WoW under Wine/
+Proton (D8), not a native Windows client, so the real actuator uses the same
+`evdev`/`uinput` mechanism `scripts/diagnostics/calibrate_input.py` already validated,
+converting `dyaw`/`dpitch` to relative `REL_X`/`REL_Y` counts via V7's measured
+0.1253°/count constant. Injects motion only, never a button — the user holds RMB and
+manages speed/abilities themselves, so steering is fully the model's. Toggled by a
+hotkey (default F3, `mountnav.actuation.live_input.LiveInputMonitor`), starts
+disarmed. `scripts/live_control.py` runs the loop synchronously (not D2's async
+design — the trained head's ~10ms/frame GPU cost doesn't need it yet). Pitch's sign
+is a documented, unverified assumption (`--pitch-sign`) — yaw's was confirmed against
+telemetry in V7, pitch never was (no ground truth exists). Not yet run against the
+live game; not committed as of this writing. Ability control, speed, and a real abort
+key are still open — this first pass is steering only, per the scope actually asked
+for.
 Phase 8: DAgger-style recovery data + behavioral-cloned energy policy.
 Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
 

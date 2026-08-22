@@ -2,8 +2,8 @@
 "select prediction method and vars" feature - replaces scripts/
 view_episode.py's CLI-only, restart-to-change flags. Reuses the exact same
 detector classes/defaults everything else in this project uses
-(`HsvRingDetector`, `DinoRingDetector`, `TrainedHeadDetector`) - no new
-detection logic here.
+(`HsvRingDetector`, `DinoRingDetector`, `TrainedHeadDetector`,
+`YoloRingDetector`) - no new detection logic here.
 
 Split in two on purpose: `DetectorConfigPanel.get_config()` only ever runs
 on the main thread (it reads Tk `StringVar`s, which aren't safe to touch
@@ -30,6 +30,8 @@ from mountnav.perception.trained_head import (
     DEFAULT_SIZE_THRESHOLD as HEAD_DEFAULT_SIZE_THRESHOLD,
     TrainedHeadDetector, load_head,
 )
+from mountnav.perception.yolo_head import DEFAULT_CONF_THRESHOLD as YOLO_DEFAULT_CONF_THRESHOLD
+from mountnav.perception.yolo_head import YoloRingDetector
 
 _BG = "#101014"
 _FG = "#d8d8e0"
@@ -61,6 +63,11 @@ def build_detector(config: dict) -> Detector | None:
             region_threshold=config.get("region_threshold", HEAD_DEFAULT_REGION_THRESHOLD),
             size_threshold=config.get("size_threshold", HEAD_DEFAULT_SIZE_THRESHOLD),
         )
+    if kind == "yolo":
+        return YoloRingDetector(
+            config["weights_path"],
+            conf_threshold=config.get("conf_threshold", YOLO_DEFAULT_CONF_THRESHOLD),
+        )
     raise ValueError(f"unknown detector kind: {kind!r}")
 
 
@@ -75,7 +82,7 @@ class DetectorConfigPanel:
             side="left"
         )
         kind_combo = ttk.Combobox(row, textvariable=self.kind_var,
-                                   values=["none", "hsv", "dino", "trained"],
+                                   values=["none", "hsv", "dino", "trained", "yolo"],
                                    state="readonly", width=8)
         kind_combo.pack(side="left", padx=(4, 0))
         kind_combo.bind("<<ComboboxSelected>>", lambda _e: self._show_fields())
@@ -96,6 +103,10 @@ class DetectorConfigPanel:
         self.head_region_threshold_var = tk.StringVar(value=str(HEAD_DEFAULT_REGION_THRESHOLD))
         self.head_size_threshold_var = tk.StringVar(value=str(HEAD_DEFAULT_SIZE_THRESHOLD))
         self._trained_frame = self._build_trained_fields()
+
+        self.yolo_weights_var = tk.StringVar(value="data/models/yolo_nano_full.pt")
+        self.yolo_conf_threshold_var = tk.StringVar(value=str(YOLO_DEFAULT_CONF_THRESHOLD))
+        self._yolo_frame = self._build_yolo_fields()
 
         self._show_fields()
 
@@ -158,20 +169,44 @@ class DetectorConfigPanel:
                       insertbackground=_FG).pack(side="left")
         return f
 
+    def _build_yolo_fields(self) -> tk.Frame:
+        f = tk.Frame(self.frame, bg=_BG)
+        row = tk.Frame(f, bg=_BG)
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text="weights", font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                 anchor="w").pack(side="left")
+        tk.Entry(row, textvariable=self.yolo_weights_var, width=28, bg="#1a1a22", fg=_FG,
+                  insertbackground=_FG).pack(side="left")
+        tk.Button(row, text="...", command=self._browse_yolo_weights, bg="#2a2a34", fg=_FG,
+                  activebackground="#3a3a48").pack(side="left", padx=(2, 0))
+        r = tk.Frame(f, bg=_BG)
+        r.pack(fill="x", pady=1)
+        tk.Label(r, text="conf th.", font=("monospace", 9), fg=_FG_DIM, bg=_BG, width=13,
+                 anchor="w").pack(side="left")
+        tk.Entry(r, textvariable=self.yolo_conf_threshold_var, width=8, bg="#1a1a22", fg=_FG,
+                  insertbackground=_FG).pack(side="left")
+        return f
+
     def _browse_centroids(self) -> None:
         path = filedialog.askopenfilename(initialdir="data/labels", filetypes=[("npz", "*.npz")])
         if path:
             self.centroids_var.set(path)
 
     def _browse_head(self) -> None:
-        path = filedialog.askopenfilename(initialdir="data/labels", filetypes=[("pt", "*.pt")])
+        path = filedialog.askopenfilename(initialdir="data/models", filetypes=[("pt", "*.pt")])
         if path:
             self.head_path_var.set(path)
+
+    def _browse_yolo_weights(self) -> None:
+        path = filedialog.askopenfilename(initialdir="data/models", filetypes=[("pt", "*.pt")])
+        if path:
+            self.yolo_weights_var.set(path)
 
     def _show_fields(self) -> None:
         self._hsv_frame.pack_forget()
         self._dino_frame.pack_forget()
         self._trained_frame.pack_forget()
+        self._yolo_frame.pack_forget()
         kind = self.kind_var.get()
         if kind == "hsv":
             self._hsv_frame.pack(fill="x", pady=(4, 0))
@@ -179,6 +214,8 @@ class DetectorConfigPanel:
             self._dino_frame.pack(fill="x", pady=(4, 0))
         elif kind == "trained":
             self._trained_frame.pack(fill="x", pady=(4, 0))
+        elif kind == "yolo":
+            self._yolo_frame.pack(fill="x", pady=(4, 0))
 
     def get_config(self) -> dict:
         """Main-thread only - reads Tk StringVars. Raises ValueError with a
@@ -226,4 +263,14 @@ class DetectorConfigPanel:
             return {"kind": "trained", "head_path": head_path,
                      "score_threshold": score_threshold, "region_threshold": region_threshold,
                      "size_threshold": size_threshold}
+        if kind == "yolo":
+            weights_path = Path(self.yolo_weights_var.get().strip())
+            if not weights_path.exists():
+                raise ValueError(f"weights file not found: {weights_path}")
+            try:
+                conf_threshold = float(self.yolo_conf_threshold_var.get())
+            except ValueError:
+                raise ValueError("conf threshold must be a number") from None
+            return {"kind": "yolo", "weights_path": weights_path,
+                     "conf_threshold": conf_threshold}
         raise ValueError(f"unknown detector kind: {kind!r}")

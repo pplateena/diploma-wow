@@ -44,6 +44,12 @@ from mountnav.schemas import Frame, Perception
 MODEL_NAME = "facebook/dinov2-small"
 PATCH_SIZE_PX = 14
 DEFAULT_GRID_TARGET = (252, 448)  # (height, width), both multiples of 14; ~1.78 aspect
+# NOTE (2026-08-21): every sweep below was run against a "gold-only"-
+# filtered label subset that turned out to be wrong - see the removed
+# `GOLD_HUE_MAX`/`gold_only_labels` note further down. `DinoRingDetector`
+# is superseded (TrainedHeadDetector, then YOLO - see docs/devlog.md) and
+# these numbers haven't been re-swept against the full, correctly-filtered
+# label set; treat them as historical, not re-validated.
 # Re-swept 2026-08-16 against clean gold-only ground truth across 3
 # episodes (the 2026-08-08 sweep that picked 0.2 was contaminated - it
 # scored blue/next-checkpoint ring labels as if they were gold, see
@@ -69,12 +75,22 @@ DEFAULT_REGION_THRESHOLD = 0.25
 # centroid default; see scripts/fit_dino_centroids.py
 # --include-blue-as-negative if revisiting this.
 DEFAULT_SCORE_THRESHOLD = 0.20
-# Gold (current checkpoint) vs. blue (next checkpoint) - label_frames.py boxes
-# whichever ring the labeler clicked, one per frame, so a saved label's color
-# is only knowable after the fact via hsv_estimate. In the real label set
-# (2026-08-16, 98 labels) this is a clean bimodal split - hue in [7, 30] for
-# gold, [62, 120] for blue, nothing in between - so a single cutoff is safe.
-GOLD_HUE_MAX = 40.0
+# There is no "blue/next-checkpoint ring" class in this label set - every
+# bbox label is the current checkpoint (confirmed with the user, 2026-08-21).
+# A `GOLD_HUE_MAX`-based hue split existed here from 2026-08-16 to
+# 2026-08-21, built on a false premise: `hsv_estimate`'s "most saturated
+# rim-band pixel" sampling (`viewer/rim_color.py`) often picks up the
+# ring's own bright interior glow effect instead of its gold rim (visually
+# confirmed against real crops - the glow is frequently more saturated than
+# the semi-translucent rim, especially against dim backgrounds), which
+# just happens to land in a different hue band than the rim color it was
+# supposed to represent. The resulting "bimodal split" this was tuned
+# against was real, but reflected "did the sampler grab glow or rim,"
+# not "which ring color is this." Removed the split and `gold_only_labels`
+# entirely rather than fix the sampler - every non-`include_blue_as_negative`
+# call site silently discarded ~87% of legitimate positive labels because
+# of it. `hsv_estimate` stays in the label data (still handy to eyeball a
+# frame without opening the image) but nothing filters on it anymore.
 
 
 def default_device() -> str:
@@ -292,16 +308,3 @@ class DinoRingDetector:
 def load_centroids(path) -> tuple[np.ndarray, np.ndarray]:
     data = np.load(path)
     return data["positive_centroid"], data["negative_centroid"]
-
-
-def gold_only_labels(labels: list[dict], gold_hue_max: float = GOLD_HUE_MAX) -> list[dict]:
-    """Every real detector here (`HsvRingDetector`'s tuned hue range,
-    `DinoRingDetector`'s centroids) only targets the gold/current-checkpoint
-    ring, but scripts/label_frames.py boxes whichever ring was on screen -
-    scoring against an unfiltered label set silently compares gold
-    predictions to blue ground truth on those frames (caught 2026-08-16:
-    70/98 real labels turned out to be blue). `bbox=None` ("no ring
-    visible") passes through unfiltered - color doesn't apply to it, and
-    it's the ground truth a false-positive check needs."""
-    return [lbl for lbl in labels
-            if lbl["bbox"] is None or lbl["hsv_estimate"][0] < gold_hue_max]

@@ -17,14 +17,16 @@ that's already thin). This is a provisional split given how concentrated
 gold labels currently are, not a permanent choice - revisit once more
 gold labels exist across more episodes.
 
-Training data: gold labels -> positive/negative patches via
+Training data: every bbox label -> positive/negative patches via
 `classify_patches_by_bbox` (same as scripts/fit_dino_centroids.py);
 no-ring labels -> every patch in the frame is negative (the one class of
 signal nearest-centroid's fit never used at the per-patch level - its
-negative centroid only ever saw "outside a gold bbox," never a frame
-with no ring anywhere). `--include-blue-as-negative` adds patches inside
-labeled blue-ring boxes as hard negatives too, same flag philosophy as
-fit_dino_centroids.py.
+negative centroid only ever saw "outside a bbox," never a frame with no
+ring anywhere). There is no "blue/next-checkpoint ring" class to exclude
+or treat as a hard negative - every bbox label is the current checkpoint
+(2026-08-21: the earlier gold/blue hue split was a sampling bug in
+`hsv_estimate`, not a real second ring type - see `mountnav.perception.
+dino_head`'s removed `GOLD_HUE_MAX` note).
 
 Usage:
 .venv/bin/python scripts/train_dino_head.py --out data/labels/dino_head_linear.pt
@@ -41,7 +43,7 @@ import torch
 from transformers import AutoImageProcessor, AutoModel
 
 from mountnav.perception.dino_head import (
-    DEFAULT_GRID_TARGET, GOLD_HUE_MAX, MODEL_NAME, classify_patches_by_bbox, default_device,
+    DEFAULT_GRID_TARGET, MODEL_NAME, classify_patches_by_bbox, default_device,
     extract_patch_grid, localize_from_scores,
 )
 from mountnav.perception.trained_head import LinearHead, MlpHead, load_head, save_head
@@ -74,8 +76,7 @@ def _extract_cached(model, processor, episode_cache: dict, frame_cache: dict, ep
 
 
 def build_training_patches(labels: list[dict], model, processor, episode_cache: dict,
-                            frame_cache: dict, include_blue_as_negative: bool
-                            ) -> tuple[np.ndarray, np.ndarray]:
+                            frame_cache: dict) -> tuple[np.ndarray, np.ndarray]:
     """Returns (embeddings[N, dim], targets[N]) - targets are 0.0/1.0."""
     positive_embeddings: list[np.ndarray] = []
     negative_embeddings: list[np.ndarray] = []
@@ -87,16 +88,10 @@ def build_training_patches(labels: list[dict], model, processor, episode_cache: 
         if lbl["bbox"] is None:
             negative_embeddings.extend(patches)
             continue
-        hue = lbl["hsv_estimate"][0] if lbl["hsv_estimate"] else None
-        is_gold = hue is not None and hue < GOLD_HUE_MAX
         bbox_px = _bbox_to_px(lbl["bbox"], w, h)
-        if is_gold:
-            pos_idx, neg_idx = classify_patches_by_bbox(bbox_px, gh, gw, w, h)
-            positive_embeddings.extend(patches[pos_idx])
-            negative_embeddings.extend(patches[neg_idx])
-        elif include_blue_as_negative:
-            ring_idx, _ = classify_patches_by_bbox(bbox_px, gh, gw, w, h)
-            negative_embeddings.extend(patches[ring_idx])
+        pos_idx, neg_idx = classify_patches_by_bbox(bbox_px, gh, gw, w, h)
+        positive_embeddings.extend(patches[pos_idx])
+        negative_embeddings.extend(patches[neg_idx])
 
     x = np.stack(positive_embeddings + negative_embeddings).astype(np.float32)
     y = np.concatenate([np.ones(len(positive_embeddings), dtype=np.float32),
@@ -217,7 +212,6 @@ def main() -> None:
     ap.add_argument("--negative-ratio", type=float, default=30.0,
                      help="negatives kept per positive patch, subsampled")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--include-blue-as-negative", action="store_true")
     ap.add_argument("--score-thresholds", type=float, nargs="+",
                      default=[0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
     ap.add_argument("--region-thresholds", type=float, nargs="+", default=[0.3, 0.4, 0.5])
@@ -234,8 +228,7 @@ def main() -> None:
     all_labels = json.loads(args.labels.read_text())
     train_labels = [lbl for lbl in all_labels if lbl["episode"] not in HOLDOUT_EPISODES]
     holdout_labels = [lbl for lbl in all_labels if lbl["episode"] in HOLDOUT_EPISODES]
-    holdout_gold = [lbl for lbl in holdout_labels if lbl["bbox"] is not None
-                     and lbl["hsv_estimate"] and lbl["hsv_estimate"][0] < GOLD_HUE_MAX]
+    holdout_gold = [lbl for lbl in holdout_labels if lbl["bbox"] is not None]
     holdout_no_ring = [lbl for lbl in holdout_labels if lbl["bbox"] is None]
     print(f"holdout episodes: {sorted(HOLDOUT_EPISODES)}")
     print(f"train labels: {len(train_labels)}  holdout gold: {len(holdout_gold)}  "
@@ -255,8 +248,7 @@ def main() -> None:
         print(f"loaded -> {args.eval_only} (skipped training)")
     else:
         print("building training patches ...")
-        x, y = build_training_patches(train_labels, model, processor, episode_cache, frame_cache,
-                                       args.include_blue_as_negative)
+        x, y = build_training_patches(train_labels, model, processor, episode_cache, frame_cache)
         print(f"{int(y.sum())} positive / {len(y) - int(y.sum())} negative patches available")
 
         head = train_head(x, y, kind=args.kind, hidden=args.hidden, epochs=args.epochs,

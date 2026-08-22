@@ -6,11 +6,6 @@ score_threshold (never swept before, see dino_head.py's DEFAULT_REGION_
 THRESHOLD comment) and to measure false positives on genuine "no ring
 visible" labels, not just position/size error on gold-ring ones.
 
-Ground truth is gold-only (`gold_only_labels`) - a saved label boxes
-whichever ring was on screen, but the detector only tracks gold, so an
-unfiltered blue-ring label would score as a wrong answer for a correct
-prediction (caught 2026-08-16: 70/98 real labels are blue).
-
 Expensive part (DINOv2 forward passes) runs once per unique labeled frame,
 cached in memory; the pure `score_patches` re-scoring across every
 (score_threshold, region_threshold) pair is cheap, so this stays a
@@ -31,8 +26,8 @@ import numpy as np
 from transformers import AutoImageProcessor, AutoModel
 
 from mountnav.perception.dino_head import (
-    DEFAULT_GRID_TARGET, MODEL_NAME, default_device, extract_patch_grid, gold_only_labels,
-    load_centroids, score_patches,
+    DEFAULT_GRID_TARGET, MODEL_NAME, default_device, extract_patch_grid, load_centroids,
+    score_patches,
 )
 from mountnav.recorder.writer import read_episode
 
@@ -52,7 +47,7 @@ def main() -> None:
                      default=[0.1, 0.15, 0.2, 0.25, 0.3, 0.35])
     args = ap.parse_args()
 
-    all_labels = gold_only_labels(json.loads(args.labels.read_text()))
+    all_labels = json.loads(args.labels.read_text())
     gold_labels = [lbl for lbl in all_labels if lbl["bbox"] is not None]
     no_ring_labels = [lbl for lbl in all_labels if lbl["bbox"] is None]
     n_episodes = len({lbl["episode"] for lbl in gold_labels + no_ring_labels})

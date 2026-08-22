@@ -92,17 +92,15 @@ def ring_center_error(agent_ticks: list[Tick], labels: list[dict],
                        image_size: tuple[int, int]) -> dict:
     """`labels`: this episode's subset of scripts/label_frames.py's output
     (entries with "frame_idx" and "bbox", bbox=None meaning "no ring
-    visible"). Callers should pre-filter `labels` to the detector's own
-    target color first (see `mountnav.perception.dino_head.
-    gold_only_labels`) - every real detector here only tracks the gold/
-    current-checkpoint ring, but a saved label boxes whichever ring was on
-    screen, so an unfiltered blue-ring box would silently score as a wrong
-    answer for a correct gold-only prediction. `bbox` is `[u0, v0, u1, v1]`
-    in normalized coords, covering the ring's full inferred extent even
-    where partially occluded (labeling tool's policy) - ground truth is the
-    box's center and apparent radius (from its area, same "log apparent
-    radius" convention as `Perception.target_scale`, so it's directly
-    comparable to the detector's own size estimate).
+    visible") - every label is the current-checkpoint ring (2026-08-21: an
+    earlier gold/blue hue split assumed a second ring color existed and was
+    removed; it didn't - see `mountnav.perception.dino_head`'s removed
+    `GOLD_HUE_MAX` note). `bbox` is `[u0, v0, u1, v1]` in normalized coords,
+    covering the ring's full inferred extent even where partially occluded
+    (labeling tool's policy) - ground truth is the box's center and
+    apparent radius (from its area, same "log apparent radius" convention
+    as `Perception.target_scale`, so it's directly comparable to the
+    detector's own size estimate).
 
     `bbox=None` labels don't contribute a position/size record (there's
     nothing to measure distance to) but do feed `false_positive_rate` -
