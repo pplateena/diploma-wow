@@ -29,7 +29,7 @@ or treat as a hard negative - every bbox label is the current checkpoint
 dino_head`'s removed `GOLD_HUE_MAX` note).
 
 Usage:
-.venv/bin/python scripts/train_dino_head.py --out data/labels/dino_head_linear.pt
+.venv/bin/python scripts/train_dino_head.py --out data/models/mvp/dino_head_linear.pt
 """
 from __future__ import annotations
 
@@ -202,8 +202,8 @@ def evaluate_on_holdout(holdout_gold: list[dict], holdout_no_ring: list[dict], h
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--labels", type=Path, default=Path("data/labels/ring_bboxes.json"))
-    ap.add_argument("--out", type=Path, default=Path("data/labels/dino_head_linear.pt"))
+    ap.add_argument("--labels", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"))
+    ap.add_argument("--out", type=Path, default=Path("data/models/mvp/dino_head_linear.pt"))
     ap.add_argument("--kind", choices=["linear", "mlp"], default="linear")
     ap.add_argument("--hidden", type=int, default=64, help="MlpHead only")
     ap.add_argument("--epochs", type=int, default=200)

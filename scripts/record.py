@@ -26,6 +26,8 @@ import sys
 from pathlib import Path
 from time import perf_counter, sleep
 
+from mountnav.actuation.speed_control import SpeedController
+from mountnav.actuation.uinput_actuator import COUNTS_PER_DEGREE, UInputActuator
 from mountnav.capture.factory import make_grabber
 from mountnav.recorder.input_capture import InputReader
 from mountnav.recorder.session import addon_version, git_sha, record_episode
@@ -42,6 +44,16 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=90.0)
     ap.add_argument("--out", required=True, help="episode output directory")
     ap.add_argument("--backend", choices=["portal", "mss"], default="portal")
+    # The UI (scripts/record_ui.py) records with both of these ON, which is the
+    # intended way to capture demonstrations. This one-shot CLI keeps the old
+    # "record for N seconds, no second actor" behaviour by default, because
+    # --seconds is a wall-clock deadline that would otherwise expire while
+    # waiting for a race edge that a scripted/offline capture never produces.
+    ap.add_argument("--in-race-gate", action="store_true",
+                     help="start on the in_race False->True edge, stop on True->False")
+    ap.add_argument("--speed-rule", action="store_true",
+                     help="run SpeedController during the recording and inject its "
+                          "presses (needs /dev/uinput); Action.source says who pressed")
     args = ap.parse_args()
 
     out_dir = Path(args.out)
@@ -65,6 +77,8 @@ def main() -> None:
 
     t_start = perf_counter()
     print(f"recording for {args.seconds:.0f}s -> {out_dir}  (ctrl-c to stop early)")
+    controller = SpeedController() if args.speed_rule else None
+    actuator = UInputActuator(COUNTS_PER_DEGREE, abilities=True) if args.speed_rule else None
     try:
         manifest = record_episode(
             grabber, input_reader, out_dir,
@@ -74,6 +88,10 @@ def main() -> None:
                 "backend": args.backend,
             },
             deadline=t_start + args.seconds,
+            speed_controller=controller, actuator=actuator,
+            in_race_gate=args.in_race_gate,
+            on_wait=lambda s: print(f"waiting for in_race ... {s:.0f}s"),
+            on_log=print,
         )
     except (FileExistsError, RuntimeError) as e:  # bad --out, or "no frames captured"
         sys.exit(str(e))

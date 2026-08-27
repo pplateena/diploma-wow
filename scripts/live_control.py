@@ -62,14 +62,14 @@ SAFETY:
     it mid-race. Keep a hand near the toggle key.
 
 Usage:
-    python scripts/live_control.py --detector trained --weights data/models/dino_mlp_full.pt
-    python scripts/live_control.py --detector yolo --weights data/models/yolo_nano_full.pt
-    python scripts/live_control.py --detector yolo --weights data/models/yolo_nano_full.pt \\
+    python scripts/live_control.py --detector trained --weights data/models/mvp/dino_mlp_full.pt
+    python scripts/live_control.py --detector yolo --weights data/models/mvp/yolo_nano_full.pt
+    python scripts/live_control.py --detector yolo --weights data/models/mvp/yolo_nano_full.pt \\
         --dry-run
-    python scripts/live_control.py --detector trained --weights data/models/dino_mlp_full.pt \\
+    python scripts/live_control.py --detector trained --weights data/models/mvp/dino_mlp_full.pt \\
         --record-dir data/episodes/live1
-    python scripts/live_control.py --detector yolo --weights data/models/yolo_nano_full.pt \\
-        --fallback-detector trained --fallback-weights data/models/dino_mlp_full.pt
+    python scripts/live_control.py --detector yolo --weights data/models/mvp/yolo_nano_full.pt \\
+        --fallback-detector trained --fallback-weights data/models/mvp/dino_mlp_full.pt
 """
 from __future__ import annotations
 
@@ -204,7 +204,10 @@ def main() -> None:
         detector = FallbackDetector(detector, fallback)
     tracker = Tracker()
     pursuit = PurePursuit(k_p=args.k_p, k_lead=args.k_lead)
-    actuator = LoggingActuator() if args.dry_run else UInputActuator(args.counts_per_degree)
+    # abilities=False: this CLI only steers - its Action always carries
+    # ability="none" - so the key device would be a hotplug for nothing.
+    actuator = (LoggingActuator() if args.dry_run else
+                UInputActuator(args.counts_per_degree, abilities=False))
     monitor = LiveInputMonitor(toggle_key_code=toggle_key_code, start_armed=False)
     grabber = make_grabber(args.backend, None)
 

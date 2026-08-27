@@ -8,6 +8,7 @@ The Lua field table is the single source of truth for the strip layout
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -85,6 +86,10 @@ def render(layout: dict, fields: list[dict]) -> str:
     payload_blocks = -(-payload_nibbles // 3)
     total_blocks = 1 + layout["cal_blocks"] + payload_blocks + 1
 
+    spec_sha = hashlib.sha256(
+        "|".join(f"{f['name']}:{f['bits']}:{f.get('scale')}:{f.get('offset')}:"
+                 f"{f.get('kind','uint')}" for f in fields).encode()
+    ).hexdigest()[:12]
     lines = [
         '"""Strip layout constants and field specs.',
         "",
@@ -123,6 +128,19 @@ def render(layout: dict, fields: list[dict]) -> str:
         f"TOTAL_BLOCKS = {total_blocks}",
         f"STRIP_WIDTH_PX = {total_blocks * layout['block_px']}",
         f"STRIP_HEIGHT_PX = {layout['block_px']}",
+        "",
+        "#: Content hash of the field table above. A recording stores this in",
+        "#: its manifest so a decoded episode always says which layout produced",
+        "#: it. There is no hand-maintained version to forget to bump: change a",
+        "#: bits/scale/offset and this changes with it.",
+        "#:",
+        "#: Why it exists (2026-08-26): `glide_speed` was unsigned with offset 0,",
+        "#: so the entire negative stall regime (~-14 pitched up, ~-8 near",
+        "#: vertical, flipping to +8) clamped to a single 0.0 -- 3.14% of in-race",
+        "#: ticks, with a near-empty gap at 1..6 that is the signature of a clamp.",
+        "#: Re-biasing to offset -20 fixes new recordings but makes 0.0 mean two",
+        "#: different things across the corpus, and nothing recorded which.",
+        f"FIELDS_SHA = {spec_sha!r}",
         "",
     ]
     return "\n".join(lines)

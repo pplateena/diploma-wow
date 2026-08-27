@@ -114,7 +114,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", type=Path, default=Path("data/yolo/data.yaml"))
-    ap.add_argument("--labels", type=Path, default=Path("data/labels/ring_bboxes.json"),
+    ap.add_argument("--labels", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"),
                      help="ground truth for the holdout eval table - same source file "
                           "scripts/prepare_yolo_dataset.py read from")
     ap.add_argument("--model", default="yolov8n.pt", help="base checkpoint to fine-tune")

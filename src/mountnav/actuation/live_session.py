@@ -32,6 +32,10 @@ from mountnav.telemetry.decoder import decode_strip
 from mountnav.tracking.tracker import Tracker
 
 
+#: Seconds of frozen capture before the loop says so out loud.
+_STALL_WARN_S = 3.0
+
+
 def run_live_control(
     grabber, monitor: LiveInputMonitor, detector: Detector, tracker: Tracker,
     pursuit: PurePursuit, actuator: Actuator, *,
@@ -82,6 +86,7 @@ def run_live_control(
     last_armed = False
     last_rmb_warn = False
     last_t: float | None = None
+    last_new_frame_t = perf_counter()
     tick_count = 0
     last_status_t = perf_counter()
     writer: EpisodeWriter | None = None
@@ -91,8 +96,20 @@ def run_live_control(
             image, t_capture = grabber.grab()
             if t_capture == last_t:
                 sleep(0.001)  # no new frame yet, don't busy-spin
+                # A frozen capture returns the SAME frame forever, so this
+                # branch would spin silently: no ticks, no steering, no
+                # error, nothing recorded. That is what a portal session
+                # restored onto a closed window looks like (2026-08-24).
+                # Say so rather than letting silence mean 'busy'.
+                if perf_counter() - last_new_frame_t > _STALL_WARN_S:
+                    _log(f"capture STALLED - no new frame for "
+                         f"{perf_counter() - last_new_frame_t:.0f}s. The screen-cast"
+                         f" source is probably gone (window closed, or a restored"
+                         f" session pointing at a dead window). Stop and reconnect.")
+                    last_new_frame_t = perf_counter()   # warn once per interval
                 continue
             last_t = t_capture
+            last_new_frame_t = perf_counter()
             tick_count += 1
 
             decoded = decode_strip(image)

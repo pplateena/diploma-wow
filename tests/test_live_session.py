@@ -40,6 +40,11 @@ class FakeGrabber:
 class FakeMonitor:
     armed = True
     mouse_right = True
+    mouse_left = False
+    keys_held = ()
+
+    def drain_presses(self):
+        return {}
 
 
 class FakeDetector:

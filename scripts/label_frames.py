@@ -25,13 +25,13 @@ actually mean: the true target, not "whatever fragment happened to be
 unoccluded." If a frame is too obscured to reasonably guess, use `n`.
 
 Usage:
-.venv/bin/python scripts/label_frames.py --n 30 --out data/labels/ring_bboxes.json
+.venv/bin/python scripts/label_frames.py --n 30 --out data/labels/mvp/ring_bboxes.json
     (no episode dirs given -> auto-discovers every episode under --episodes-root,
     default data/episodes/ - episodes that fail to load, e.g. schema-stale ones
     like old run1/run3/run4, are skipped with a warning, not fatal)
 
 .venv/bin/python scripts/label_frames.py data/episodes/run1 \
-    --n 30 --out data/labels/ring_bboxes.json
+    --n 30 --out data/labels/mvp/ring_bboxes.json
     (or name specific episode dirs explicitly instead)
 
 Controls:
@@ -307,7 +307,7 @@ def main() -> None:
     ap.add_argument("--episodes-root", type=Path, default=Path("data/episodes"),
                      help="used to auto-discover episodes when none are named explicitly")
     ap.add_argument("--n", type=int, default=30, help="how many frames to sample total")
-    ap.add_argument("--out", type=Path, default=Path("data/labels/ring_bboxes.json"))
+    ap.add_argument("--out", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"))
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
 

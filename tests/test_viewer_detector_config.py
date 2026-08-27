@@ -27,3 +27,21 @@ def test_build_detector_hsv_kind_builds_hsv_ring_detector():
     })
 
     assert isinstance(detector, HsvRingDetector)
+
+
+def test_build_detector_ignores_keys_it_does_not_know():
+    """The picker's `cull` checkbox rides in the same config dict the
+    detector is built from, rather than threading its own parameter through
+    every screen between the picker and the proposal queue. That only works
+    while unknown keys are inert."""
+    from mountnav.stages import default_model
+    from mountnav.viewer.detector_config import build_detector
+
+    weights = default_model("yolo", "hybrid")
+    if not weights.exists():
+        import pytest
+        pytest.skip("no trained yolo for the hybrid stage")
+    base = {"kind": "yolo", "weights_path": weights, "conf_threshold": 0.25}
+    with_extra = {**base, "coherence_select": "area"}
+    assert build_detector(with_extra).conf_threshold == \
+        build_detector(base).conf_threshold

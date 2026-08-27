@@ -33,15 +33,17 @@ import torch.nn as nn
 
 from mountnav.perception.dino_head import (
     DEFAULT_GRID_TARGET, MODEL_NAME, default_device, extract_patch_grid, localize_from_scores,
+    shared_backbone,
 )
 from mountnav.schemas import Frame, Perception
+from mountnav.stages import model_path
 
 PATCH_DIM = 384  # facebook/dinov2-small hidden size - checked, not assumed
 # 2026-08-21: all trained checkpoints (DINO heads and YOLO) now live under
 # data/models/, consolidated from their separate training-script output dirs
 # so scripts/live_control.py and label_view.py's detector panel can switch
 # between them by path alone - see that directory for what's been trained.
-DEFAULT_HEAD_PATH = "data/models/dino_mlp_full.pt"
+DEFAULT_HEAD_PATH = str(model_path("dino_mlp_full.pt"))
 # Swept 2026-08-18 (scripts/train_dino_head.py --eval-only) against 4
 # held-out episodes never seen during training (10 gold / 20 no-ring
 # labels) - a real tradeoff, same U-shape as DinoRingDetector's
@@ -145,8 +147,20 @@ class TrainedHeadDetector:
                  size_threshold: float | None = DEFAULT_SIZE_THRESHOLD,
                  model_name: str = MODEL_NAME,
                  grid_target: tuple[int, int] = DEFAULT_GRID_TARGET,
-                 device: str | None = None) -> None:
-        from transformers import AutoImageProcessor, AutoModel
+                 device: str | None = None, fast: bool = True,
+                 half: bool | None = None) -> None:
+        """`fast=True` swaps `AutoImageProcessor`'s PIL preprocessing for
+        the GPU path (`dino_head.preprocess_on_device`); `half` runs the
+        DINOv2 backbone in fp16 (default: on iff CUDA).
+
+        Both default ON since 2026-08-23. Measured over 200 real run21
+        frames at 1920x1072 on the 3070 (`scripts/bench_perception.py`):
+        **50.9ms -> 8.4ms, a 6.1x cut**, with *zero* detect/no-detect
+        flips and a mean `target_uv` shift of 0.0031 (p95 0.013) - far
+        under one patch cell (~0.06 uv). The heads were fit through the
+        PIL path, so that agreement is measured, not assumed; pass
+        `fast=False, half=False` to reproduce the original numbers."""
+        from transformers import AutoImageProcessor
 
         self.score_threshold = score_threshold
         self.region_threshold = region_threshold
@@ -154,9 +168,13 @@ class TrainedHeadDetector:
         self.grid_target = grid_target
         self.device = device or default_device()
         self.head = head.to(self.device).eval()
-        self.processor = AutoImageProcessor.from_pretrained(model_name)
-        self.model = AutoModel.from_pretrained(model_name).to(self.device)
-        self.model.eval()
+        self.fast = fast
+        self.half = (self.device == "cuda") if half is None else half
+        # `processor=None` is how extract_patch_grid selects the GPU path
+        self.processor = None if fast else AutoImageProcessor.from_pretrained(model_name)
+        # shared, not per-detector: a two-class live stack builds one of
+        # these per head, and they want the same frozen trunk
+        self.model = shared_backbone(model_name, self.device, self.half)
 
     def detect(self, frame: Frame) -> Perception:
         t_start = perf_counter()
@@ -173,3 +191,70 @@ class TrainedHeadDetector:
         return Perception(seq=frame.seq, t_infer_end=perf_counter(), latency_ms=latency_ms,
                            target_uv=target_uv, target_scale=target_scale,
                            target_visible_p=target_visible_p, traversability=None)
+
+    def score_grid(self, frame: Frame) -> tuple:
+        """Every patch's raw sigmoid score, no localization step - for
+        display/eyeballing (docs/label_view_detections_tasks.md), not part
+        of the `Detector` protocol. Returns (score[gh*gw], gh, gw)."""
+        patches, gh, gw = extract_patch_grid(self.model, self.processor, frame.image,
+                                              self.grid_target)
+        with torch.no_grad():
+            logits = self.head(torch.from_numpy(patches).to(self.device))
+            score = torch.sigmoid(logits).cpu().numpy()
+        return score, gh, gw
+
+
+def detect_shared(heads: dict[str, TrainedHeadDetector],
+                  frame: Frame) -> dict[str, Perception]:
+    """Run several heads on ONE patch-grid extraction.
+
+    The two-class stack asks the same image for `current` and `next`, and
+    calling `detect()` per head runs the DINOv2 forward twice for an identical
+    grid. The MLP on top is microseconds; the backbone pass is everything.
+
+    Measured 2026-08-25 on the 3070, 1920x1072, 40 frames after warmup:
+
+        two heads, separate grids   12.01 ms
+        two heads, shared grid       5.83 ms    -52%
+
+    which is what makes always-on parallel detection affordable at all -
+    yolo + both heads goes from 18.3 ms (55 Hz) to 12.1 ms (83 Hz).
+
+    Results are bit-identical to calling `detect()` on each head: the grid is
+    a pure function of the image and the backbone, and each head's own
+    thresholds are still applied to its own scores.
+
+    All heads must share a backbone, processor and grid target - which they do
+    when built the normal way, since `shared_backbone` already hands out one
+    trunk per (model, device, precision).
+    """
+    if not heads:
+        return {}
+    first = next(iter(heads.values()))
+    for name, d in heads.items():
+        if (d.model is not first.model or d.processor is not first.processor
+                or d.grid_target != first.grid_target or d.device != first.device):
+            raise ValueError(
+                f"head {name!r} does not share the backbone/processor/grid of "
+                f"the others; detect_shared would silently score it against the "
+                f"wrong grid")
+
+    t_start = perf_counter()
+    h, w = frame.image.shape[:2]
+    patches, gh, gw = extract_patch_grid(first.model, first.processor, frame.image,
+                                         first.grid_target)
+    tensor = torch.from_numpy(patches).to(first.device)
+
+    out: dict[str, Perception] = {}
+    for name, d in heads.items():
+        with torch.no_grad():
+            score = torch.sigmoid(d.head(tensor)).cpu().numpy()
+        target_uv, target_scale, target_visible_p = localize_from_scores(
+            score, gh, gw, w, h, d.score_threshold, d.region_threshold,
+            d.size_threshold)
+        out[name] = Perception(
+            seq=frame.seq, t_infer_end=perf_counter(),
+            latency_ms=(perf_counter() - t_start) * 1000.0,
+            target_uv=target_uv, target_scale=target_scale,
+            target_visible_p=target_visible_p, traversability=None)
+    return out

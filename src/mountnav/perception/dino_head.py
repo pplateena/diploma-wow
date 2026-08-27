@@ -93,12 +93,82 @@ DEFAULT_SCORE_THRESHOLD = 0.20
 # frame without opening the image) but nothing filters on it anymore.
 
 
+#: One DINOv2 per (name, device, precision), shared by every detector that
+#: asks for it. See `shared_backbone`.
+_BACKBONES: dict[tuple, "torch.nn.Module"] = {}
+
+
+def shared_backbone(model_name: str, device: str, half: bool):
+    """The frozen DINOv2 trunk, loaded at most once per configuration.
+
+    The two-head design was costed as "nearly free - the 5.2ms is the
+    backbone forward, an extra MLP over the same patch grid costs ~0.05ms"
+    (`data/models/hybrid/README.md`). That was true of the design but not of
+    the code: every `TrainedHeadDetector` called `AutoModel.from_pretrained`
+    itself, so a two-class live stack held two full ViT copies and paid the
+    trunk forward twice per tick whenever both heads ran. Sharing one
+    instance makes the costing true.
+
+    Safe because the trunk is strictly read-only here - built `.eval()`,
+    only ever called under `no_grad`, and never fine-tuned (that is the
+    whole premise of the frozen-backbone perception stack). Anything that
+    *does* want to train a trunk must build its own, not take this one."""
+    key = (model_name, device, bool(half))
+    model = _BACKBONES.get(key)
+    if model is None:
+        if half and device == "cpu":
+            raise ValueError("half=True needs a CUDA device")
+        model = AutoModel.from_pretrained(model_name).to(device)
+        if half:
+            model = model.half()
+        _BACKBONES[key] = model = model.eval()
+    return model
+
+
 def default_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / np.linalg.norm(v)
+
+
+# DINOv2's own preprocessing constants (ImageNet); read off the HF
+# processor rather than assumed - `AutoImageProcessor.from_pretrained(
+# MODEL_NAME).image_mean / .image_std`, resample=3 (PIL BICUBIC).
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
+
+
+def preprocess_on_device(image: np.ndarray, grid_target: tuple[int, int], device,
+                          dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """RGB uint8 (H, W, 3) -> normalized (1, 3, h, w) tensor on `device`.
+
+    Replaces `AutoImageProcessor`'s PIL path, which was measured at
+    **21.7ms of the trained head's 33.9ms** (2026-08-23) - a 2MP resize
+    done in Python. Uploading the raw frame and resizing on the GPU costs
+    ~1.0ms, and is even cheaper than resizing on the CPU first
+    (`cv2.INTER_AREA` + a small upload measured 3.4ms: the 2MP CPU resize
+    costs more than the 6.2MB PCIe transfer it saves).
+
+    `mode="bicubic", antialias=True` is the closest match to PIL's
+    resample=3 downsample; agreement against the processor is verified in
+    tests/test_dino_gpu_preprocess.py rather than assumed, because the
+    trained heads were fit through the PIL path and a preprocessing shift
+    would silently move their operating point.
+    """
+    h_target, w_target = grid_target
+    # Live capture buffers are writable; a recorded episode's frame is a
+    # read-only memmap slice, which `torch.from_numpy` refuses to wrap
+    # without warning - copy in that case only, so the live path pays nothing.
+    arr = image if image.flags.writeable else np.array(image)
+    x = torch.from_numpy(np.ascontiguousarray(arr)).to(device, non_blocking=True)
+    x = x.permute(2, 0, 1).unsqueeze(0).to(torch.float32).div_(255.0)
+    x = torch.nn.functional.interpolate(x, size=(h_target, w_target), mode="bicubic",
+                                         antialias=True, align_corners=False)
+    mean = torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1)
+    std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1)
+    return ((x - mean) / std).to(dtype)
 
 
 def extract_patch_grid(model, processor, image: np.ndarray,
@@ -108,16 +178,23 @@ def extract_patch_grid(model, processor, image: np.ndarray,
     crop: the whole frame is resized (aspect-distorted slightly) to
     grid_target, so grid cell (gy, gx) maps linearly back to the original
     image with no offset to account for. Runs on whatever device `model`
-    is already on (`model.to("cuda")` beforehand to use the GPU)."""
+    is already on (`model.to("cuda")` beforehand to use the GPU).
+
+    `processor=None` selects the GPU preprocessing path
+    (`preprocess_on_device`) instead of the HF/PIL one."""
     device = next(model.parameters()).device
     h_target, w_target = grid_target
-    pil = Image.fromarray(image)
-    inputs = processor(images=pil, do_resize=True, do_center_crop=False,
-                        size={"height": h_target, "width": w_target}, return_tensors="pt")
-    inputs = {k: v.to(device) for k, v in inputs.items()}
+    if processor is None:
+        pixel_values = preprocess_on_device(image, grid_target, device,
+                                             dtype=next(model.parameters()).dtype)
+    else:
+        pil = Image.fromarray(image)
+        inputs = processor(images=pil, do_resize=True, do_center_crop=False,
+                            size={"height": h_target, "width": w_target}, return_tensors="pt")
+        pixel_values = inputs["pixel_values"].to(device)
     with torch.no_grad():
-        out = model(**inputs)
-    patches = out.last_hidden_state[0, 1:, :].cpu().numpy()  # drop the CLS token
+        out = model(pixel_values=pixel_values)
+    patches = out.last_hidden_state[0, 1:, :].float().cpu().numpy()  # drop the CLS token
     gh, gw = h_target // PATCH_SIZE_PX, w_target // PATCH_SIZE_PX
     assert patches.shape[0] == gh * gw, f"{patches.shape[0]} patches != {gh}x{gw} grid"
     return patches, gh, gw
@@ -231,6 +308,18 @@ def localize_from_scores(score: np.ndarray, gh: int, gw: int, w: int, h: int,
     return (u, v), target_scale, target_visible_p
 
 
+def cosine_score(patches: np.ndarray, positive_centroid: np.ndarray,
+                  negative_centroid: np.ndarray) -> np.ndarray:
+    """Per-patch nearest-centroid score (roughly [-2, 2]), no localization -
+    factored out of `score_patches` (2026-08-23) so the raw, un-localized
+    field is independently available (`DinoRingDetector.score_grid`,
+    docs/label_view_detections_tasks.md's "show all head patches" ask,
+    applied here too since a `dino`-kind config is one of the two eligible
+    "patch-scores" display modes)."""
+    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
+    return norm @ positive_centroid - norm @ negative_centroid
+
+
 def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
                    positive_centroid: np.ndarray, negative_centroid: np.ndarray,
                    score_threshold: float, region_threshold: float | None = None
@@ -243,10 +332,7 @@ def score_patches(patches: np.ndarray, gh: int, gw: int, w: int, h: int,
     if region_threshold is None:
         region_threshold = score_threshold
 
-    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
-    sim_pos = norm @ positive_centroid
-    sim_neg = norm @ negative_centroid
-    score = sim_pos - sim_neg
+    score = cosine_score(patches, positive_centroid, negative_centroid)
     return localize_from_scores(score, gh, gw, w, h, score_threshold, region_threshold)
 
 
@@ -280,15 +366,24 @@ class DinoRingDetector:
                  score_threshold: float = DEFAULT_SCORE_THRESHOLD,
                  region_threshold: float = DEFAULT_REGION_THRESHOLD,
                  model_name: str = MODEL_NAME, grid_target: tuple[int, int] = DEFAULT_GRID_TARGET,
-                 device: str | None = None) -> None:
+                 device: str | None = None, fast: bool = True,
+                 half: bool | None = None) -> None:
+        """`fast`/`half` as in `TrainedHeadDetector` - GPU preprocessing
+        and an fp16 backbone, both on by default since 2026-08-23."""
         self.positive_centroid = _unit(positive_centroid)
         self.negative_centroid = _unit(negative_centroid)
         self.score_threshold = score_threshold
         self.region_threshold = region_threshold
         self.grid_target = grid_target
         self.device = device or default_device()
-        self.processor = AutoImageProcessor.from_pretrained(model_name)
+        self.fast = fast
+        self.half = (self.device == "cuda") if half is None else half
+        self.processor = None if fast else AutoImageProcessor.from_pretrained(model_name)
         self.model = AutoModel.from_pretrained(model_name).to(self.device)
+        if self.half:
+            if self.device == "cpu":
+                raise ValueError("half=True needs a CUDA device")
+            self.model = self.model.half()
         self.model.eval()
 
     def detect(self, frame: Frame) -> Perception:
@@ -303,6 +398,15 @@ class DinoRingDetector:
         return Perception(seq=frame.seq, t_infer_end=perf_counter(), latency_ms=latency_ms,
                            target_uv=target_uv, target_scale=target_scale,
                            target_visible_p=target_visible_p, traversability=None)
+
+    def score_grid(self, frame: Frame) -> tuple[np.ndarray, int, int]:
+        """Every patch's raw score (`cosine_score`, roughly [-2, 2]), no
+        localization step - for display/eyeballing
+        (docs/label_view_detections_tasks.md), not part of the `Detector`
+        protocol. Returns (score[gh*gw], gh, gw)."""
+        patches, gh, gw = extract_patch_grid(self.model, self.processor, frame.image,
+                                              self.grid_target)
+        return cosine_score(patches, self.positive_centroid, self.negative_centroid), gh, gw
 
 
 def load_centroids(path) -> tuple[np.ndarray, np.ndarray]:

@@ -194,7 +194,11 @@ local function ReadTelemetry()
         in_race       = inRace,
         race_starting = raceStarting,
         race_time     = raceTime,
-        ring_index    = 0,       -- TODO
+        ring_index    = 0,       -- always 0: no addon API exposes checkpoint
+                                 -- progress (PROJECT.md 7 V9). The field stays
+                                 -- in the strip because removing it would change
+                                 -- the wire layout and break every recorded
+                                 -- episode; it is not a pending feature.
         game_time     = GetTime(),  -- client clock; lets the recorder reconstruct
                                      -- real in-game frame timing (PROJECT.md §7 V8)
     }
@@ -264,13 +268,18 @@ local hud = strip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 hud:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 10, 10)
 hud:SetJustifyH("LEFT")
 
-local hudVisible = true
+-- Off by default: outside the capture crop (PROJECT.md §3.3) so it never
+-- affects the pipeline, but it's a wall of text over the game view during
+-- normal play/recording. `/mnav` toggles it on for debugging.
+local hudVisible = false
+hud:SetShown(hudVisible)
 local hudAccum = 0
 
 SLASH_MOUNTNAV1 = "/mnav"
 SlashCmdList.MOUNTNAV = function()
     hudVisible = not hudVisible
     hud:SetShown(hudVisible)
+    MountNavLog("HUD %s", hudVisible and "shown" or "hidden")
 end
 
 local function UpdateHud(t, elapsed)

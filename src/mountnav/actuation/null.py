@@ -10,5 +10,11 @@ class NullActuator:
     def send(self, action: Action) -> None:
         pass
 
+    def press_ability(self, name: str) -> bool:
+        return False
+
+    def service(self) -> None:
+        pass
+
     def close(self) -> None:
         pass

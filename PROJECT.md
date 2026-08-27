@@ -886,8 +886,8 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   themselves — there's no server-exposed race clock, `GetTime()` is exactly what "real
   in-game time" means at the addon-API boundary. Not yet secret-value-tested in combat
   (§3.1) — `GetTime()` isn't movement-related, unlikely to be gated, but unverified.
-- **V9.** Race timer / checkpoint (`in_race`, `race_starting`, `race_time`, `ring_index`)
-  source — *`in_race`/`race_starting`/`race_time` done 2026-08, `ring_index` still open.*
+- **V9.** Race timer / checkpoint (`in_race`, `race_starting`, `race_time`)
+  source — *done 2026-08. Checkpoint progress is not obtainable; see below.*
   Initial research (inspecting `Percursus` / `SkyridingRaceTracker`'s Lua source) assumed
   a per-race spell aura, curated per event like those addons' own quest-ID tables.
   **Corrected empirically:** the user found the real IDs in-game and they're universal
@@ -899,9 +899,13 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   `Telemetry.in_race`/`race_starting` (existing spare flag bits, §4 — no strip layout
   change); `ReadRaceTime()` → `Telemetry.race_time`, `GetTime()` latched at `in_race`'s
   rising edge and reset to 0 when it goes false (same technique those addons use, V8).
-  - **`ring_index` / checkpoint progress:** still **no known sanctioned API** — see the
-    `C_UIWidgetManager` fill-up-frames lead noted previously; unconfirmed, would need an
-    in-game diagnostic dump during a real race.
+  - **`ring_index` / checkpoint progress — not available, closed 2026-08-25.** No addon
+    API exposes which checkpoint the player is on, and the `C_UIWidgetManager`
+    fill-up-frames lead did not pan out. The `ring_index` field remains in the strip
+    layout (always 0) only because removing it would change the wire format and
+    invalidate every recorded episode. **Gate counts come from the human's `review.txt`**
+    — `docs/RACE_CARD.md` asks for the race's gate count precisely because the
+    denominator cannot be recovered from telemetry.
 
 ---
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from mountnav.recorder.plan import (
     PlanEntry, load_plan, next_run_out_dir, next_unrecorded_entry, normalize_name,
-    recorded_courses, save_plan,
+    recorded_courses, recorded_runs, save_plan, unrecorded_entries,
 )
 
 
@@ -86,7 +86,7 @@ def test_next_unrecorded_entry_skips_recorded_courses_in_plan_order():
         PlanEntry(course="c", mount="m3", run_hint="run3"),
     ]
 
-    entry = next_unrecorded_entry(plan, recorded={"a"})
+    entry = next_unrecorded_entry(plan, recorded={"run1"})
 
     assert entry == PlanEntry(course="b", mount="m2", run_hint="run2")
 
@@ -94,7 +94,22 @@ def test_next_unrecorded_entry_skips_recorded_courses_in_plan_order():
 def test_next_unrecorded_entry_none_when_everything_recorded():
     plan = [PlanEntry(course="a", mount="m1", run_hint="run1")]
 
-    assert next_unrecorded_entry(plan, recorded={"a"}) is None
+    assert next_unrecorded_entry(plan, recorded={"run1"}) is None
+
+
+def test_unrecorded_entries_returns_all_outstanding_runs_in_plan_order():
+    """The whole outstanding list, not just its head - what the recorder UI's
+    "Fill next from plan" cycles through, and what gives it its (n/total)."""
+    plan = [
+        PlanEntry(course="a", mount="m1", run_hint="run1"),
+        PlanEntry(course="b", mount="m2", run_hint="run2"),
+        PlanEntry(course="c", mount="m3", run_hint=""),  # nothing to record into
+        PlanEntry(course="d", mount="m4", run_hint="run4"),
+    ]
+
+    assert [e.run_hint for e in unrecorded_entries(plan, recorded={"run2"})] == [
+        "run1", "run4"]
+    assert unrecorded_entries(plan, recorded={"run1", "run2", "run4"}) == []
 
 
 def test_save_plan_round_trips_through_load_plan(tmp_path):
@@ -133,3 +148,53 @@ def test_normalize_name_replaces_spaces_and_strips():
 
 def test_normalize_name_leaves_already_clean_names_alone():
     assert normalize_name("Bronze_courier") == "Bronze_courier"
+
+
+def test_repeated_laps_of_one_course_are_each_offered():
+    """The point of keying on run_hint: a course-keyed test retires every
+    further lap of a course as soon as the first is recorded, which is
+    exactly what recording repeated laps for input variance needs."""
+    plan = [
+        PlanEntry(course="a", mount="m", run_hint="run1", section="clean"),
+        PlanEntry(course="a", mount="m", run_hint="run2", section="clean"),
+        PlanEntry(course="a", mount="m", run_hint="run3", section="clean"),
+    ]
+    assert next_unrecorded_entry(plan, recorded={"run1"}).run_hint == "run2"
+    assert next_unrecorded_entry(plan, recorded={"run1", "run2"}).run_hint == "run3"
+    assert next_unrecorded_entry(plan, recorded={"run1", "run2", "run3"}) is None
+
+
+def test_recorded_runs_counts_a_directory_without_a_manifest(tmp_path):
+    """A half-written run still occupies its number, so it must not be
+    offered again - unlike `recorded_courses`, which needs a readable
+    manifest to see an episode at all."""
+    (tmp_path / "run1").mkdir()
+    (tmp_path / "run2").mkdir()
+    (tmp_path / "run2" / "manifest.json").write_text('{"course": "a"}')
+    assert recorded_runs(tmp_path) == {"run1", "run2"}
+    assert recorded_runs(tmp_path / "nope") == set()
+
+
+def test_entries_without_a_run_hint_are_skipped():
+    plan = [PlanEntry(course="a", mount="m", run_hint=""),
+            PlanEntry(course="b", mount="m", run_hint="run7")]
+    assert next_unrecorded_entry(plan, recorded=set()).run_hint == "run7"
+
+
+def test_sections_offers_the_two_clean_pools_without_dropping_the_old_ones():
+    """`clean-optimal` / `clean-bad` split the 2026-08-27 demonstration set
+    (per course: one near-optimal run, one that makes and recovers from
+    mistakes) and are what `--sections` selects on at training time. The older
+    pools stay in the vocabulary because recorded episodes and the training
+    filter still use them - a tidy-up that drops one silently un-offers a
+    section the plan already contains."""
+    from mountnav.recorder.plan import SECTIONS
+
+    assert SECTIONS[:2] == ("clean-optimal", "clean-bad")   # the easy pick
+    assert {"clean", "dirty", "optimal", "dagger", "eval"} <= set(SECTIONS)
+
+
+def test_normalize_name_leaves_a_hyphenated_section_intact():
+    """The recorder UI runs the chosen section through `normalize_name`; it
+    must not turn `clean-optimal` into something `--sections` cannot match."""
+    assert normalize_name(" clean-optimal ") == "clean-optimal"

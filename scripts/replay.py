@@ -34,15 +34,15 @@ Pick exactly one detector:
 
     python scripts/replay.py --episode data/episodes/run5 \\
         --hsv-lower 50 100 100 --hsv-upper 70 255 255 \\
-        --labels data/labels/ring_bboxes.json --latency-sweep-ks 0 1 2 4 8
+        --labels data/labels/mvp/ring_bboxes.json --latency-sweep-ks 0 1 2 4 8
 
     python scripts/replay.py --episode data/episodes/run5 \\
-        --dino-centroids data/labels/dino_centroids.npz --detector-stride 15 \\
-        --labels data/labels/ring_bboxes.json
+        --dino-centroids data/labels/mvp/dino_centroids.npz --detector-stride 15 \\
+        --labels data/labels/mvp/ring_bboxes.json
 
     python scripts/replay.py --episode data/episodes/run5 \\
-        --dino-head data/models/dino_mlp_full.pt \\
-        --labels data/labels/ring_bboxes.json
+        --dino-head data/models/mvp/dino_mlp_full.pt \\
+        --labels data/labels/mvp/ring_bboxes.json
 """
 from __future__ import annotations
 

@@ -1,0 +1,28 @@
+{
+  "active": "hybrid",
+  "stages": [
+    {
+      "name": "mvp",
+      "title": "MVP - theory probe (through 2026-08-23)",
+      "status": "archived",
+      "description": "Single-class ring labels grown incrementally over run1-run20. Produced the DINO trained head, the YOLO comparison, and the first chunked action policies. Frozen: kept for reproducing every number in docs/devlog.md up to 2026-08-23. Do not add labels here.",
+      "holdout": [
+        "run5",
+        "run10",
+        "run15",
+        "run20"
+      ]
+    },
+    {
+      "name": "hybrid",
+      "title": "Hybrid - two-class detection + fused policy",
+      "status": "active",
+      "description": "Fresh two-class label set (current / next checkpoint) sampled 70% dirty / 15% optimal / 15% clean, with per-section holdouts. Feeds a two-class YOLO and two DINO heads, whose separate outputs become separate policy inputs instead of one fused top-1.",
+      "holdout": [
+        "run20",
+        "run4",
+        "run22"
+      ]
+    }
+  ]
+}

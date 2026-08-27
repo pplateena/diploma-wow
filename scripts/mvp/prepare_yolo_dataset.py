@@ -61,7 +61,7 @@ def _bbox_to_yolo_xywh(bbox: list[float]) -> tuple[float, float, float, float]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--labels", type=Path, default=Path("data/labels/ring_bboxes.json"))
+    ap.add_argument("--labels", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"))
     ap.add_argument("--out", type=Path, default=Path("data/yolo"))
     ap.add_argument("--jpeg-quality", type=int, default=95)
     args = ap.parse_args()

@@ -14,7 +14,7 @@ Usage:
 
 .venv/bin/python scripts/view_episode.py data/episodes/run1 \\
     --hsv-lower 8 85 95 --hsv-upper 25 250 245 --close-kernel-px 15 \\
-    --labels data/labels/ring_bboxes.json
+    --labels data/labels/mvp/ring_bboxes.json
     (adds the detector's live prediction, orange circle, computed once at
     startup for every tick; and, where this episode has a manually labeled
     ground-truth box for the current frame_idx, a green rectangle.
@@ -23,8 +23,8 @@ Usage:
     that a bigger kernel is worth trying)
 
 .venv/bin/python scripts/view_episode.py data/episodes/run1 \
-    --dino-centroids data/labels/dino_centroids.npz --detector-stride 15 \
-    --labels data/labels/ring_bboxes.json
+    --dino-centroids data/labels/mvp/dino_centroids.npz --detector-stride 15 \
+    --labels data/labels/mvp/ring_bboxes.json
     (DinoRingDetector instead - frozen DINOv2 + nearest-centroid, see
     src/mountnav/perception/dino_head.py. ~1s/frame on CPU, so
     --detector-stride only runs it every Nth tick - skipped ticks just

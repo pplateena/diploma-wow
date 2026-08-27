@@ -27,7 +27,14 @@ MountNavFields = {
     { name = "x",            bits = 24, scale = 0.01,        offset = -83886.08 },-- yd, biased to unsigned
     { name = "y",            bits = 24, scale = 0.01,        offset = -83886.08 },
     { name = "facing",       bits = 16, scale = 360 / 65536, offset = 0 },        -- deg, 0 = north, clockwise
-    { name = "glide_speed",  bits = 12, scale = 0.05,        offset = 0 },        -- 0..204.75
+    -- Biased to unsigned like x/y: glide speed is NEGATIVE while stalled and
+    -- falling. Measured in game: ~-14 pitched straight up, ~-8 near vertical
+    -- descent, then it flips to +8 as forward travel resumes. With offset 0
+    -- that whole regime clamped to a single 0.0, and it is exactly the state
+    -- recovery happens in -- 3.14% of in-race ticks sat at exactly 0.0 with a
+    -- near-empty gap at 1..6, the signature of a clamp rather than a
+    -- distribution (measured 2026-08-26 over 80,979 ticks).
+    { name = "glide_speed",  bits = 12, scale = 0.05,        offset = -20 },      -- -20..184.75
     { name = "ground_speed", bits = 12, scale = 0.05,        offset = 0 },
     { name = "charges",      bits = 8,  kind = "charges" },
     { name = "flags",        bits = 8,  kind = "flags",

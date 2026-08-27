@@ -8,9 +8,26 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mountnav.perception.dino_head import classify_patches_by_bbox, score_patches
+from mountnav.perception.dino_head import classify_patches_by_bbox, cosine_score, score_patches
 
 DIM = 8
+
+
+def test_cosine_score_matches_score_patches_before_localization():
+    """`cosine_score` was factored out of `score_patches` (round 2,
+    docs/label_view_detections_tasks.md - `DinoRingDetector.score_grid`
+    needs the raw field, not just the localized result) - confirms the
+    refactor didn't change the computed score itself."""
+    positive_centroid = _unit(np.ones(DIM))
+    negative_centroid = _unit(-np.ones(DIM))
+    rng = np.random.default_rng(0)
+    patches = rng.normal(size=(6, DIM))
+
+    score = cosine_score(patches, positive_centroid, negative_centroid)
+
+    norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
+    expected = norm @ positive_centroid - norm @ negative_centroid
+    np.testing.assert_allclose(score, expected)
 
 
 def _unit(v):
@@ -172,3 +189,67 @@ def test_classify_patches_by_bbox_separates_center_from_corners():
     assert corner_idx in negative
     assert center_idx not in negative
     assert corner_idx not in positive
+
+
+def test_detect_shared_matches_per_head_detect_and_rejects_mismatched_backbones():
+    """One patch-grid extraction for N heads must be equivalent to N separate
+    `detect()` calls — the grid is a pure function of image and backbone, so
+    only the MLP differs. Measured 2026-08-25: 10.8ms -> 5.8ms for the pair
+    with zero output difference over 60 real frames.
+
+    And a head that does NOT share the backbone must raise rather than be
+    silently scored against another head's grid."""
+    import numpy as np
+    import torch
+
+    from mountnav.perception.trained_head import TrainedHeadDetector, detect_shared
+    from mountnav.schemas import Frame
+
+    class _Tiny(torch.nn.Module):
+        def __init__(self, bias: float) -> None:
+            super().__init__()
+            self.lin = torch.nn.Linear(4, 1)
+            torch.nn.init.constant_(self.lin.weight, 0.5)
+            torch.nn.init.constant_(self.lin.bias, bias)
+
+        def forward(self, x):
+            return self.lin(x).squeeze(-1)
+
+    class _Stub(TrainedHeadDetector):
+        """Bypasses __init__ so the test needs no DINOv2 download."""
+
+        def __init__(self, head, model, thresholds=(0.5, 0.4, None)) -> None:
+            self.head = head.eval()
+            self.model = model
+            self.processor = None
+            self.grid_target = (4, 4)
+            self.device = "cpu"
+            self.score_threshold, self.region_threshold, self.size_threshold = thresholds
+
+    trunk, other = object(), object()
+    a, b = _Stub(_Tiny(0.0), trunk), _Stub(_Tiny(1.0), trunk)
+    frame = Frame(seq=0, t_capture=0.0,
+                  image=np.zeros((32, 48, 3), dtype=np.uint8), telem=None)
+
+    grid = np.random.default_rng(0).random((16, 4)).astype(np.float32)
+
+    def fake_extract(model, processor, image, target):
+        assert model is trunk
+        return grid, 4, 4
+
+    import mountnav.perception.trained_head as th
+    real = th.extract_patch_grid
+    th.extract_patch_grid = fake_extract
+    try:
+        shared = detect_shared({"current": a, "next": b}, frame)
+        sep = {"current": a.detect(frame), "next": b.detect(frame)}
+        for k in ("current", "next"):
+            assert shared[k].target_uv == sep[k].target_uv
+            assert shared[k].target_visible_p == pytest.approx(sep[k].target_visible_p)
+        # the two heads must not collapse to the same answer
+        assert shared["current"].target_visible_p != shared["next"].target_visible_p
+
+        with pytest.raises(ValueError):
+            detect_shared({"current": a, "next": _Stub(_Tiny(0.0), other)}, frame)
+    finally:
+        th.extract_patch_grid = real

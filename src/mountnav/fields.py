@@ -21,7 +21,7 @@ FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("x", 24, "uint", 0.01, -83886.08, ()),
     FieldSpec("y", 24, "uint", 0.01, -83886.08, ()),
     FieldSpec("facing", 16, "uint", 0.0054931640625, 0.0, ()),
-    FieldSpec("glide_speed", 12, "uint", 0.05, 0.0, ()),
+    FieldSpec("glide_speed", 12, "uint", 0.05, -20.0, ()),
     FieldSpec("ground_speed", 12, "uint", 0.05, 0.0, ()),
     FieldSpec("charges", 8, "charges", 1.0, 0.0, ()),
     FieldSpec("flags", 8, "flags", 1.0, 0.0, ('is_gliding', 'can_glide', 'is_flying', 'is_falling', 'in_race', 'race_starting', 'spare2', 'spare3')),
@@ -39,3 +39,16 @@ PAYLOAD_BLOCKS = 15
 TOTAL_BLOCKS = 33
 STRIP_WIDTH_PX = 264
 STRIP_HEIGHT_PX = 8
+
+#: Content hash of the field table above. A recording stores this in
+#: its manifest so a decoded episode always says which layout produced
+#: it. There is no hand-maintained version to forget to bump: change a
+#: bits/scale/offset and this changes with it.
+#:
+#: Why it exists (2026-08-26): `glide_speed` was unsigned with offset 0,
+#: so the entire negative stall regime (~-14 pitched up, ~-8 near
+#: vertical, flipping to +8) clamped to a single 0.0 -- 3.14% of in-race
+#: ticks, with a near-empty gap at 1..6 that is the signature of a clamp.
+#: Re-biasing to offset -20 fixes new recordings but makes 0.0 mean two
+#: different things across the corpus, and nothing recorded which.
+FIELDS_SHA = '2ab4bd9c968b'

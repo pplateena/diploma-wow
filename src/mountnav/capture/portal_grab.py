@@ -18,9 +18,11 @@ Design:
 - The GStreamer appsink is configured `max-buffers=1 drop=true sync=false` —
   latest-frame-wins, matching PROJECT.md D2 (the control thread must never
   block on a producer). grab() just reads a lock-protected slot.
-- persist_mode=PERSISTENT with a saved restore_token means the picker dialog
-  only needs to be answered once; later runs restore the same window/monitor
-  choice silently.
+- persist_mode=NONE (2026-08-24): the picker is answered every run and
+  GNOME never offers "remember". The previous PERSISTENT behaviour answered it
+  once, but a remembered *window* grant breaks on the next game launch (new
+  window id -> restored session composites nothing -> black frames that look
+  like a working connection).
 """
 from __future__ import annotations
 
@@ -83,14 +85,19 @@ class PortalGrabber:
     def _run(self) -> None:
         try:
             portal = Xdp.Portal.new()
-            token = _TOKEN_PATH.read_text().strip() if _TOKEN_PATH.exists() else None
-
             portal.create_screencast_session(
                 outputs=Xdp.OutputType.MONITOR | Xdp.OutputType.WINDOW,
                 flags=Xdp.ScreencastFlags.NONE,
                 cursor_mode=self._cursor_mode,
-                persist_mode=Xdp.PersistMode.PERSISTENT,
-                restore_token=token,
+                # NO_PERSIST since 2026-08-24 (user request). PERSISTENT made
+                # GNOME offer "remember", and a remembered grant to a *window*
+                # silently rots: WoW gets a new window id on every relaunch, so
+                # the portal restores a session pointing at a window that no
+                # longer exists - reported as "connected" while every frame is
+                # black. A monitor grant would survive, but the picker cannot
+                # enforce that choice, so the safe default is to ask each time.
+                persist_mode=Xdp.PersistMode.NONE,
+                restore_token=None,
                 cancellable=None,
                 callback=self._on_session_created,
             )
@@ -125,10 +132,10 @@ class PortalGrabber:
             self._fail(PortalError("user declined the screen-capture picker"))
             return
 
-        token = session.get_restore_token()
-        if token:
-            _TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-            _TOKEN_PATH.write_text(token)
+        # nothing to persist under PersistMode.NONE; a stale token file from an
+        # earlier PERSISTENT run is removed so it cannot be resurrected
+        if _TOKEN_PATH.exists():
+            _TOKEN_PATH.unlink()
 
         try:
             streams = session.get_streams().unpack()

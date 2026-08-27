@@ -39,6 +39,8 @@ from pathlib import Path
 
 import numpy as np
 
+from mountnav.fields import FIELDS_SHA
+
 from mountnav.schemas import Action, Telemetry, Tick
 
 SEQ_WRAP = 65536  # matches strip.lua's `seq = (seq + 1) % 65536`
@@ -56,7 +58,13 @@ class EpisodeWriter:
         self.decode_failures = 0
         self.addon_seq_gaps: list[tuple[int, int, int]] = []
         self._last_good_seq: int | None = None
-        self._manifest = dict(manifest)
+        # Which strip layout decoded this episode. Content-derived, so it
+        # cannot be forgotten when a field changes. An episode WITHOUT this
+        # key predates 2026-08-26 and has `glide_speed` clamped at 0 for the
+        # whole negative stall regime — `0.0` there means "at most zero",
+        # not "zero", and mixing the two encodings in one training set
+        # silently blends them.
+        self._manifest = {"fields_sha": FIELDS_SHA, **dict(manifest)}
         self._closed = False
 
     def write(self, image: np.ndarray, tick: Tick) -> None:

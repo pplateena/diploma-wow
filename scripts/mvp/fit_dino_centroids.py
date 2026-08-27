@@ -18,7 +18,7 @@ take roughly as many seconds as there are gold labels.
 
 Usage:
 .venv/bin/python scripts/fit_dino_centroids.py \\
-    --labels data/labels/ring_bboxes.json --out data/labels/dino_centroids.npz
+    --labels data/labels/mvp/ring_bboxes.json --out data/labels/mvp/dino_centroids.npz
 """
 from __future__ import annotations
 
@@ -46,8 +46,8 @@ def _bbox_to_px(bbox: list[float], w: int, h: int) -> tuple[float, float, float,
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--labels", type=Path, default=Path("data/labels/ring_bboxes.json"))
-    ap.add_argument("--out", type=Path, default=Path("data/labels/dino_centroids.npz"))
+    ap.add_argument("--labels", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"))
+    ap.add_argument("--out", type=Path, default=Path("data/labels/mvp/dino_centroids.npz"))
     args = ap.parse_args()
 
     all_labels = json.loads(args.labels.read_text())

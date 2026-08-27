@@ -13,7 +13,7 @@ few-minute experiment even across every episode's labels at once.
 
 Usage:
 .venv/bin/python scripts/sweep_dino_thresholds.py \\
-    --labels data/labels/ring_bboxes.json --centroids data/labels/dino_centroids.npz
+    --labels data/labels/mvp/ring_bboxes.json --centroids data/labels/mvp/dino_centroids.npz
 """
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ def _unit(v: np.ndarray) -> np.ndarray:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--labels", type=Path, default=Path("data/labels/ring_bboxes.json"))
-    ap.add_argument("--centroids", type=Path, default=Path("data/labels/dino_centroids.npz"))
+    ap.add_argument("--labels", type=Path, default=Path("data/labels/mvp/ring_bboxes.json"))
+    ap.add_argument("--centroids", type=Path, default=Path("data/labels/mvp/dino_centroids.npz"))
     ap.add_argument("--score-thresholds", type=float, nargs="+",
                      default=[0.0, 0.1, 0.15, 0.2, 0.25, 0.3])
     ap.add_argument("--region-thresholds", type=float, nargs="+",

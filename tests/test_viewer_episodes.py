@@ -20,7 +20,11 @@ def test_discover_episodes_reads_manifest_fields(tmp_path):
     _write_manifest(tmp_path / "run1", "sundapple", "Bronze_courier", 100)
     _write_manifest(tmp_path / "run2", "wingrest", "Bronze_courier", 50)
 
-    infos = discover_episodes(tmp_path)
+    # own registry, not the repo's: a tmp episode called run1 must not
+    # inherit the production entry for the real run1
+    plan = tmp_path / "plan.json"
+    plan.write_text("[]")
+    infos = discover_episodes(tmp_path, plan_path=plan)
 
     assert infos == [
         EpisodeInfo(path=tmp_path / "run1", course="sundapple", mount="Bronze_courier",

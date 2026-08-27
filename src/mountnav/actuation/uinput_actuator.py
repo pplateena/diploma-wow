@@ -6,8 +6,22 @@ against the live game (Wine/Proton, GNOME Wayland - see that module's
 docstring for why `evdev.UInput` is the right tool here and the Warden/
 detection-risk discussion this was weighed against).
 
-Deliberately only ever *writes* `REL_X`/`REL_Y` events - never touches any
-mouse button, even though the virtual device also *declares* BTN_LEFT/
+Ability keys go out on a SECOND, separate uinput device
+(`mountnav-live-keys`, EV_KEY only). Keeping them off the mouse device is
+deliberate: the mouse's capability set is load-bearing and was arrived at the
+hard way (see `__init__` - a device offering only EV_REL gets dropped by
+udev's mouse classification), and adding KEY_1..KEY_4 to it risks
+re-classifying it as a keyboard-mouse combo. Two devices, two jobs, and the
+proven capability set stays byte-identical.
+
+The key codes are not defined here - they are inverted from
+`recorder.input_capture.ABILITY_KEYS`, which is the single source of truth for
+the user's in-game bindings. That inversion is what guarantees the key we
+INJECT for "surge" is the same key we RECORD as "surge"; defining a second
+mapping here is how those two silently drift apart.
+
+The mouse device deliberately only ever *writes* `REL_X`/`REL_Y` events -
+never touches any mouse button, even though it also *declares* BTN_LEFT/
 BTN_RIGHT capabilities (see `__init__`'s comment: a real bug, found live
 2026-08-21 - a device offering only EV_REL with zero buttons can fail
 udev's mouse classification and get silently ignored by libinput). The
@@ -36,10 +50,87 @@ from time import perf_counter, sleep
 import evdev
 from evdev import ecodes
 
+from mountnav.recorder.input_capture import ABILITY_KEYS
 from mountnav.schemas import Action
 
 DEG_PER_COUNT = 0.1253
 COUNTS_PER_DEGREE = 1.0 / DEG_PER_COUNT
+
+#: ability name -> key code, inverted from the recorder's binding table so
+#: injection and recording can never disagree about what "surge" means.
+ABILITY_CODES: dict[str, int] = {name: code for code, name in ABILITY_KEYS.items()}
+
+#: How long an ability key stays down. A down/up pair inside a single tick can
+#: be missed entirely by a game polling input at 60 Hz (~16.7 ms), so the hold
+#: has to comfortably exceed one of the game's frames. 40 ms spans two.
+KEY_HOLD_S = 0.04
+
+
+class AbilityKeyer:
+    """Press/release scheduling for ability keys, with no device attached.
+
+    Split out from `UInputActuator` for the same reason `_rate_to_counts` is:
+    the policy here (how long a key is held, what happens when a press arrives
+    while another is still down, what a stall does) is worth testing, and
+    testing it should not require `/dev/uinput`.
+
+    The release is DEFERRED rather than slept on. A blocking hold would stall
+    the loop for ~2 ticks at the exact moment the rule fires - which is a fall
+    or a landing, i.e. the moment steering matters most. Instead `service()`
+    is called every tick and releases the key once the hold has elapsed.
+
+    A deferred release cannot leave a key stuck: `close()` releases it, and
+    even on a hard crash the kernel destroys the uinput device when the fd
+    closes, which releases every key it held.
+    """
+
+    def __init__(self, write, hold_s: float = KEY_HOLD_S) -> None:
+        self._write = write            # (code, value) -> None, then syn
+        self._hold_s = hold_s
+        self._pending: tuple[int, float] | None = None
+        self.last_ability: str | None = None
+        self.last_press_t: float | None = None
+        self.counts: dict[str, int] = {}
+
+    def service(self, now: float | None = None) -> None:
+        """Release the held key if its hold has elapsed. Safe to call every
+        tick, and safe to call when nothing is held."""
+        if self._pending is None:
+            return
+        code, release_at = self._pending
+        if (perf_counter() if now is None else now) >= release_at:
+            self._write(code, 0)
+            self._pending = None
+
+    def press(self, name: str, now: float | None = None) -> bool:
+        """Inject one key edge. Returns whether anything was sent.
+
+        `"none"` is the overwhelmingly common value of `Action.ability` - it is
+        every tick that is NOT a press - so it must be a cheap no-op, not an
+        error.
+        """
+        t = perf_counter() if now is None else now
+        self.service(t)
+        code = ABILITY_CODES.get(name)
+        if code is None:
+            return False
+        if self._pending is not None:
+            # Still holding the previous key. Release it first so the new press
+            # is a clean edge rather than two keys down at once - the game reads
+            # edges, and an overlap can register as neither.
+            self._write(self._pending[0], 0)
+            self._pending = None
+        self._write(code, 1)
+        self._pending = (code, t + self._hold_s)
+        self.last_ability = name
+        self.last_press_t = t
+        self.counts[name] = self.counts.get(name, 0) + 1
+        return True
+
+    def release_now(self) -> None:
+        if self._pending is not None:
+            self._write(self._pending[0], 0)
+            self._pending = None
 
 
 def _rate_to_counts(rate_deg_s: float, dt_s: float, leftover: float,
@@ -63,7 +154,18 @@ class UInputActuator:
     `live_control.py`'s single-threaded loop, so this introduces no
     meaningful skew."""
 
-    def __init__(self, counts_per_degree: float = COUNTS_PER_DEGREE) -> None:
+    def __init__(self, counts_per_degree: float = COUNTS_PER_DEGREE,
+                 key_hold_s: float = KEY_HOLD_S,
+                 abilities: bool = True) -> None:
+        """`abilities=False` skips creating the key device entirely.
+
+        A virtual KEYBOARD appearing makes the game re-enumerate input, which
+        costs a visible hitch at session start (reported live 2026-08-26,
+        "freezing a lil bit"). Every steering path — `live_session`,
+        `policy.live`, `policy.live_chunked`, `replay_driver` — hardcodes
+        `ability="none"`, so for those the device is a hotplug event bought
+        for nothing. Only the speed-test session actually presses keys.
+        """
         self._counts_per_degree = counts_per_degree
         # EV_KEY capabilities (BTN_LEFT/BTN_RIGHT) are declared but never
         # written to - a device offering *only* EV_REL with zero buttons
@@ -79,7 +181,14 @@ class UInputActuator:
              ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y]},
             name="mountnav-live-mouse",
         )
-        sleep(0.5)  # let udev/the compositor notice the new device before use
+        # Separate device for the ability keys - see the module docstring for
+        # why this is not folded into the mouse's capability set.
+        self._kb = evdev.UInput(
+            {ecodes.EV_KEY: sorted(ABILITY_CODES.values())},
+            name="mountnav-live-keys",
+        ) if abilities else None
+        self.keyer = AbilityKeyer(self._write_key, key_hold_s) if abilities else None
+        sleep(0.5)  # let udev/the compositor notice the new devices before use
         self._last_t: float | None = None
         self._leftover_x = 0.0
         self._leftover_y = 0.0
@@ -92,11 +201,42 @@ class UInputActuator:
         self.last_dt = 0.0
         self.last_injected = (0, 0)
 
+    def _write_key(self, code: int, value: int) -> None:
+        self._kb.write(ecodes.EV_KEY, code, value)
+        self._kb.syn()
+
+    def press_ability(self, name: str) -> bool:
+        """Inject one ability key edge. `"none"`/unknown names are no-ops."""
+        if self.keyer is None:
+            # Loud, because the alternative is a controller that believes it is
+            # pressing keys and a flight whose ability behaviour is silently
+            # absent - indistinguishable from "the rule never fired".
+            if name != "none" and name in ABILITY_CODES:
+                raise RuntimeError(
+                    f"asked to press {name!r} on an actuator built with "
+                    f"abilities=False - it has no key device")
+            return False
+        return self.keyer.press(name)
+
+    def service(self) -> None:
+        """Release a held ability key once its hold has elapsed. `send()` calls
+        this itself; a loop that presses without sending must call it per tick."""
+        if self.keyer is not None:
+            self.keyer.service()
+
     def send(self, action: Action) -> None:
         t = perf_counter()
+        # Both of these run BEFORE the first-tick and no-motion early returns
+        # below. A held key must still be released on a tick that commands no
+        # motion, and an ability on the very first tick is a real press even
+        # though there is no dt to steer with.
+        if self.keyer is not None:
+            self.keyer.service(t)
+            if action.ability != "none":
+                self.keyer.press(action.ability, t)
         if self._last_t is None:
             self._last_t = t
-            return  # no dt yet on the very first tick - nothing to inject
+            return  # no dt yet on the very first tick - nothing to steer with
         dt = t - self._last_t
         self._last_t = t
         self.last_dt = dt
@@ -115,4 +255,13 @@ class UInputActuator:
         self._ui.syn()
 
     def close(self) -> None:
-        self._ui.close()
+        # Release before closing: a key still down at teardown would be stuck
+        # in-game until the kernel tore the device down anyway, and relying on
+        # that is not a design.
+        try:
+            if self.keyer is not None:
+                self.keyer.release_now()
+        finally:
+            if self._kb is not None:
+                self._kb.close()
+            self._ui.close()
