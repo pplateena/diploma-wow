@@ -4,8 +4,13 @@ Master's thesis project. Vision-based AI navigation in a dynamic 3D environment,
 evaluated on World of Warcraft skyriding.
 
 This document is the source of truth for scope, architecture, and the current build
-phase. Everything past Phase 3 is deliberately sketched, not specified — do not build
-ahead of it.
+phase. **The current phase is Phase 13 — the dataset rebuild and gen5 (§6). Do not
+build ahead of it**; everything past it is deliberately sketched, not specified.
+
+This file says what the project *is* and where it stands. What happened, in what
+order, with real numbers and the bugs behind them, is `docs/devlog.md` — read the
+recent entries before trusting any threshold, detector choice or dataset claim,
+including one quoted here.
 
 ---
 
@@ -28,6 +33,14 @@ architectural claim of the thesis, not an implementation detail.
 | Race | perception head on pixels (ring detection) | primary |
 | A→B | world waypoint projected to screen via telemetry heading | secondary |
 | Ground mount | traversability head only, no aerial target | stretch / generalization chapter |
+
+**Status of that table, 2026-08-27.** Only the race mode is built; A→B and
+ground-mount are unstarted (§6, *Later*). The `NavTarget` unification is built and
+flyable on the pure-pursuit path, but it is not what flies: the shipped agent's
+steering is the chunked action policy (§6 Phase 8), which consumes a `Detection` +
+telemetry vector directly and never constructs a `NavTarget`. The target-agnostic
+planner therefore still stands as an architectural claim, not yet as a measured
+result.
 
 **Non-goals.** No end-to-end RL. No adversarial attack research (robustness testing
 only: noise, blur, lighting). No multi-agent, no PvP, no combat.
@@ -71,6 +84,21 @@ Seven components. Five online, two offline.
 Offline: **recorder** (writes episodes) and **replay harness + viewer** (re-runs the
 online path against recorded episodes, no game required).
 
+**Where the shipped agent departs from this diagram (2026-08-22 onward).** Every box
+above still exists and still runs; what flies live is a different path through them.
+
+- **Perception** is the four-stage `Frame → Observation → Decision → Detection` stack
+  (`perception_v2/`, §6 Phase 11): a two-class YOLO plus two DINOv2 heads, with
+  selection as a *pure function* over stored raw evidence. The `Detector` protocol and
+  its five implementations remain the offline/replay path.
+- **Steering** is the chunked action policy (`policy/`, §6 Phase 8), which takes the
+  `Detection` and telemetry directly. The tracker and pure pursuit are built, tested
+  and flyable, but the policy path bypasses both.
+- **Abilities** are a deterministic rule (`actuation/speed_control.py`, §6 Phase 12),
+  not a learned policy — D3's split is inverted in practice; see D3.
+- **The actuator** is `UInputActuator` (evdev/uinput), not a Windows one; the game runs
+  under Wine/Proton (D8).
+
 ### 2.1 Design decisions and rationale
 
 These are load-bearing. Each belongs in the thesis as a decision with a rejected
@@ -99,6 +127,17 @@ skyriding has a real max turn-rate cap (orientation can't change instantly, same
 flight physics) — the pursuit controller's output should end up bounded by this
 regardless of the closed-form objective's raw output. Relevant when `planning/pursuit.py`
 is actually built (Phase 3+); nothing to do about it now.
+**Inverted in practice, 2026-08-22/27, and the inversion is a result rather than a
+retreat.** Steering is learned (a behaviour-cloned chunked action policy, §6 Phase 8)
+and abilities are deterministic (a four-rule proprioceptive controller, §6 Phase 12).
+Steering flipped because the human's per-tick mouse deltas are slices of a motor
+program, not per-tick decisions, so a chunk is what there is data for; abilities
+flipped because the demonstrations disagree with themselves about ability use — 19–39
+presses per race in the early runs against 0–7 in the late ones on the same course,
+with the *low* count being the better flying — and behaviour cloning has no way to
+know which half to imitate. The "hybrid planner" contribution survives the swap: one
+half is closed-form and one half is learned, and each is on the side the data
+supports. A learned energy policy stays parked (§6, *Later*).
 
 **D4 — Explicit safety/recovery state machine below the policy.**
 States: `VISIBLE`, `LOST` (rotate toward last known bearing), `STALLED` (no progress
@@ -109,6 +148,9 @@ garbage logs.
 `NullActuator` / `LoggingActuator` / `WindowsActuator`. The loop must not know which is
 installed. This is what lets the entire system be developed and evaluated in replay
 mode before a single keystroke is ever sent.
+*Held, with one substitution:* the real actuator is `UInputActuator` (evdev/uinput) and
+no Windows actuator was ever written — the game runs under Wine/Proton (D8). Everything
+through §6 Phase 5 was developed and evaluated with no input sent at all.
 
 **D6 — Telemetry is ground truth, obtained via the sanctioned addon API and embedded
 in the captured frame.** Not memory reading. Not a side channel. See §3.
@@ -117,7 +159,7 @@ in the captured frame.** Not memory reading. Not a side channel. See §3.
 re-record.
 
 **D8 — One narrow, logged exception to D5's "no keystroke until Phase 7": a synthetic-
-input calibration probe (`scripts/calibrate_input.py`), added 2026-08.** `dyaw`/`dpitch`
+input calibration probe (`scripts/diagnostics/calibrate_input.py`), added 2026-08.** `dyaw`/`dpitch`
 counts-per-degree (§7 V7) has no telemetry ground truth for pitch at all (`GetUnitPitch`
 unavailable, §3.1) — there's no way to close it by observation alone, and it needs to be
 known before real recording/training starts, not discovered as a problem afterward.
@@ -131,40 +173,44 @@ input layer, so a `uinput` virtual device and real USB HID hardware are indistin
 to it by construction, not just in practice. This says nothing about *behavioral*
 detection (movement pattern analysis), which matters far more for sustained live
 automation (Phase 7) than for a few seconds of one-off offline calibration now.
+*Outcome, 2026-08-21:* the probe's mechanism became the real actuator — `UInputActuator`
+injects through the same `uinput` path, at the 0.1253°/count constant this calibration
+produced (§7 V7). The scoping held: nothing was sent between the calibration and Phase 7.
 
 ### 2.2 Repo layout
+
+`README.md` is the full map of the repo — every package with its status, every entry
+point, and which parts of `data/` are tracked. The load-bearing shape:
 
 ```
 mountnav/
 ├── PROJECT.md                  # this file
+├── README.md                   # repo map: packages, entry points, what is frozen
 ├── addon/
 │   └── MountNavTelemetry/      # Lua addon: stripped UI + pixel telemetry strip
-│       ├── MountNavTelemetry.toc
 │       ├── strip.lua           # encoder + block rendering
 │       └── fields.lua          # field table (single source of truth for layout)
 ├── src/mountnav/
 │   ├── schemas.py              # frozen dataclasses — see §4
 │   ├── fields.py               # generated from addon/fields.lua; DO NOT hand-edit
-│   ├── capture/                # mss grab, crop, timing
-│   ├── telemetry/             # strip decoder, calibration
-│   ├── perception/
-│   │   ├── baseline_cv.py      # HSV ring detector (Stage 0, deprioritized 2026-08-07)
-│   │   └── dino_head.py        # frozen DINOv2 + nearest-centroid ring detector
+│   ├── stages.py               # the only thing that knows data/<kind>/<stage>/
+│   ├── capture/                # portal_grab (Wayland/PipeWire), mss_grab (X11, dead here)
+│   ├── telemetry/              # strip decoder
+│   ├── perception/             # the Detector protocol + baseline_cv / dino_head /
+│   │                           # trained_head / yolo_head / fallback / coherence
+│   ├── perception_v2/          # the live detection stack: observe → select → emit
+│   ├── policy/                 # the thesis centrepiece: chunked BC, features, live
 │   ├── tracking/               # NavTarget construction, extrapolation, state machine
-│   ├── planning/
-│   │   ├── pursuit.py          # deterministic steering
-│   │   └── energy.py           # learned policy (later)
-│   ├── actuation/              # base.py, null.py, logging.py, windows.py (last)
-│   ├── loop/                   # tick contract, threading, live + replay drivers
-│   ├── recorder/               # episode writer
+│   ├── planning/pursuit.py     # deterministic steering (no energy.py — see D3)
+│   ├── actuation/              # uinput actuator, live session, speed rule, live UI
+│   ├── loop/replay_driver.py   # the deterministic offline tick loop
+│   ├── recorder/               # episode writer, evdev input capture, plan, record UI
 │   ├── replay/                 # episode reader, offline scoring
-│   └── viewer/                 # scrubber + overlays (2026-08-16: label_frames.py/
-│                                # view_episode.py's merge target, see docs/devlog.md)
-├── scripts/                    # record.py, replay.py, view_episode.py, label_frames.py
-│   └── diagnostics/            # calibrate.py, calibrate_input.py, capture_probe.py,
-│                                # live_hud.py — Phase 0 tools, kept for re-diagnosing
-│                                # capture/decode/input if they ever break, not routine use
-├── data/episodes/              # gitignored
+│   └── viewer/                 # label_view.py's screens, overlays, detector_config
+├── scripts/                    # gen5/ (current pipeline), perception/, hybrid/,
+│   │                           # mvp/ (frozen), diagnostics/, plus loose utilities
+│   └── diagnostics/            # capture/decode/input calibration; not routine use
+├── data/                       # gitignored except course_plan*.json and stages.json
 └── tests/
 ```
 
@@ -235,17 +281,30 @@ generated from it. Never let the two drift by hand.
 
 | Field | Bits | Encoding |
 |---|---|---|
-| seq | 16 | frame counter, wraps |
+| seq | 16 | frame counter, **wraps at 65535** — an equality key, not an ordering |
 | x, y | 24 each | fixed point, 0.01 yd, biased to unsigned |
 | facing | 16 | 0..360° mapped to 0..65535 |
-| glide_speed | 12 | 0..150, 0.05 resolution |
-| ground_speed | 12 | same encoding as glide_speed |
+| glide_speed | 12 | 0.05 resolution, **offset −20** so the negative stall regime survives |
+| ground_speed | 12 | same resolution, offset 0 |
 | charges | 8 | 4 bits integer + 4 bits recharge fraction |
-| flags | 8 | isGliding, canGlide, isFlying, isFalling, inRace, spare×3 |
+| flags | 8 | isGliding, canGlide, isFlying, isFalling, inRace, raceStarting, spare×2 |
 | race_time | 16 | 0..655 s, 0.01 s |
-| ring_index | 8 | |
+| ring_index | 8 | **always 0** — no addon API exposes checkpoint progress (§7 V9) |
+| game_time | 32 | `GetTime()`, 0.001 s (§7 V8) |
 
-Exactly 144 bits = 12 payload blocks. Total strip = 1 + 16 + 12 + 1 = 30 blocks = 240×8 px.
+176 bits = 44 nibbles = 15 payload blocks. Total strip = 1 + 16 + 15 + 1 = 33 blocks
+= 264×8 px. The authoritative numbers are `PAYLOAD_BITS`/`TOTAL_BLOCKS` in the
+generated `src/mountnav/fields.py`; this table is a reading of it, not a second source.
+
+Two layout facts worth knowing before touching the table:
+
+- **`FIELDS_SHA`** is a content hash of the field table, written into every recording's
+  manifest, so a decoded episode always says which layout produced it. There is no
+  hand-maintained version number to forget to bump.
+- It exists because of a real loss: `glide_speed` was unsigned with offset 0, so the
+  whole negative stall regime clamped to a single 0.0 on ~3% of in-race ticks. The
+  re-bias to −20 (2026-08-26) fixes new recordings and makes 0.0 mean two different
+  things across the corpus — which is exactly what the hash now records.
 
 The addon updates the strip in `OnUpdate` so it reflects whatever the current game frame
 shows.
@@ -344,6 +403,31 @@ class Tick:
     stage_latency_ms: dict[str, float]
 ```
 
+**`seq = -1` is a sentinel, not corruption — and it is never a join key.** Both halves
+matter and they have been confused in both directions.
+
+A captured frame whose telemetry strip failed to decode gets `Tick.seq = -1`. That is a
+deliberate, documented "unknown" marker (`recorder/session.py`, `actuation/live_session.py`,
+`policy/live_chunked.py` all set it the same way, and `EpisodeWriter` counts it as
+`decode_failures`), chosen so a failed decode is *visible* rather than interpolated or
+guessed — the §8 "degrade, never raise" rule applied to the seq stream. A recording
+containing `-1` ticks is not damaged data and needs no repair.
+
+It is also not usable as an identity. Several frames in one episode can share `-1`, so
+any join keyed on `seq` must **exclude** it rather than match on it — the rule adopted
+for label remapping is *refuse, never guess*: a row carrying `-1` is reported as
+unjoinable and aborts the pass. `seq` additionally wraps at 65535, so it is an equality
+key and never an ordering.
+
+`decode_failures` is separate from `addon_seq_gaps` (the addon's own counter racing ahead
+of our sampling rate). Only the first is data loss; the second is expected under D2.
+
+**Values in practice.** `Action.source` is `"human"`, `"policy"`, `"speed_rule"`,
+`"pursuit_bc"` or `"cv_baseline"`; `Action.state` carries the D4 states plus `"POLICY"`,
+`"POLICY_CHUNKED"` and `"TAKEOVER"`. Both fields are `str` by design — new producers add
+values, they do not change the schema. `state="TAKEOVER"` with `mouse_left` is the mark
+that makes a live flight DAgger data (§6 Phase 10).
+
 **Episode on disk** = frames (video file or shard directory) + one Parquet/JSONL row per
 `Tick`. Human demonstrations and agent runs use the *identical* format; `Action.source`
 is the only difference. This is what makes replay-mode scoring possible.
@@ -354,7 +438,9 @@ is the only difference. This is what makes replay-mode scoring possible.
 
 ### 5.1 Threads
 
-**Capture/control thread — fixed 60 Hz, never blocks:**
+**Capture/control thread — never blocks.** The "fixed 60 Hz" below is the design
+target; measured capture rate on this machine is **~40–46 Hz** and every recorded
+episode runs at that, so nothing downstream may assume 60. Steps:
 
 1. Grab frame → locate strip → decode telemetry → crop strip out → build `Frame`.
 2. Publish `Frame` to a **size-1 slot** (overwrite; never a growing queue).
@@ -372,6 +458,16 @@ busy, the older one is simply dropped.
 
 `age_ms` is an *input to the policy*, not a hidden failure mode. Expose it.
 
+**Built as specified, 2026-08-23** — `policy/live_chunked.py` is this two-thread
+design: control thread at capture rate, inference on its own thread publishing to a
+size-1 slot (latest chunk wins, older ones dropped), and a time-integrated
+`ChunkExecutor` that delivers exactly the portion of the predicted plan spanned by each
+tick's real duration, then commands zero rather than freezing when the plan runs out.
+Age reaches the policy as `@cur.log_age` / `@<cls>.recency:<tau>` columns (§6 Phase 11)
+rather than as `NavTarget.age_ms`, but it is the same quantity doing the same job.
+`policy/live.py` (synchronous, re-plan every tick, execute step 0 only) is kept
+unmodified as the comparison baseline.
+
 ### 5.2 Live vs replay drivers
 
 The loop body is identical in both. The only difference is the frame source and the
@@ -379,7 +475,7 @@ actuator:
 
 | | Frame source | Actuator | Clock |
 |---|---|---|---|
-| Live | `mss` capture | `Windows` (later) | wall clock, 60 Hz |
+| Live | `portal_grab` (Wayland/PipeWire, §7 V5) | `UInputActuator` (evdev) | wall clock, capture rate |
 | Replay | episode reader | `Logging` | simulated, as fast as possible |
 
 Replay mode is where the system is developed. It is deterministic, needs no game, and
@@ -396,6 +492,17 @@ actions against the human's on the same ticks:
 - **Simulated latency sensitivity** — artificially delay `Perception` by *k* ticks in
   replay and plot steering error vs *k*. A large part of the latency-vs-accuracy result
   comes out of this, with no live flying.
+
+**All of it is a sanity check, not a ranking.** This is the single most-repeated
+measured finding in the project and it belongs here rather than only in the devlog:
+offline open-loop agreement has now failed to predict live behaviour **six** times —
+YOLO's per-frame sweep against live sustain, the optimal-vs-rigged wash, and four
+policy rounds where holdout RMSE and `amp_yaw` ordered checkpoints backwards. The
+mechanism is structural: an open-loop metric scores "predict the human's next ~170 ms"
+on frames the human's own actions produced, and closed-loop failure lives in the states
+a policy steers *itself* into. Rounds are settled by flying, with predictions registered
+before the flight (`docs/FLIGHT_CARD_FORMAT.md`) and the operator's `review.txt` as
+primary evidence; the numbers are the cross-check.
 
 ### 5.4 Replay viewer
 
@@ -415,12 +522,21 @@ wrong."
 
 ## 6. Build plan
 
-Only Phases 0–3 are in scope right now. Do not build ahead.
+**Phases 0–12 are complete. Phase 13 is the current phase — do not build ahead of it**,
+and do not reopen a completed phase's artifacts as material (older policy generations
+and the frozen `mvp` perception pipeline are history; their numbers are in
+`docs/devlog.md` if a question needs them).
+
+Phases 4–9 in the original sketch predicted a different sequence than the one that
+happened. They are kept at their own numbers with their real outcomes, so the plan can
+be read against what it got right — Phase 4 was superseded, Phase 6 was never built,
+and the original "Phase 8: DAgger + a behavioural-cloned energy policy" split in two and
+half of it inverted (§2.1 D3). Phases 10–13 are the ones the sketch never had.
 
 ### Phase 0 — Addon and decoder round-trip
 
 Deliverables: `addon/MountNavTelemetry/`, `src/mountnav/telemetry/`,
-`src/mountnav/capture/`, `scripts/calibrate.py`.
+`src/mountnav/capture/`, `scripts/diagnostics/calibrate.py`.
 
 - [x] Field table in `fields.lua`; codegen to `fields.py`.
 - [x] Addon renders MAGIC + calibration ramp + payload + checksum, updating per frame.
@@ -428,10 +544,10 @@ Deliverables: `addon/MountNavTelemetry/`, `src/mountnav/telemetry/`,
 - [x] Capture of the region at a stable rate (`portal_grab.py`, not `mss` — see §7 V5);
       measured and logged actual grab timing.
 - [x] Decoder: locate MAGIC, build calibration LUT, unpack payload, verify checksum.
-- [x] `scripts/calibrate.py` — dumps observed vs nominal ramp levels, warns on collisions.
+- [x] `scripts/diagnostics/calibrate.py` — dumps observed vs nominal ramp levels, warns on collisions.
 
 **Exit criteria — met 2026-08.** 60 s standing + 60 s flight, 0/3148 and 0/3161 checksum
-failures, decoded position/facing/speed matched the debug HUD (`scripts/live_hud.py`).
+failures, decoded position/facing/speed matched the debug HUD (`scripts/diagnostics/live_hud.py`).
 Decode time p95 ≈0.2 ms per frame, well under the 5 ms budget (capture itself is a
 lock-protected read, not measured separately — negligible). See `docs/devlog.md`.
 
@@ -453,6 +569,8 @@ Deliverables: `src/mountnav/schemas.py`, `src/mountnav/recorder/`, `scripts/reco
 - [x] Frame-drop accounting: decode failures marked with an explicit `seq = -1`
       sentinel (never interpolated); gaps in the decoded seq stream recorded as
       `(before, after, missed)` triples in the manifest — not silently smoothed over.
+      **This sentinel is by design and is still correct** — see §4 for both halves of
+      the rule (it is not corruption; it is also not a join key).
 - [x] `scripts/view_episode.py` — lightweight per-run inspector (frame/timeline/
       telemetry/input), not the Phase 2 replay viewer; see that phase's own deliverable.
 
@@ -468,11 +586,11 @@ write/read verified byte-for-byte and tick-for-tick via synthetic data
 Both comfortably clear the ≥30fps / <1% floor. See `docs/devlog.md` for the metric bug
 found and fixed along the way (`dropped_tick_fraction` initially conflated real decode
 failures with the addon's own render-frame counter racing ahead of capture — the latter
-is expected under D2, not a drop). **`run1`/`run3`/`run4` all predate at least one schema
-amendment above and no longer load via `read_episode`** (missing keys) — they were
-Phase-1 smoke-test recordings, not real training data, so each amendment's cost was
-accepted deliberately rather than chased as a regression; re-record once real data
-collection starts and the schema has stopped moving.
+is expected under D2, not a drop). *Correction, 2026-08-22:* an earlier version of this
+paragraph said `run1`/`run3`/`run4` predated a schema amendment and could no longer be
+read. They load fine — they were evidently re-recorded after the amendment. All of
+`run1`–`run20` were later retired from policy training and compacted to their labelled
+frames only (§6 Phase 13); they survive as labelled stills, not as episodes.
 
 **Recorder UI added 2026-08-16** (`scripts/record_ui.py`, `src/mountnav/recorder/
 {session,plan,ui}.py`) — `scripts/record.py`'s capture->decode->write loop factored
@@ -499,7 +617,8 @@ episode directories.
 ### Phase 2 — Replay harness and viewer
 
 Deliverables: `src/mountnav/replay/`, `src/mountnav/viewer/`, `scripts/replay.py`,
-`scripts/view.py`.
+and the viewer entry point — which shipped as `scripts/label_view.py`, not the
+planned `scripts/view.py`; see the merge note below.
 
 - [x] Episode reader producing `Frame` objects to the same interface as live capture —
       `src/mountnav/replay/reader.py`'s `EpisodeReader`, 2026-08-07. Thin adapter over
@@ -549,7 +668,8 @@ Deliverables: `src/mountnav/loop/`, `tracking/`, `planning/pursuit.py`,
       concern, and real threads would make offline scoring/sweeps (§5.3) nondeterministic.
       A `perception_delay_ticks` parameter simulates the staleness a live async
       perception thread's size-1 slot would produce, without needing real concurrency.
-      The literal two-thread/size-1-slot loop is deferred to the live driver (Phase 7).
+      The literal two-thread/size-1-slot loop is deferred to the live driver — **built
+      2026-08-23 as `policy/live_chunked.py`**, see §5.1.
 - [x] HSV ring detector with a geometric plausibility check (aspect ratio, area vs
       expected range). `src/mountnav/perception/baseline_cv.py`, 2026-08-07 — generic
       and tested (synthetic colored blobs), but **not calibrated**: the ring's actual
@@ -609,238 +729,464 @@ scoring.py`) updated to consume bboxes: ground truth center is the box midpoint,
 and — new, enabled by having real box extent — apparent radius is now also
 compared (`size_error_px`), which point labels could never validate.
 
-**Exit criteria — not yet met, but closer.** `scripts/replay.py` exists, was verified
-end-to-end against a synthetic episode, and now also scores itself against the human
-run it replayed (steering agreement + ability timing) plus optionally ring-center
-error and a latency sweep. What's still missing is entirely data, not code: (1) a
-real, schema-current recorded human run to replay against — `run1`/`run3`/`run4` are
-all stale (§6 Phase 1) — and (2) real HSV calibration + manual labels, both waiting
-on the 5-run recording + labeling pass above. No keystroke has been sent, and none of
-this requires one.
+**Exit criteria — met, but not by Stage 0.** `scripts/replay.py` runs the tick contract
+offline against any recorded episode and scores it against that episode's own human
+actions (steering agreement, ability timing, optional ring-center error and latency
+sweep), and real schema-current human runs have existed since 2026-08-08 — the two
+data gaps above closed. The one part that never closed is `baseline_cv.py`'s HSV
+calibration, and deliberately: the classical detector was superseded before it was ever
+tuned (Phase 4), so `hsv_lower`/`hsv_upper` remain required arguments with no default
+rather than a guessed-at "WoW ring colour". The manual-annotation decision above stands
+and is what the whole labelling pipeline was built on.
+
+### Phase 4 — Dataset at scale + auto-labelling from the CV detector — **superseded 2026-08-07**
+
+Never built as scoped. `baseline_cv.py` hit a real ceiling in practice — colour
+alone is not unique to the ring in a full 3D scene, and geometric plausibility
+checks (area/aspect/circularity) cannot rule out the collisions either — so
+auto-labelling a large corpus from it would have poisoned the training set. The
+project went from hand-labelled data straight into a compressed Phase 5. Not a
+wasted detour: it is the outcome D1 predicted, with evidence behind it.
+
+### Phase 5 — Learned perception: frozen backbone, trained head, YOLO — **met 2026-08-21**
+
+Deliverables: `perception/{dino_head,trained_head,yolo_head,fallback}.py`,
+`perception/base.py`'s `Detector` protocol, `scripts/mvp/` (now frozen).
+
+- [x] Domain-gap sanity check (2026-08-07) — frozen DINOv2 separates ring from
+      background crops at 90–95% 1-NN accuracy on WoW's stylised rendering, so
+      the backbone is worth building a pipeline around.
+- [x] `DinoRingDetector` (2026-08-08) — nearest-centroid over DINOv2's native
+      patch grid, no training loop. First detector to beat classical CV by an
+      order of magnitude. ~10 ms/frame on the 3070 against ~900–1100 on CPU.
+- [x] `TrainedHeadDetector` (2026-08-18) — a logistic head over the same frozen
+      features. Beat nearest-centroid on precision *and* localisation at once,
+      which nearest-centroid's decision boundary structurally could not.
+- [x] `YoloRingDetector` (2026-08-21, at the supervisor's direction) — a
+      fine-tuned `yolov8n` run against the same labels for an honest
+      comparison. ~10x tighter per-frame localisation at comparable recall.
+- [x] `FallbackDetector` — YOLO primary, trained head second. The operating
+      setup for the whole single-class generation.
+- [x] Validated on held-out **episodes**, never a frame split (frames within a
+      run are near-duplicates and inflate every metric).
+
+**Two findings outlived every threshold this phase produced.**
+
+1. *A labelling bug that invalidated the earlier numbers.* The gold/blue "ring
+   colour" split was never real — `sample_rim_hsv()` was sampling each ring's
+   bright interior glow rather than its translucent rim — so a colour filter
+   was scoring detectors against a subset of the labels. Removed 2026-08-21;
+   usable labels went from ~175 to ~1580.
+2. *Per-frame metrics do not predict the live task.* YOLO wins every offline
+   column and still cannot pass a route on its own: it fails to **sustain** a
+   detection across consecutive frames, conflicts when two rings are on screen,
+   and collapses in situations absent from the label distribution. The DINO
+   heads, far worse per-frame, are more stable live. Nothing in the holdout
+   evaluation measured temporal sustain or multi-ring disambiguation — the two
+   things completing a race actually requires. This is the first of the
+   offline/live gaps that recur through the rest of this plan.
+
+Every threshold and checkpoint from this phase is superseded — by the two-class
+split (Phase 9) and then by perception_v2 (Phase 11). The pipeline is frozen
+under `scripts/mvp/` alongside `data/{labels,models}/mvp/` so that its numbers
+stay reproducible; add features under `hybrid/` or `perception_v2/`, never
+there. Numbers: `docs/devlog.md`, 2026-08-07 → 2026-08-21.
+
+### Phase 6 — Traversability head — **not built, deliberately**
+
+No obstacle/traversability head exists and none is planned in the current
+scope. Traversability survives as a **label axis** instead —
+`open`/`partial`/`blocked`/`unsure` on `current` boxes only (`docs/LABELING.md`,
+2026-08-23) — collected so the correlation between occlusion and flyability can
+be *measured* rather than assumed, and deliberately not collected for `next`
+rings, which are not observable from the current frame.
+`Perception.traversability` stays in the schema (§4) and is always `None`.
+
+### Phase 7 — Live actuator — **done 2026-08-21**, brought forward at the user's request
+
+Brought forward from its planned position ("i consider the ring detector
+plausible, i would like to test it out in real game").
+
+- [x] `mountnav.actuation.uinput_actuator.UInputActuator` — **not** `SendInput`
+      as this plan originally assumed: WoW here runs under Wine/Proton (D8), so
+      the actuator injects relative `REL_X`/`REL_Y` through the same
+      `evdev`/`uinput` mechanism `scripts/diagnostics/calibrate_input.py`
+      validated, converting `dyaw`/`dpitch` at V7's measured 0.1253°/count.
+- [x] Hotkey arm/disarm (`LiveInputMonitor`, default F3), starts disarmed. The
+      human holds RMB and keeps the stick at all times; taking over is one
+      mouse movement, and that is what makes this apparatus a DAgger recorder
+      (Phase 10) as well as a controller.
+- [x] `scripts/live_control.py` (CLI) and `scripts/live_control_ui.py` (Tk,
+      persistent connection) over one shared implementation,
+      `actuation.live_session.run_live_control`.
+- [x] Live recording: every live session writes the same episode format as a
+      human demonstration, so a flight is replayable and reviewable.
+
+Ability actuation was **not** part of this phase and did not exist until
+Phase 12 — until 2026-08-27, `UInputActuator.send()` ignored `Action.ability`
+entirely and 100% of ability presses in every recording were human.
+
+**Real bug found from a recorded session, 2026-08-21:** on losing detection the
+agent kept acting on an exhausted target and span off. Fixed; the rule it
+produced — never keep executing a plan past its end — is why `ChunkExecutor`
+(Phase 8) commands zero rather than freezing on its last value.
+
+### Phase 8 — Chunked action policy: the thesis centrepiece — **built 2026-08-22, flies**
+
+The pivot from engineering to the research contribution, and the point at which
+this plan's original Phase 8 (a behavioural-cloned *energy* policy) splits in
+two: behaviour cloning moved to **steering**, and abilities became a
+deterministic rule (Phase 12). D3's split is inverted in the shipped system;
+see §2.1 D3.
+
+The claim, from the user's own account of how they fly: a human processes a
+frame, sets a requirement, then executes a *motor program* over the next few
+hundred ms open-loop until a later frame confirms or contradicts it. Perception
+is intermittent, action is continuous. So the model predicts **the sequence of
+`(dyaw, dpitch)` for the next H ticks**, not a per-tick delta. Named honestly
+as *action chunking* (the ACT/ALOHA line), arrived at independently here from a
+different motivation — live-loop latency plus intermittent human control — and
+defended by an ablation grid rather than by novelty.
+
+Deliverables: `src/mountnav/policy/` (`chunks`, `dataset`, `model`, `eval`,
+`features*`, `training*`, `live*`), `scripts/train_policy*.py`.
+
+- [x] Chunk extraction as a pure slicing operation over data that already
+      exists — every episode stores every tick's raw input counts, and V7's
+      constant makes them degrees. **Zero labelling required.**
+- [x] Three model variants: **A frame** (ResNet18 over pixels), **B vector**
+      (detections + telemetry, no pixels), **C hybrid** (both, with a gate on
+      the image branch).
+- [x] Persistence-class baselines (`zero`, `repeat_prev`, `train_mean`) scored
+      on identical holdout samples in every table. `repeat_prev` is brutally
+      strong at short horizons and is the reason RMSE was never the metric.
+- [x] Live execution: `policy/live.py` (single-step, re-plan every tick) and
+      `policy/live_chunked.py` (2026-08-23) — **the latter is D2's two-thread
+      design, finally built**: control thread at capture rate, inference on its
+      own thread publishing to a size-1 slot, and a time-integrated
+      `ChunkExecutor` that delivers exactly the portion of the plan spanned by
+      each tick's real duration.
+- [x] `policy.jsonl` sidecar per live session (full predicted chunk, capture
+      timestamp, inference latency, commanded rate) so prediction-vs-movement
+      timing is analysable offline without touching the frozen `Tick` schema.
+
+**The finding that set the method.** The first policy was trained on ~75%
+deliberately-non-optimal demonstrations; flown live, it reproduced their
+weirdness exactly on the sections recorded that way and flew well on the
+sections recorded well. Offline chunk RMSE could not see the difference at all
+(~0.2% apart). Behaviour cloning copies demonstration *quality* — which is
+direct evidence the model follows its demonstrations rather than noise, and the
+reason **closed-loop evaluation is the primary metric for the policy and
+offline chunk RMSE is a sanity check only**.
+
+### Phase 9 — Two-class perception, stages, and a labelling scheme — **done 2026-08-23**
+
+Prompted by the live failure Phase 5 could not measure: the detector locks onto
+whichever ring scores highest, which is often the *next* checkpoint.
+
+- [x] **Label schema v2** — several boxes per frame, each carrying a class
+      (`current`/`next`) plus two independent axes: occlusion
+      (`clear`/`soft`/`solid`/`ring`/`self`) and traversability on `current`
+      only. `boxes: []` is an explicit negative, distinct from unlabelled.
+      v1 records upgrade in memory, so the frozen mvp tooling still reads them.
+- [x] **`docs/LABELING.md`** written *before* the first label, with four
+      reference frames and one mechanical extent rule ("box the pixels where
+      you can see ring material"). The mvp set's problem was never the count —
+      it was that label 1 and label 800 did not mean the same thing. Accepted
+      cost, recorded rather than rediscovered: the box centre stops being the
+      ring centre, so position-error numbers are not comparable across stages.
+- [x] **Stages** (`mountnav.stages`, `data/stages.json`) — one generation of
+      labels, the detectors and policies trained from them, and the outputs
+      those detectors cached, partitioned as `data/{labels,models,policy_cache}/
+      <stage>/`. Holdouts are declared data, not a constant duplicated across
+      scripts. Deliberately **no cross-stage fallback**: a silent one is how
+      "which labels was this trained on" became unanswerable.
+- [x] **Two heads over one backbone pass** (`scripts/hybrid/train_dino_heads.py`),
+      each head's negatives including the other class's boxes, plus a two-class
+      YOLO. `YoloRingDetector` gained a `target_class` so a high-confidence
+      `ring_next` can no longer be steered at.
+- [x] **Detector generations 41 → 113 → 213 → 444 → 921 labels**, every
+      generation re-scored on one val set. Two wrong calls were made and
+      corrected along the way, both from reading a small val sample as a
+      plateau; the standing lesson is that "flat across generations" means
+      nothing until the range is wide.
+- [x] **The coherence pass** (2026-08-24, `perception/coherence.py`) — four
+      pure per-frame rules that resolve one ring named twice and elect a single
+      `current`, with the losers *relabelled* `next` rather than deleted.
+      Selection by **area** (the sequential-race prior); detector confidence
+      as a selector is *worse than no culling at all*.
+
+The measurement that mattered here is `wrong-current` — "is the box finally
+steered at on the true current ring" — because mAP scores boxes independently
+and pools over the set, so it never asks whether one frame's class assignment
+is coherent. The deployed detector posted `ring_current` precision 0.983 while
+calling the next ring `current` on 45% of both-ring frames.
+
+### Phase 10 — DAgger, an eval protocol, and the policy generations — **2026-08-24 → 2026-08-26**
+
+This is where the original sketch's "Phase 8: DAgger-style recovery data"
+actually landed. The Phase 7 apparatus already *was* the DAgger recorder: the
+policy flies, the human takes the stick on error, and the takeover stretches
+are exactly the recovery data behaviour cloning lacks.
+
+- [x] `docs/DAGGER_PROTOCOL.md` — recovery data is collected as
+      `require_source="human"` frames from policy-flown recordings, so the
+      policy's own entry into the bad state is dropped for free.
+- [x] `docs/EVAL_PROTOCOL.md` — v1 ("wait and see") was thrown away after two
+      flights: WoW races auto-fail on a checkpoint timer, so letting a run die
+      ends the experiment after one event, and late recoveries poison every
+      gate that follows. **v2** recovers promptly to a standard approach, logs
+      the miss anyway, and scores interventions and misses *per gate*.
+      Measured noise: half-to-half spread inside a single flight reaches
+      6.1pp against a 4.2pp range between models, so ~4 flights per model are
+      needed to resolve a 4pp difference.
+- [x] `docs/FLIGHT_CARD_FORMAT.md` — a table of flights plus predictions
+      written **before** flying, never edited afterwards.
+- [x] Three policy generations, each retired into `data/models/hybrid/policies/
+      retired_*/` with a README rather than deleted (a retired checkpoint is
+      the only way to reproduce a flight recorded against it):
+      **v1** (`policy_*`, retired 2026-08-26, `policy_fac_gateany_a01` kept as
+      the surviving baseline), **gen2** (`g2_*`, folded DAgger data — 51,880
+      chunks including 83 takeover episodes; the fold halved yaw reversals),
+      **gen3** (`g3_*`, 18-column split-glide vectors).
+- [x] **`g3_pass_split` is the model of record.** 5.5% takeover with zero
+      flight losses on `wild_preserve`, 87.0 s — the best flight of the
+      generation, and the first gen2/gen3 model to reach v1's level there.
+
+**Two results from this phase are load-bearing everywhere downstream.**
+*Passthrough is real*: identical 18-column vectors differing only in the image
+gate's floor gave 5.5% takeover against 14.9% — 2.7x — and the pattern that
+`alpha` buys autonomy at the cost of pace holds on three courses.
+*Takeover% is a joint measurement of the policy and the operator*: a flight
+nobody rescues scores near-zero and crashes, so a hands-off flight must be
+marked as such in `review.txt` and scored on its review alone.
+
+### Phase 11 — perception_v2 — **done 2026-08-25 → 2026-08-26**
+
+The largest architectural change since the policy was introduced. Contract:
+`docs/PERCEPTION_V2.md`.
+
+The problem it fixed was ownership, not accuracy: roughly 150 lines of
+perception logic — candidate selection, de-duplication, class arbitration,
+YOLO-else-head fusion — lived inside `policy/features.py`, operating on cache
+rows. So live and offline reached the *same decision by different code*, the
+decision was never recorded (`perception=None` on every live tick), and two
+modules implemented the same precedence independently.
+
+Four stages, four types, four inspection points:
+
+    Frame  ->  Observation  ->  Decision  ->  Detection
+
+- `Observation` is **raw** detector output: every box (NMS off), plus the full
+  patch score grid per head. Stage 2 is stored, so any rule or threshold is
+  re-derivable offline, forever, without a GPU.
+- `Decision` carries every candidate considered, its score, and the rule that
+  chose the winner. Stage 2→3 is a **pure function** — no model, no I/O, no
+  device — so a re-select costs 0.1–0.9 ms against 21 ms for a full observe.
+- `Detection` is the only type `policy/` may import.
+
+- [x] `perception_v2/{observe,select,emit,metric,record}.py`; drivers under
+      `scripts/perception/` (`run`, `emit`, `score`, `derive`, `label_targets`).
+- [x] A frozen failure metric scored on three **disjoint** frame sets —
+      both-ring, one-ring, empty — because pooling them is what hid detector
+      precision. "On the ring" means the point falls inside the labelled bbox,
+      so no distance tolerance had to be invented.
+- [x] The admission rule **derived, not invented** (`scripts/perception/derive.py`
+      ranks every available statistic by AUC first). No statistic exceeds 0.85,
+      so every operating point is a trade and is recorded as one.
+- [x] `policy/features_v2.py` — a flat read of an already-decided detection and
+      nothing else. The vector is **a list of column names**, each the path to
+      the number it reads (`cur.uv.0`, `telem.glide_speed`, `@facing_rate`), so
+      an input experiment is an edit to a list on a command line, and a
+      checkpoint records its input vector literally.
+- [x] The **sliding gate**: `@<cls>.recency:<tau>` = `exp(-age/tau)` turns the
+      hybrid's hard image gate into a ramp with no model change at all. The
+      hard gate makes a 0.9-magnitude swing five times a second; the ramp
+      reserves full pixel control for genuine sustained blackouts.
+- [x] The live path caught up (2026-08-26): dispatch from the checkpoint's own
+      meta, one shared feature implementation, the sensor resolved from the
+      detection set's recorded `SelectParams` and md5-checked against the
+      weights the lineage names, gate columns re-resolved **by name**.
+
+Like-for-like against v1, everything that got worse is `miss` and `hit` fell by
+exactly what `miss` gained: v2 is 2–16x better at not inventing a ring and
+worse at answering. Which is preferable is a flight question, not an offline
+one.
+
+### Phase 12 — The rule-based speed controller and ability actuation — **done 2026-08-27**
+
+The agent could steer but could not press a key: `UInputActuator.send()`
+ignored `Action.ability` and the device declared no keyboard capabilities.
+
+- [x] A second `uinput` device (EV_KEY only, created only when abilities are
+      enabled — the mouse device's capability set is load-bearing and must not
+      be reclassified), with key codes inverted from
+      `recorder.input_capture.ABILITY_KEYS` so the key injected for "surge" is
+      the key recorded as "surge". Deferred release rather than a blocking
+      hold, so the loop never stalls at the moment the rule fires.
+- [x] `actuation/speed_control.py` — four proprioceptive rules: `GROUNDED` →
+      ascent, `SLOW` → surge (hysteresis on re-arm), `FALLING` → surge, and
+      `IMPACT`, which **suppresses** rather than triggers. 2.42 presses/race
+      over 31 clean human runs, against a human mean of 15.3.
+- [x] Provenance: `manifest.json` carries `speed_rule` and the whole
+      `speed_config`, and the rule's presses are recorded as
+      `Action.source="speed_rule"` against the human's `"human"`.
+
+**Why a rule and not a learned policy** (this is D3's inversion, and it is
+evidence-backed): the demonstrations disagree with themselves about ability
+use — 19–39 presses per race in `run1`–`run9` against 0–7 in `run21`–`run31`
+on the same course — and *low* press count is the better flying. Behaviour
+cloning has no way to know which half of its demonstrations to imitate, and the
+label that separates them ("this pilot knew the route") is not in the data.
+The rule also deliberately **does not read detections** (user: "i think it
+might be hidden poison") — purely proprioceptive means a misfire is always the
+rule's fault.
+
+The generation flown with it, **gen4** (`g4_a010_t10`), completed the α/τ square
+on gen3's exact recipe. It had the best offline `amp_yaw` of the three and the
+worst flight. It also inherited gen3's training set, which the next phase then
+found was contaminated — so the α/τ square is recorded **unresolved**, not
+settled.
+
+### Phase 13 — The dataset rebuild and gen5 — **CURRENT PHASE, 2026-08-27**
+
+Started from a hunch with nothing behind it ("i feel corruption error in
+current dataset"). There was one, and it was semantic rather than structural:
+nothing malformed, nothing failing to load.
+
+- [x] **The audit.** The section labels were inverted — measured by the
+      operator's own standard (2–10 ability presses per race is a pilot who
+      knows the route, 40–60 is one who does not), the pool named `optimal`
+      is the **worst** flying in the dataset at 30.4 presses/race, and `clean`
+      is the only pool inside the good band. And **40.5% of the 51,880-chunk
+      training set was data the project's own rules exclude**: `--sections
+      clean` filtered `discover_episodes` only, while `--add-episodes` and
+      `--holdout` appended straight past it. 87 of 98 episodes came through
+      those two unfiltered doors. The checkpoint meta recorded
+      `sections: ['clean']` — the flag, not the outcome, which is how it stayed
+      unexamined.
+- [x] **The holdout was contaminated too** — it contained `run5`, the single
+      worst-flown run in the dataset. Every offline number quoted for gen3 and
+      gen4 is scored partly against data now classified unusable.
+- [x] **Retirement and compaction.** 18 contaminated demonstrations retired
+      from training and kept only for their labels (`compact_takeover.py
+      --mode labels-only`, 4.94% of frames kept, 257.6 GiB freed), plus 30
+      planless policy flights in takeover mode. `data/course_plan_gen5.json`
+      is the live plan: 78 rows, the 20 contaminated ones dropped.
+- [x] **The gen5 dataset.** Nine fresh runs, three courses (wild, river,
+      vakthros), two `clean-optimal` and one `clean-bad` each, speed rule
+      active on all nine, LMB held to mark recovery frames. 25,583 frames, 0
+      decode failures, every manifest agreeing with its plan row. Every ability
+      press in the set came from the rule; the humans pressed nothing.
+- [x] **`scripts/gen5/`** — `observe_gen5` → `emit_gen5` → `train_policy_gen5`,
+      resumable and course-batched, keeping the raw stage-2 store so any future
+      threshold is re-derivable without a GPU.
+- [x] **The composition guard.** All three doors assemble a union and the
+      section check runs **last** over that union, so no door bypasses it and a
+      fourth is covered by construction; `EpisodeRef` is the only currency
+      downstream, so an unvalidated path cannot reach chunk extraction. Verified
+      by running it, not by reading it. The checkpoint now records the resolved
+      `train_composition`/`holdout_composition` and the door each episode came
+      through.
+- [x] **A holdout that does not leak.** A contiguous middle slice per
+      `clean-optimal` episode with a purge width derived from `extract_chunks`'s
+      own footprint (`horizon + target_shift` = 9 ticks), disjointness tested
+      on chunk footprints rather than start indices. At `horizon=8, stride=2`
+      consecutive chunks share 6 of 8 ticks, so a random-frame holdout measures
+      memorisation. All three courses are now both trained on and scored; the
+      old holdout measured one.
+- [x] **Four policies, five flights on wild.** `g5_pass` (α 0.10 / τ 0.30),
+      `g5_a005`, `g5_a010t10`, and an unplanned control `g5_optonly` trained on
+      `clean-optimal` alone. The τ bet registered in `docs/G5_FLIGHT_CARD.md`
+      **held**; `g5_a005` produced the worst flight of the round.
+
+**Where this stands, and it is not resolved.** The operator's verdict, written
+before any number was computed: *"gen3 was times better in general performace.
+gen5 has great tendancies behaviurs and lacks execution and commitment of
+them."* That maps onto one column — `commit` fell 46%, 34.8 for gen3 against
+18.6 for gen5. The cause is measured: the `clean-bad` runs are 49% of the
+training chunks, and **6,128 of their ticks (24% of every frame in the dataset)
+carry state `VISIBLE`** — the operator flying deliberately wrong with the ring
+on screen. Behaviour cloning cannot know those frames are ironic. The
+`g5_optonly` control then separated two failure modes that had been confounded:
+deleting the bad runs restored `commit` to 33.2 (essentially gen3's) **and
+tripled takeover to 17.9%**, because with no bad-run data there is nothing to
+learn correction from.
+
+`g3_pass_split` therefore remains the baseline; gen5 has not displaced it.
+
+**The next experiment, and its prediction is registered:** keep the 5,010
+`TAKEOVER` ticks, drop the 6,128 `VISIBLE` ones, retrain `g5_pass`'s
+configuration on the result, and fly it against `g5_optonly` — expecting
+`commit` near 33 and takeover back under gen3's 6%. The marking already exists
+per tick (`Action.mouse_left`, `state="TAKEOVER"`); `extract_chunks` has no
+filter for it and `training_gen5.py` selects at episode granularity, so this is
+a per-tick mask the pipeline cannot currently express. That is the one thing to
+build in this phase.
+
+**Standing items, carried from `docs/devlog.md`:**
+
+- **The offline metric cannot rank these models.** Holdout RMSE separates the
+  three gen5 policies by 0.26% and `amp_yaw` orders them identically to the
+  contaminated generation — clean data reproduced the ordering without
+  redeeming it. Counting this round, offline has ranked backwards or failed to
+  rank **six** times. `amp_yaw` and holdout RMSE describe a checkpoint; they do
+  not order checkpoints for this task. Rounds are settled by flying.
+- **No `review.txt` exists for any of the nine recordings** — for the dataset
+  the current generation is built on, the primary evidence is missing.
+- **Vakthros is the weakest course on every axis at once**: 60.8% `current`
+  detection (7.6pp below the 68.4% retained-clean baseline), 40% of the frames, and the worst
+  entry-frame ratio of the three bad runs. If gen5 flies badly, this is a
+  candidate cause with nothing to do with the gate.
+- **Data volume is an unseparated confound on every gen5 row**, and
+  `g5_optonly` beating `g5_pass` on 5,627 chunks against 11,023 is evidence
+  that *more* is not the axis.
 
 ### Later (sketch only — do not build yet)
 
-Phase 4: dataset collection at scale + auto-labeling from the CV detector. **Reconsidered
-2026-08-07:** the CV detector (`baseline_cv.py`) hit a real ceiling in practice — color
-alone isn't unique to the ring in a full 3D scene, and geometric plausibility checks
-(area/aspect/circularity) can't fully rule out collisions either. Auto-labeling a large
-corpus from an unreliable detector would poison the training set, so Phase 4 as
-originally scoped is likely skippable — go from manually-labeled data (`scripts/
-label_frames.py`) straight into a compressed Phase 5 instead. This isn't a wasted
-detour: it's the exact outcome D1 already predicted (frozen backbone + trained head over
-hand-engineered CV), now with real evidence behind it. Classical CV isn't fully closed
-off either — worth reconsidering *after* a trained head exists, e.g. using it to help
-auto-label at scale once there's something more reliable to bootstrap from.
-Phase 5: frozen DINOv2 + ring head; validate on a **held-out course**, not a held-out
-frame split (frames within a run are near-duplicates and will inflate metrics badly).
-**Domain-gap sanity check done 2026-08-07** (`scripts/dinov2_sanity_check.py`,
-`facebook/dinov2-small`, frozen, CPU): leave-one-out 1-NN classification of ring vs.
-background crops (20 gold-labeled positives, matched random negatives) hit 90-95%
-accuracy across 4 seeds (chance ~50%), with a consistent within-class vs. cross-class
-cosine similarity gap (~0.12-0.16). Frozen DINOv2 produces genuinely informative
-features on WoW's stylized rendering — the domain-gap risk flagged earlier is not a
-blocker. n=40 is small; this is a sanity check, not a validated result, but it clears
-the "is this worth building a training pipeline around at all" bar.
-
-**First real detector built 2026-08-08** (`src/mountnav/perception/dino_head.py`,
-`DinoRingDetector`): nearest-centroid over DINOv2's native patch grid (one forward
-pass/frame, no sliding window, no training loop — centroids are just the mean of
-positive/negative patch embeddings from the gold labels, fit via `scripts/
-fit_dino_centroids.py`). Processor's default center-crop would badly clip a
-~1.79-aspect frame (checked before using it) — `do_center_crop=False` with an
-explicit non-square grid target avoids that at no measured extra cost. **First
-result** (`run5`, 35 gold labels, `--detector-stride 15`): median 92px position
-error, 0 missed detections — well ahead of classical CV's best attempt (666px mean).
-Confirmed on `run1` too (dense pass, 32 labels): median 83px. New
-`src/mountnav/perception/base.py` `Detector` Protocol (now genuinely justified — two
-real implementations share it).
-
-**GPU + real size/position estimation, 2026-08-08.** This machine has an RTX 3070 —
-measured ~10ms/frame on GPU vs ~900-1100ms/frame on CPU (~90-100x), not assumed;
-`torch` reinstalled with CUDA support, `DinoRingDetector`/`fit_dino_centroids.py`
-auto-select it. Two real bugs found and fixed from live user testing: (1) size used
-the flood-filled region's *patch count* as an area proxy instead of its *bounding-box
-extent* — a thin rim loop has small area but spans the full ring diameter, so this
-was undercounting regardless of threshold; (2) position used the single
-best-scoring patch (sits wherever on the rim scored highest) instead of the region's
-*centroid*. Both fixed; `region_threshold` (separate, usually stricter than the
-visibility threshold) added and swept against 32 real labels on `run1` — clean
-minimum at 0.2. **Confirmed end-to-end: mean 54.6px / median 37.1px position error,
-mean |size error| 40.5px** (down from 85.4px/70.3px/129.3px at the untuned
-threshold). One episode, real result, not yet a validated cross-course benchmark.
-
-**Ground-truth contamination found and fixed, 2026-08-16.** `scripts/label_frames.py`
-boxes whichever ring is on screen, one per frame — gold (current checkpoint) or blue
-(next) is only knowable after the fact via `hsv_estimate`. `ring_center_error` was
-scoring the gold-only detector against *all* labels regardless of color: 70 of 98
-real labels turned out to be blue, so the 2026-08-08 numbers above were partly scored
-against the wrong ring. Fixed via `gold_only_labels()` (`dino_head.py`), applied at
-every call site that scores or overlays ground truth. **Clean gold-only re-sweep
-(3 episodes, 20 gold labels) is worse than the contaminated number implied:** mean
-60.1px / median 46.2px position error at the old defaults, not 54.6/37.1. Re-tuned
-`region_threshold` (0.2 → **0.25**) against clean data — meaningfully tighter size
-error (32.5px mean |error| vs. 56.2px) at no recall cost. New reusable asset:
-`scripts/sweep_dino_thresholds.py` (caches DINOv2 forward passes once, sweeps the
-pure scoring logic cheaply — same method as the original region_threshold sweep,
-now covering `score_threshold` too and every episode with labels, not just run1).
-
-**False positives quantified for the first time, 2026-08-16.** `ring_center_error`
-silently discarded the "no ring visible" labels it was given — 8 real ones existed
-and were never used. Added false-positive counting on them (`n_false_positives`,
-`false_positive_rate`). Result: **`score_threshold=0.0` fires on 8/8 no-ring
-frames.** Raising it barely moves the needle (still 7/8 at 0.25) until 0.30, which
-costs 10 of 20 real detections — nearest-centroid's decision boundary isn't sharp
-enough for a scalar threshold to fix this alone. Tried feeding the 70 blue-ring
-labels in as hard negatives (`fit_dino_centroids.py --include-blue-as-negative`,
-free — no new data collection): inconclusive, same recall/false-positive tradeoff
-within the noise of n=8 negative labels. Set `DEFAULT_SCORE_THRESHOLD = 0.15` as a
-free partial mitigation (zero recall cost, fp_rate 1.00 → 0.88) pending real negative
-data. **Likely real fix: more "no ring visible" labels, and/or a trained head with
-an actual margin** — nearest-centroid was always a stopgap (see Phase 4/5 note
-above); this is the concrete evidence it's hit its ceiling on precision, not just
-localization accuracy.
-
-**Re-tuned with real data, 2026-08-18.** User labeled 400 more frames via the merged
-labeler: 98 → 493 labels, no-ring 8 → 56 (across 16 episodes, not 1-2), gold 20 → 45,
-across 17 episodes. Re-swept — a real precision/recall curve, not noise: `fp_rate`
-1.00/0.88/0.54/0.29/0.11 at `score_threshold` 0.0/0.15/0.20/0.25/0.30, missing 0/1/6/
-13/21 of 45 gold detections. **Set `DEFAULT_SCORE_THRESHOLD = 0.20`** — a real cut
-(~1.00 → 0.54 fp_rate) for a cheap recall cost (13%), not just the free pick the
-earlier n=8 data could support. Blue-as-hard-negative re-tried with the now-392-large
-blue set: genuinely conclusive this time, and mixed — a small real win at high recall,
-worse than plain at low recall (the curves cross, neither dominates); not adopted as
-the shipped default. The structural ceiling is unchanged (even 0.30 only reaches
-fp_rate 0.11 by giving up half of all detections), but with 353 positive / 25k+
-negative patch embeddings now available, a real trained head is substantially
-better-supported by data than at n=20 — the natural next step, not another sweep.
-
-**Trained head built, 2026-08-18** — `mountnav.perception.trained_head` (`LinearHead`,
-plain PyTorch logistic regression over frozen DINOv2 patch embeddings), `scripts/
-train_dino_head.py`. `dino_head.score_patches` refactored into `localize_from_scores`
-(shared flood-fill/region-growth logic) + a thin centroid-diff wrapper, so
-`TrainedHeadDetector` reuses the exact same localization as `DinoRingDetector` -
-different score source only. Held out 4 episodes never used in training (PROJECT.md's
-own methodology: a course, not a frame split). **Real result on those held-out
-episodes: at ~80% recall, fp_rate 0.30 with median position error 19.6-23.2px** -
-genuinely better than nearest-centroid's ~0.13-0.4/36-47px at comparable recall, on
-both axes at once, not a tradeoff. Size error is the one metric that got worse
-(45.7px vs. ~27-42px) - the classifier was trained for patch-level separation, not
-explicitly for a spatially-smooth score field the flood-fill extends cleanly through.
-`DEFAULT_SCORE_THRESHOLD=0.98`/`DEFAULT_REGION_THRESHOLD=0.95` set favoring precision
-(missed detections degrade gracefully via D4's extrapolation; false positives don't).
-Wired into `scripts/replay.py --dino-head` and the merged viewer's live detector
-panel (third kind, "trained") - confirmed end-to-end on a real holdout episode via
-both, including live playback detection. n=10/20 holdout labels is still thin - a
-real result, not a fully validated benchmark; more labels (especially gold, still
-concentrated in just 2 episodes) is the natural way to firm this up further.
-
-**Size error fixed, 2026-08-21** — diagnosed (not assumed) why size error was worse
-than nearest-centroid's: the sigmoid score field is saturated (median 0.995 on real
-rim patches, but 25% of rim patches score under 0.92), so `region_threshold` alone
-can't both keep the position centroid stable (wants loose) and exclude background
-bleed from the size extent (wants strict). Added a separate `size_threshold`
-(`localize_from_scores`, optional, `None` for `DinoRingDetector` which never needed
-it) restricting only which of the grown region's patches count toward the bounding-
-box extent, position unaffected. `DEFAULT_SIZE_THRESHOLD=0.995` cut size error
-45.7px -> 28.7-31.5px (stable across a wide range, not a fluke), position/fp_rate
-unchanged — now *better* than `DinoRingDetector`'s size accuracy, not worse.
-Tried `MlpHead` (hidden=8/32) against the same holdout - a real negative result,
-consistently worse on position at matched recall/fp_rate (39.6-43.7px vs
-`LinearHead`'s 29.5px); not adopted, `LinearHead` isn't underfitting yet at this
-label count.
-
-**Retrained on 873 labels, 2026-08-21** — user labeled 370 more frames across every
-episode but `run_control`: gold 45→82, no-ring 56→102, and gold coverage spread from
-2 dominant episodes to 14. Same `HOLDOUT_EPISODES`, now backed by 19 gold/28 no-ring
-(was 10/20) — a real, more trustworthy holdout, not just more data. Re-swept
-`score_threshold` on the retrained head: the larger holdout surfaced real cases the
-old n=10 sample missed (fp_rate at the old 0.98 default improved to 0.21, but recall
-dropped to ~58%) — not a regression, a more honest measurement. **Set
-`DEFAULT_SCORE_THRESHOLD=0.96`** (fp_rate 0.32, ~74% recall, mean/median position
-27.5/22.1px, size 21.0px — size accuracy improved further with more training data).
-`DinoRingDetector`'s centroids refit on the same 873 labels for a current comparison
-(not retuned, not the active detector) — its structural ceiling confirmed worse than
-previously measured (fp_rate 0.69 at its own default with the bigger, more
-representative no-ring set). 107/107 tests still pass.
-
-**YOLO comparison started, at supervisor's direction, 2026-08-21** — not a
-continuation of the DINO tuning above, a parallel detector tried against the same
-labels for an honest comparison. `scripts/prepare_yolo_dataset.py` builds an
-Ultralytics-format dataset from `ring_bboxes.json` (single class, same
-`HOLDOUT_EPISODES` split as the DINO head); `scripts/train_yolo.py` fine-tunes
-`yolov8n.pt` and holdout-evaluates with the same metric definitions as
-`train_dino_head.py`'s table. First run (100 epochs): at matched recall (~74%,
-conf_threshold=0.25), fp_rate 0.08 (vs. DINO's 0.32), median position 6.2px (vs.
-22.1px), size error 4.4px (vs. 21.0px), inference 4.4ms/frame (vs. ~10ms). One real
-caveat: YOLO's *mean* position error (70.1px) is far above its median (6.2px) —
-DINO's mean/median sit close together — meaning a handful of holdout frames get a
-badly-wrong detection while most are very tight; not yet investigated. Wired into
-`label_view.py`'s detector panel as a fourth kind (`YoloRingDetector`,
-`src/mountnav/perception/yolo_head.py`, same `Detector` protocol/conventions as the
-DINO detectors). Not yet tested live, not yet swept further (epochs, base model
-size). `ultralytics` added as a dependency.
-
-**Found and fixed a critical bug: the gold/blue ring-color split was never real,
-2026-08-21.** Redoing the comparison on a larger label set surfaced it - rebuilding
-the YOLO dataset only produced 368 of 1580 labels, and the user caught it
-immediately. Visual inspection of real crops from both hue clusters showed the same
-gold-rimmed ring in every case: `sample_rim_hsv()`'s "most saturated pixel" rim-color
-sampling was picking up each ring's bright interior glow effect instead of its rim on
-most frames, since the glow is often more saturated than the translucent gold rim -
-not a real second ring color. `GOLD_HUE_MAX`/`gold_only_labels()` and every call site
-that filtered on it (DINO training, both YOLO scripts, `fit_dino_centroids.py`,
-`replay.py`, `view_episode.py`, the timeline viewer's GT overlay) removed - every
-bbox label is now treated as positive. Usable labels went from ~175 to ~1580.
-
-**Retrained all 4 detector variants on the corrected full dataset (1226 train / 354
-val images):** YOLO nano/small (`runs/detect/yolo_ring/{nano,small}_full/`) and DINO
-Linear/MLP (`data/models/dino_{linear,mlp}_full.pt`) - MLP re-tried since the earlier
-negative result was measured at only ~350 positive patches, now 12,833. Holdout
-(310 gold/44 no-ring): **YOLO still wins decisively** (~10x tighter position/size
-error than DINO at comparable-or-better recall/fp_rate), and **MLP now beats Linear**
-for DINO, reversing the earlier verdict. DINO's full-dataset recall is still below
-its old flawed-subset number despite better fp_rate - the previously-excluded frames
-are genuinely harder cases, not just more of the same. All 5 trained checkpoints
-(including the pre-fix reference) consolidated into `data/models/`; `scripts/
-live_control.py` reworked to select detector kind + weights via `--detector`/
-`--weights` (same `build_detector()` the viewer uses), so any of them can be tried
-live without editing code. See `docs/devlog.md` for full numbers.
-Phase 6: traversability head.
-Phase 7: live actuator — steering only, brought forward early to 2026-08-21 at the
-user's request ("i consider the ring detector plausible, i would like to test it out
-in real game"). `mountnav.actuation.uinput_actuator.UInputActuator` — **not**
-`SendInput`/ctypes as originally planned here: this machine runs WoW under Wine/
-Proton (D8), not a native Windows client, so the real actuator uses the same
-`evdev`/`uinput` mechanism `scripts/diagnostics/calibrate_input.py` already validated,
-converting `dyaw`/`dpitch` to relative `REL_X`/`REL_Y` counts via V7's measured
-0.1253°/count constant. Injects motion only, never a button — the user holds RMB and
-manages speed/abilities themselves, so steering is fully the model's. Toggled by a
-hotkey (default F3, `mountnav.actuation.live_input.LiveInputMonitor`), starts
-disarmed. `scripts/live_control.py` runs the loop synchronously (not D2's async
-design — the trained head's ~10ms/frame GPU cost doesn't need it yet). Pitch's sign
-is a documented, unverified assumption (`--pitch-sign`) — yaw's was confirmed against
-telemetry in V7, pitch never was (no ground truth exists). Not yet run against the
-live game; not committed as of this writing. Ability control, speed, and a real abort
-key are still open — this first pass is steering only, per the scope actually asked
-for.
-Phase 8: DAgger-style recovery data + behavioral-cloned energy policy.
-Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
+- **Robustness sweeps and ablations** — noise, blur, lighting; the input and
+  horizon ablations the novelty defence rests on. Partially begun (input
+  ablations, the α/τ square), never run as a systematic pass.
+- **A→B mode** — the world-waypoint target producer feeding the same planner
+  (§1). Not started; the `NavTarget` unification claim depends on it.
+- **Ground-mount transfer** — the generalisation chapter (§1). Not started.
+- **A learned energy/ability policy** — deliberately parked behind the rule
+  (Phase 12) until there are demonstrations whose ability use is worth
+  imitating.
+- **PNG figure export** from the viewer (Phase 2's one carried item).
 
 ---
 
-## 7. Open questions to resolve empirically
+## 7. Empirical questions
 
-- **V1.** Does `GetPlayerFacing()` return non-nil during an active race? Races are
-  believed to be open-world, but confirm before depending on facing.
+Numbered `V*` and settled in order. **An answered question is a result**, so answers are
+kept with their questions rather than deleted. V1–V9 are closed; what is genuinely open
+is at the end.
+
+### Answered
+
+- **V1.** *Does `GetPlayerFacing()` return non-nil during an active race?* **Yes —
+  answered by use, 2026-08.** Races and open-world travel are not instanced, and
+  `facing` decodes on in-race ticks of every recorded race. `@facing_rate` (§6 Phase 11)
+  is built directly on it; the only caveat measured is cadence, not availability — the
+  addon updates telemetry at ~20 Hz against 40–53 Hz capture, so only 46–54% of ticks
+  carry a *new* facing reading, which is why that column is recomputed on change rather
+  than differenced every tick.
 - **V2.** Does `UnitPosition` return valid coordinates in the target race zone?
   *Answered 2026-08:* x/y valid in the open world (z lost — see §3.1).
 - **V3.** Which exact charge/cooldown query is correct for Skyward Ascent and Surge
-  Forward in the current patch? *Mostly answered 2026-08:*
-  `C_Spell.GetSpellCharges(372608)` works on 12.0.7, vigor reported as charges
-  (observed 5/6); recharge-fraction behavior still to verify in flight.
+  Forward in the current patch? *Closed 2026-08-27:* `C_Spell.GetSpellCharges(372608)`
+  works on 12.0.7 and vigor is reported as charges. The recharge fraction is real and
+  usable — the speed rule reads `Telemetry.charges` live, flights record fractional
+  minima (4.125, 4.25, 5.0) and one flight ran the bar to **0.000 for 8.7 s**, which is
+  the behaviour the field was added to expose.
 - **V4.** Does the client apply color grading or post-processing to UI textures at the
-  chosen graphics settings? Determines whether 4 bits/channel is enough. Run
-  `calibrate.py` at low and ultra settings.
+  chosen graphics settings? *Answered in practice, never swept:* the CAL×16 ramp
+  absorbs it — 0/3148 and 0/3161 checksum failures on the Phase 0 exit runs, and
+  `decode_failures: 0` across all nine gen5 recordings. 4 bits/channel is enough **at
+  the settings actually used**. `calibrate.py` was never re-run at low vs ultra, so a
+  settings change is still an unmeasured risk; `FIELDS_SHA` in the manifest (§3.2) is
+  what would let a bad batch be identified after the fact.
 - **V5.** *Resolved 2026-08:* `mss` (X11 grab) returns pure black frames on this
   machine — confirmed by eye via `--video`. Root cause: GNOME Wayland blocks the
   legacy X11 screenshot path by design, **and GNOME 49 removed the Xorg session
@@ -854,28 +1200,25 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   shows a picker dialog (choose the WoW window or monitor) on first run; with
   `persist_mode=PERSISTENT` the choice is cached to `~/.cache/mountnav/` and later
   runs skip the dialog. `mss_grab.py` (`--backend mss`) is kept for X11 machines.
-  Sustained-rate numbers pending a run against the live game.
-- **V6.** Does hiding the default UI affect any of the above queries?
+  Sustained rate since measured at **~40–46 Hz** in real recording sessions.
+- **V6.** Does hiding the default UI affect any of the above queries? **No** — every
+  recording from Phase 0 onward was made on the stripped profile, and every field in
+  §3.2 decodes on it. The addon's own strip is the only UI element inside the crop.
 - **V7.** What is the counts-per-degree mapping for `Action.dyaw`/`dpitch` at the
-  in-game mouse sensitivity setting used for recording? Currently stored as raw
-  `evdev` `REL_X`/`REL_Y` counts (`src/mountnav/recorder/input_capture.py`), not
-  calibrated degrees. `scripts/calibrate_input.py` (D8, added 2026-08) measures yaw
-  directly against `facing` telemetry ground truth; pitch has no telemetry equivalent
-  (`GetUnitPitch` was removed in 7.1 — see §3.1) so the tool can inject a known
-  `REL_Y` count but can't confirm the resulting angle itself — needs a manual/visual
-  check. Not blocking Phase 1 (raw counts round-trip fine); needed before `dyaw`/
-  `dpitch` are used as literal degrees/s anywhere downstream. **Yaw done 2026-08:**
-  `+1000` counts → `+125.35°` at the default ~125Hz/20-counts-per-report injection
-  rate, and `+125.35°` again spread over ~8s (5 counts/report @ 40ms) — same result
-  at two very different delivery speeds, so **0.1253°/count (7.98 counts/degree) is
-  a confirmed, rate-independent constant**, not an artifact of injection speed (no
-  meaningful WoW mouse acceleration in effect at this sensitivity setting). **V7
-  closed 2026-08 — pitch deliberately not separately measured** (user's call): the
-  policy only needs consistent relative deltas, not physically exact angles, and
-  yaw/pitch mouse sensitivity feel the same in practice, so `dpitch` uses the same
-  0.1253°/count constant as `dyaw` rather than chasing pitch-specific ground truth
-  that doesn't exist (`GetUnitPitch` unavailable). Revisit only if replay scoring
-  later shows this approximation doesn't hold.
+  in-game mouse sensitivity setting used for recording? Raw `evdev` `REL_X`/`REL_Y`
+  counts are what `input_capture.py` stores; `scripts/diagnostics/calibrate_input.py`
+  (D8) measures yaw directly against `facing` telemetry ground truth. **Yaw done
+  2026-08:** `+1000` counts → `+125.35°` at the default ~125 Hz/20-counts-per-report
+  injection rate, and `+125.35°` again spread over ~8 s (5 counts/report @ 40 ms) —
+  same result at two very different delivery speeds, so **0.1253°/count (7.98
+  counts/degree) is a confirmed, rate-independent constant**, not an artifact of
+  injection speed. **Closed 2026-08 — pitch deliberately not separately measured**
+  (user's call): the policy only needs consistent relative deltas, not physically exact
+  angles, and `GetUnitPitch` does not exist to check against (§3.1). This constant is
+  now load-bearing in two directions — it converts recorded human counts into the
+  degrees the policy is trained on, and converts the policy's degrees back into
+  injected counts — so in policy mode the sign round-trips **by construction**.
+  (Pursuit mode's geometric `--pitch-sign` remains a documented, unverified guess.)
 - **V8.** *Done 2026-08.* Real in-game clock, for reconstructing actual frame timing and
   (eventually) scoring race completion speed against gold/silver/bronze thresholds —
   `time.perf_counter()` on the recording machine measures *our* loop, not the game's.
@@ -886,26 +1229,61 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   themselves — there's no server-exposed race clock, `GetTime()` is exactly what "real
   in-game time" means at the addon-API boundary. Not yet secret-value-tested in combat
   (§3.1) — `GetTime()` isn't movement-related, unlikely to be gated, but unverified.
-- **V9.** Race timer / checkpoint (`in_race`, `race_starting`, `race_time`)
-  source — *done 2026-08. Checkpoint progress is not obtainable; see below.*
-  Initial research (inspecting `Percursus` / `SkyridingRaceTracker`'s Lua source) assumed
-  a per-race spell aura, curated per event like those addons' own quest-ID tables.
-  **Corrected empirically:** the user found the real IDs in-game and they're universal
-  across every race, not per-event — `C_UnitAuras.GetPlayerAuraBySpellID(375810)` =
-  countdown ("starting"), `...GetPlayerAuraBySpellID(369968)` = race live ("ongoing"). No
-  per-race curation needed after all; those addons' curated tables are apparently for
-  other things (map ID, personal-best currency, widget-set ID for their own HUD), not
-  core race-active detection. Implemented in `strip.lua`: `ReadRaceState()` →
+- **V9.** Race timer / checkpoint (`in_race`, `race_starting`, `race_time`) source —
+  *done 2026-08.* Initial research (inspecting `Percursus` / `SkyridingRaceTracker`'s Lua
+  source) assumed a per-race spell aura, curated per event like those addons' own
+  quest-ID tables. **Corrected empirically:** the user found the real IDs in-game and
+  they're universal across every race, not per-event —
+  `C_UnitAuras.GetPlayerAuraBySpellID(375810)` = countdown ("starting"),
+  `...GetPlayerAuraBySpellID(369968)` = race live ("ongoing"). No per-race curation
+  needed after all. Implemented in `strip.lua`: `ReadRaceState()` →
   `Telemetry.in_race`/`race_starting` (existing spare flag bits, §4 — no strip layout
   change); `ReadRaceTime()` → `Telemetry.race_time`, `GetTime()` latched at `in_race`'s
   rising edge and reset to 0 when it goes false (same technique those addons use, V8).
-  - **`ring_index` / checkpoint progress — not available, closed 2026-08-25.** No addon
-    API exposes which checkpoint the player is on, and the `C_UIWidgetManager`
-    fill-up-frames lead did not pan out. The `ring_index` field remains in the strip
-    layout (always 0) only because removing it would change the wire format and
-    invalidate every recorded episode. **Gate counts come from the human's `review.txt`**
-    — `docs/RACE_CARD.md` asks for the race's gate count precisely because the
-    denominator cannot be recovered from telemetry.
+  - **Gate progress is not machine-measurable. Closed 2026-08-25, re-confirmed
+    2026-08-27, and the answer is definite.** No addon API exposes which checkpoint the
+    player is on, and the `C_UIWidgetManager` fill-up-frames lead did not pan out.
+    **`telem.ring_index` is a placeholder the addon never populates** (`strip.lua`
+    writes a literal 0) — it is not "0 on these flights", it is 0 everywhere, always,
+    and reading it is reading nothing. It keeps its slot in the strip layout only
+    because removing it would change the wire format and invalidate every recorded
+    episode. The `review.txt` template's structured fields (`gates_cleared`,
+    `gates_missed`, `yaw_aggression`, `close_range`, …) are **vestigial** for the same
+    reason: only the free-text note is written and only the free text is used, so their
+    blankness carries no information either. **Gate counts, and whether a flight
+    finished at all, come from the human's free-text `review.txt` and nowhere else** —
+    `docs/RACE_CARD.md` asks for the race's gate count precisely because the denominator
+    cannot be recovered from telemetry, and `race_s` from `score_eval.py` measures the
+    *recording*, not the race.
+
+### Open
+
+- **V10.** *Under what condition does the live recorder emit `seq = -1`?* The sentinel
+  itself is correct and intended (§4) — the open question is the rate. Most flights
+  produce none (all nine gen5 recordings: `n_sentinel_seq: 0`), yet
+  `g3_h4_rearm_wild` produced 9 in 3,759 ticks and
+  `evalrr40_facing_vec256_wild_preserve` 11 in 158. Something intermittent makes the
+  strip undecodable — a partially-composited frame, a capture landing mid-render, or
+  the strip leaving the crop — and nothing distinguishes those hypotheses yet. Not
+  data loss worth chasing on its own (the affected ticks are correctly marked and
+  correctly excluded); worth closing because it is the one condition under which frames
+  become unjoinable to their labels.
+- **V11.** *Why is vakthros detection below baseline?* 60.8% `current` present-rate on
+  the gen5 recordings (50.4% on `g5_vak_opt2`) against 70.6% on wild and 72.1% on
+  river, with the same detection variant and the same floors that produced the
+  **68.4%** baseline — the `clean` section (`run21`–`run31`, 33,960 frames), i.e. the
+  data actually retained after the audit, not the older all-runs 66.1% figure that
+  included 19 discarded episodes. Over all nine gen5 runs detection is 67.2%, so the
+  generation as a whole is **1.2pp below** the data it replaced and vakthros is the
+  reason. Vakthros is 40% of the current training set, so this compounds with
+  everything else measured there (§6 Phase 13). Whether it is course lighting, ring
+  spacing, or a label-distribution gap is unmeasured.
+- **V12.** *Is there any structural record of a flight's outcome?* Today there is none:
+  V9 closed off telemetry, and the review template's structured fields are dead. Every
+  ranking this project makes therefore rests on free-text notes plus command-stream
+  metrics that survive compaction (`yawrev/s`, `|yaw|`, `commit`). The open question is
+  whether the review fields are worth reviving as a discipline, or whether free text
+  should be accepted as the only channel and the tooling simplified to match.
 
 ---
 
@@ -920,4 +1298,11 @@ Phase 9: robustness sweeps, ablations, A→B mode, ground-mount transfer.
   addon (facing), so everything downstream of the strip is already degrees.
 - Never mutate a schema object — construct a new one.
 - Every module that can fail in the loop must degrade, not raise: a failed telemetry
-  decode yields `telem=None`, not an exception.
+  decode yields `telem=None`, not an exception — and the tick that carries it is
+  marked `seq = -1`, which is a sentinel and never a join key (§4).
+- Stages partition every artifact (`data/{labels,models,policy_cache}/<stage>/`) and
+  there is deliberately **no cross-stage fallback**: if a stage has no head trained,
+  the path simply does not exist. A silent fallback is how "which labels was this
+  trained on" became unanswerable once already.
+- A rule or threshold is derived from data and its derivation is recorded, or it is
+  flagged in the source as a judgement. A magic number that is neither is a bug.

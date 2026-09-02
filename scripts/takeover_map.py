@@ -48,6 +48,10 @@ import numpy as np
 DEFAULT_RADIUS = 0.0
 DEFAULT_COURSE_RADIUS = 600.0   # yd; sits in the measured gap (493 / 768)
 
+#: Mean-shift kernel width, yards. Sized to a ring gate rather than fitted; the
+#: own% conclusion is unchanged from 40 to 120 yd (see _mean_shift).
+DEFAULT_BANDWIDTH = 55.0
+
 
 def _union_find(n: int, pairs: list[tuple[int, int]]) -> list[int]:
     parent = list(range(n))
@@ -75,6 +79,36 @@ def _cluster(points: np.ndarray, radius: float) -> list[int]:
     roots = _union_find(len(points), pairs)
     remap: dict[int, int] = {}
     return [remap.setdefault(r, len(remap)) for r in roots]
+
+
+def _mean_shift(points: np.ndarray, bw: float,
+                iters: int = 400, tol: float = 1e-4) -> np.ndarray:
+    """Gaussian mean-shift: every point climbs the density surface to a local
+    maximum. Returns the converged mode per point.
+
+    This replaced single-link as the default on 2026-08-28 because single-link
+    CHAINED along the flight path. Plotted for the first time that day, its
+    largest vakthros cluster was 150 onsets smeared over ~900 yd of the northern
+    arc, centred at (-1949,-2908) - a point in open air inside the loop that no
+    flight ever passed through. The adaptive radius was calibrated at n=152 and
+    falls to 76 yd at n=330 while onset density along the route roughly doubles,
+    so neighbours link transitively into a snake. Mean-shift cannot do that:
+    linkage is to a mode, never through a neighbour.
+
+    Every cluster figure produced before 2026-08-28 (125/152, 100/151, the
+    4-spot table) is a chaining artifact. Use --method singlelink only to
+    reproduce them, never to make a new claim.
+    """
+    P = points.astype(float)
+    X = P.copy()
+    for _ in range(iters):
+        d2 = ((X[:, None, :] - P[None, :, :]) ** 2).sum(-1)
+        w = np.exp(-d2 / (2.0 * bw * bw))
+        Xn = (w @ P) / w.sum(1, keepdims=True)
+        if np.abs(Xn - X).max() < tol:
+            return Xn
+        X = Xn
+    return X
 
 
 def load_episode(ep: Path) -> dict | None:
@@ -121,6 +155,16 @@ def main() -> None:
                          "on dense courses and under-clusters on sparse ones")
     ap.add_argument("--course-radius", type=float, default=DEFAULT_COURSE_RADIUS,
                     help="centroid distance below which two flights are the same course")
+    ap.add_argument("--method", choices=("meanshift", "singlelink"),
+                    default="meanshift",
+                    help="meanshift (default) finds density modes and cannot "
+                         "chain; singlelink is the pre-2026-08-28 behaviour, "
+                         "kept only to reproduce old numbers - see _mean_shift")
+    ap.add_argument("--bandwidth", type=float, default=DEFAULT_BANDWIDTH,
+                    help="mean-shift kernel width in yards. A RESOLUTION knob, "
+                         "not a fitted parameter: on vakthros 40 yd gives 15 "
+                         "clusters, 55 gives 13, 70 gives 12, 120 gives 6, and "
+                         "own%% stays ~0 at every setting")
     ap.add_argument("--min-hits", type=int, default=2,
                     help="only list clusters with at least this many onsets")
     args = ap.parse_args()
@@ -147,8 +191,17 @@ def main() -> None:
         if len(pts) == 0:
             continue
         span0 = np.ptp(pts, axis=0)
-        radius = args.radius or float(np.sqrt(max(span0[0] * span0[1], 1.0) / len(pts)))
-        labels = _cluster(pts, radius)
+        if args.method == "singlelink":
+            radius = args.radius or float(
+                np.sqrt(max(span0[0] * span0[1], 1.0) / len(pts)))
+            labels = _cluster(pts, radius)
+            how = f"single-link radius {radius:.0f} yd"
+        else:
+            # merge modes that converged to the same maximum; they land within
+            # a small fraction of the bandwidth, so this never chains
+            labels = _cluster(_mean_shift(pts, args.bandwidth),
+                              args.bandwidth / 4.0)
+            how = f"mean-shift bandwidth {args.bandwidth:.0f} yd"
 
         members: dict[int, list[str]] = defaultdict(list)
         centres: dict[int, list] = defaultdict(list)
@@ -160,7 +213,7 @@ def main() -> None:
         span = np.ptp(np.concatenate([e["onsets"] for e in group]), axis=0)
         print(f"\n=== course #{course}  ({len(group)} flights, {len(models)} models, "
               f"{len(pts)} takeover onsets, extent {span[0]:.0f}x{span[1]:.0f} yd, "
-              f"radius {radius:.0f} yd)")
+              f"{how})")
         for e in group:
             print(f"      {e['episode']:36s} {e['model']:26s} {len(e['onsets']):3d} onsets")
 

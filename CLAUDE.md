@@ -244,6 +244,237 @@ flying** immediately below it. Everything else — settings, glossaries, caveats
 goes after those two. After the flight, add *Actual results*; never edit the
 predictions to match what happened.
 
+## The main development driver conversation
+
+**One conversation drives this project. Everything else executes.**
+
+That conversation is the **main development driver**: it is where the research
+happens and where every decision about project direction is taken — what the
+next experiment is, which model becomes the baseline, what the numbers mean,
+whether a result is real, what gets retired, what gets built next.
+
+As of 2026-08-27 that is the session recorded at
+`~/.claude/projects/-home-plat-fedora-Projects-git-cloned-diploma-wow/934135c9-beb3-4167-91bb-37c88d6811ff.jsonl`,
+continuing `029405de-226f-4e31-97cc-68f8846b211f.jsonl`. A conversation ends
+when its context fills; the successor inherits the role along with the summary.
+**The role belongs to the thread the user is driving, not to a file** — if you
+are reading this in a session where the user is doing the research with you,
+you are it.
+
+### What other conversations and agents may NOT do
+
+No other conversation, and no subagent, carries a decision about project
+direction. Specifically, they must not:
+
+- choose or change the **baseline model**, the current generation, or which
+  axis is being tested;
+- decide what the **next experiment**, training round, or flight is;
+- **retire** data, models, code or an approach, or declare one superseded;
+- **interpret results** as settling a question — reporting measurements is
+  their job, concluding from them is not;
+- change **scope**, or start work the driver conversation did not ask for;
+- edit `PROJECT.md`'s scope or phase plan on their own initiative.
+
+An agent that finds something decision-shaped **reports it and stops.** Several
+tonight did exactly that and were right to: one refused to compact five
+episodes whose dry run it could not explain, one found the labels-only default
+would destroy 59% of the labels, one found a holdout leak in its own first
+test. Each surfaced the finding and left the call to the driver. That is the
+behaviour to repeat.
+
+### What they are for
+
+Execution, verification, and reporting: implement a specified change, run a
+measurement, audit a tree, write a devlog entry from supplied numbers, prepare
+a commit. Bounded work with a defined deliverable.
+
+**Their reports are claims, not results.** Verify before acting on them — agents
+have reported passing suites while a real path was broken, and briefs handed to
+them have contained wrong numbers that they then caught. Verification runs in
+the driver conversation.
+
+### Why
+
+Project direction taken in scattered conversations is how a project ends up
+with two disagreeing sources of truth, a baseline nobody can name, and a
+training set 40.5% full of data the rules exclude — all of which happened here.
+One thread holds the thesis, the standing constraints and the history of what
+was already tried and rejected. A fresh conversation has the files but not that
+context, and will confidently re-decide something already settled.
+
+## One objective at a time
+
+**The project runs one objective at a time. It does not run two.**
+
+There is one user. Development and demo preparation cannot be driven in
+parallel by one person, and attempting it produces two half-attended tracks
+instead of one finished one.
+
+Order as of 2026-08-27:
+
+1. **Diploma preparation** — current, exclusive. The driver conversation works
+   *complementary to* the handover agent: verifying its claims, holding the
+   research context it lacks, answering its questions, and preparing whatever
+   the showcase itself needs.
+2. **Development** — parked. Do not train, fly, sweep or design experiments
+   while objective 1 is open. Work already finished stays finished; nothing new
+   starts.
+3. **Maintenance** — blocked behind both, as described below.
+
+Do not offer to "just quickly" run something from a parked objective. If a
+development question comes up while preparing the diploma, note it and move on.
+
+## Naming spawned agents
+
+**Every spawned agent gets a distinct, descriptive name of its own.** Never a
+name that could be mistaken for the driver conversation, and never a generic
+one.
+
+This is not cosmetic. On 2026-08-27 the driver session was renamed
+`diploma-main-driver`, and agents spawned from it inherited that name with a
+numeric suffix — so `ListAgents` showed `diploma-main-driver`,
+`diploma-main-driver` and `diploma-main-driver (2)`, of which exactly one was
+the driver and one was the handover agent. Telling them apart required reading
+session refs. That friction compounds with every agent spawned.
+
+Name for the job: `handover-defense-doc`, `compact-eval-episodes`,
+`recorder-inrace-gating`. A reader scanning a list should know what each agent
+is for without opening it. If the spawn mechanism defaults to inheriting the
+parent's name, override it — do not accept the default.
+
+## The handover agent — demo and defense preparation
+
+**Purpose.** One agent, spawned from the driver conversation so it inherits the
+full working tree and context, whose job is to produce a **handover document**
+for the diploma defense: the state of the project, what was decided and why,
+what was achieved, what failed and what that taught. The document is then read
+by the user and by another LLM to build the defense narrative. The agent does
+not build the narrative itself.
+
+**Trigger: the user, explicitly. Never automatic, never inferred.** Not on a
+milestone, not on a finished round, not because a demo seems close. It is
+expected to run perhaps **two or three times in the project's entire life**, at
+finalisation steps only.
+
+**Shape of the run.** Gather first, then wait. The agent surveys the project
+and reports what it found — it does **not** write the handover on the first
+pass. The user then says what the showcase is meant to cover, and only then is
+the document written to that shape. A handover written before knowing what is
+being shown is a summary, which is not what this is for.
+
+### Its sources are evidence, not truth
+
+This is the part that matters most, and it is why this agent needs its own
+rules rather than being a generic "summarise the project" task.
+
+`docs/devlog.md`, the git history, `PROJECT.md` and the flight cards are
+**datasources under suspicion**. They may:
+
+- **overstate** — a result written up while excited about it;
+- **oversimplify** — a clean narrative laid over a messy round;
+- **overcomplicate** — detail that mattered for an afternoon presented as
+  structural;
+- **be wrong** — several entries were written from briefs containing errors
+  that were only caught when an agent re-measured. Some corrections landed;
+  others may not have.
+
+So: **verify against the code and the data before repeating any claim.** A
+number in the devlog is a lead, not a citation. Where a claim cannot be
+re-derived, say that it could not be, rather than passing it through with the
+authority of a document.
+
+Prefer, in order: what the code does now > what the artifacts on disk measure >
+what the documents say happened. Say plainly when those three disagree — that
+disagreement is itself worth reporting.
+
+### What the document must contain
+
+- What the system **is** and what it actually does, current-tense.
+- The decisions that shaped it, **with the evidence that drove each** and the
+  alternatives rejected.
+- Results, with their **limits stated** — sample sizes, confounds, what was
+  never measured.
+- The failures and what they established. A negative result honestly reported
+  is defensible material; a paper over it is not.
+- Nothing dressed up. The user has to defend every sentence in a viva.
+
+## Maintenance rounds — blocked until the current objectives close
+
+A **major retirement pass** over documentation, codebase and model storage is
+planned, and is **deliberately blocked** until both of the following are done:
+
+1. the demo/handover work is complete, and
+2. the current development round is closed — gen5 tested at full data, and
+   gen3 re-tested on the clean dataset.
+
+The reason for the ordering: the retirement should start from the **best and
+fullest ground the project ever stood on**, which is the state at the end of
+the gen5 cycle. Retiring earlier throws away material the handover may need and
+the current round may still use.
+
+Scope when it runs: docs, code, and stored models — keeping what the current
+generation stands on, retiring what it does not, and freeing headroom for what
+comes next.
+
+**After its first run, this becomes standing policy**: a maintenance round
+follows every completed generation cycle, on the same terms — never mid-round,
+always from the finished state.
+
+## Devlog and git are agent work, and they have triggers
+
+Both are **handed to a subagent**, never done on the main thread, and both fire
+on events rather than when someone remembers.
+
+### Devlog — trigger on pivots, decisions, and decision data
+
+`docs/devlog.md` is the record. Address it **continuously**, via an agent, and
+specifically whenever:
+
+- **a pivot happens** — a change of approach, an abandoned direction, a
+  reframing of what the round is testing;
+- **a major decision is taken** — a baseline is chosen, an axis is dropped, a
+  dataset is retired, a threshold is set;
+- **decision data lands** — the statistics a decision was made on. Flight
+  scores, holdout metrics, sweeps, audits, composition tables. The numbers go
+  in *with* the decision they drove, not separately and not later.
+
+The entry is written by an agent, from a brief that carries the real numbers.
+**Give it the numbers and tell it to verify them** — a brief is a claim, not a
+result, and agents have caught real errors in briefs more than once (a wrong
+percentage, a table quoting compaction-distorted values, a whole episode
+omitted from a count). Instruct it to say plainly where the data disagreed.
+
+A devlog entry written days later from memory is worth a fraction of one
+written while the numbers are on screen. That is the whole reason for the
+trigger.
+
+### Git — trigger on a completed implementation round
+
+Committing is an agent's job too, and the trigger is **a round of work that has
+been tested and shown to work** — not a time interval, not "when it feels like
+enough".
+
+The gen5 example is the shape: a change of that size in the codebase is enough
+to call the agent, and the right moment is **after testing confirms it works,
+with the analysis of the trained models as the trigger event**. The models
+being measured is what marks the round finished; that is when the commit
+happens.
+
+Give the agent the same discipline every time:
+
+- **Stage deliberately.** Never `git add -A` or `git add .` — this repo has
+  had 1,600+ untracked files and 20 GB of derived data one careless command
+  away from history. Extend `.gitignore` rather than silently skipping, and
+  read `git diff --cached --stat` before proposing anything.
+- **Do not push without the user's authorisation**, and do not commit without
+  it either unless they have said to. Stage, write the message to a file, and
+  report — the user reviews, then approves commit and push separately.
+- **Verify the suite before committing** and report the measured count. Never
+  commit a tree whose tests were not run.
+- **Never add a `Co-Authored-By: Claude` trailer** — see the top-level rule.
+- The commit message says what actually changed and, after a gap, says plainly
+  that maintenance lapsed rather than inventing a history that never existed.
+
 ## Subagents, and what the main conversation is for
 
 Subagents exist so that implementation work happens **off** the main thread.

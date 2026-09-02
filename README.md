@@ -127,6 +127,12 @@ write-ups, `ideas.md` is a 2026-08 parking lot (untouched), and anything named
 - **The offline metric cannot rank them.** All three land within 0.26% on
   holdout RMSE, and the one time this ordering was acted on it ranked backwards
   live. Rounds are settled by flying.
-- **Known open**: vakthros detection is below baseline (60.8% current);
-  `seq = -1` is still emitted by the recorder under some condition; no
-  `review.txt` exists for the nine gen5 recordings.
+- **Known open**: vakthros detection is below baseline (60.8% current); no
+  `review.txt` exists for the nine gen5 recordings; and flight outcome is not
+  recorded structurally anywhere (`ring_index` is a placeholder the addon
+  writes as 0, and the review template's structured fields are vestigial —
+  only the free-text note is written and used).
+- **Not** an open issue: `seq = -1` is a deliberate, documented sentinel for a
+  failed telemetry decode (PROJECT.md §4), not corruption. Recordings
+  containing it are sound. It is never a join key — several ticks share the
+  value — so joins must exclude it rather than guess.

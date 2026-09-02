@@ -1,0 +1,10 @@
+{
+  "_comment": "Where project artifacts live. The single place that knows. Agents and skills resolve through this file so a documentation reorganisation is one edit here, not a hunt through agent definitions. If a key is missing or its target does not exist, the consumer must STOP and ask -- never guess a path, never silently fall back.",
+  "devlog": "docs/devlog.md",
+  "project": "PROJECT.md",
+  "flight_card_format": "docs/FLIGHT_CARD_FORMAT.md",
+  "flight_card_dir": "docs",
+  "metrics": "docs/METRICS.md",
+  "stages": "data/stages.json",
+  "ledger": ".claude/round-ledger.md"
+}

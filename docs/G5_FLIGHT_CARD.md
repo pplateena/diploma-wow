@@ -57,7 +57,16 @@ The higher figure was wild+river only (15,391 of 25,583 frames). Per course:
 | **vakthros** | **10,192** | **60.8%** | **23.3%** |
 
 Against the old clean-demo baseline of 66.1%, the honest reading is **67.2% ≈
-parity, not an improvement**. And **vakthros is BELOW the baseline** — with
+parity, not an improvement**.
+
+**Second correction, 2026-08-27 (post-flight): even parity was too generous.**
+The 66.1% figure was measured over ALL human runs (`run1`–`run31`). The data
+actually *retained* after the audit is the `clean` section, `run21`–`run31`,
+which re-derives from disk to **68.4% current**. Against the baseline that
+matters — the data still in the training set — gen5 is **1.2pp WORSE**, not
+better and not at parity. Every earlier claim in this file that the fresh
+recordings "read better than the data the detector was tuned on" is
+unsupported. And **vakthros is BELOW the baseline** — with
 `g5_vak_opt2` at 50.4% — while supplying 40% of the frames and 4,387 of the
 11,023 training chunks. So "blackouts should be shorter" is unsupported, and
 on vakthros the opposite is more likely.

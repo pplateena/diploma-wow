@@ -76,6 +76,7 @@ predictions; everything after that is reference.
 
 ## Existing cards
 
+- `docs/defense/mkr2/SHOWCASE_EVAL_CARD.md` — DEMO 2 footage flights (current)
 - `docs/G5_FLIGHT_CARD.md` — the gen5 models on the rebuilt dataset (current)
 - `docs/G4_TEST_CARD.md` — g4 + the rewritten speed rule (current)
 - `docs/RERUN_CARD.md` — the 2026-08-27 rerun round after the SLOW re-arm fix

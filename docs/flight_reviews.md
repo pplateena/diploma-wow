@@ -1179,3 +1179,157 @@ opposite_steering :
 unattended_finish : 
 notes             : better than other gen5, worse than gen3, pretty sure recovery can't happen here
 ```
+
+## eval_show_g3pass_vak  (2026-08-27 22:19:38)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : 
+```
+
+## eval_show_g5g3c_vak2  (2026-08-27 22:30:09)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : candidate
+```
+
+## eval_show_g5big_vak2  (2026-08-27 22:33:32)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : candidate 2
+```
+
+## eval_show_g5big_vak3  (2026-08-27 22:45:56)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : dnf
+```
+
+## eval_show_g5big_vak4  (2026-08-27 22:47:45)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : actually best self recovering model ever
+```
+
+## eval_show_g5big_vak5  (2026-08-27 22:48:36)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : dnf all times but super good recoveries on start
+```
+
+## eval_show_g5big_vak6  (2026-08-27 22:50:43)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : its insanely good in recoveries, which make it put itself in very ankward unseen previously trajectories, dnf
+```
+
+## eval_show_g5big_wild  (2026-08-27 22:55:17)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : bad, hesitant to recover, not good on performance and fixation, dnf
+```
+
+## eval_show_g5c_wild  (2026-08-27 22:57:46)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : dnf
+```
+
+## eval_show_g5c_wild3  (2026-08-27 22:59:07)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : bad
+```
+
+## eval_show_g3_pass_split_wild  (2026-08-27 23:01:22)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : best in current session recorded with obs as well
+```

@@ -85,6 +85,19 @@ _DEFAULT_SPEED = 1.0
 _FADE_S = 0.2
 _POLL_MS = 100
 
+#: Playback prefetch (2026-08-27, "predictions lag the frame during
+#: autoplay"). Async results used to reach the canvas only on the `_POLL_MS`
+#: tick, so the overlay refreshed at 10 Hz against a 30 Hz image and every
+#: drawn detection was ~5 frames old REGARDLESS of detector speed. Playback
+#: now drains the queue on its own tick (`_play_tick`) and asks each
+#: detector for a frame *ahead* of the one on screen, sized by its own
+#: measured cost, so the result is already cached when playback arrives and
+#: the overlay belongs to the frame under it.
+_MAX_LEAD_FRAMES = 30
+#: EMA weight on the newest detection time - fast enough to react to a
+#: detector swap, slow enough not to chase one stalled frame.
+_LATENCY_ALPHA = 0.3
+
 _ABILITY_STYLE = {
     "surge": ("#f2c94c", "#4a3d14"),
     "whirl": ("#ff8c1a", "#4a2d10"),
@@ -186,6 +199,14 @@ class TimelineScreen:
         self._perception_cache: dict[tuple[int, int], object] = {}
         self._detect_in_flight = False
         self._latest_wanted_idx: int | None = None
+        #: newest same-epoch perception, whatever frame it was computed
+        #: for - what `_draw_pred` falls back to when the detector cannot
+        #: keep up with playback and the displayed frame has no result.
+        self._latest_perception: tuple[int, object] | None = None
+        #: EMA of `Detector.detect` wall time, in ms; written from the
+        #: worker thread (a lone float assignment), read on the UI thread
+        #: to size the playback prefetch.
+        self._detect_ms: float | None = None
         self._q: queue.Queue = queue.Queue()
 
         # T2 comparison pipelines - each pipeline id is permanent for its
@@ -218,7 +239,11 @@ class TimelineScreen:
         self._rich_cache: dict[tuple[int, int], object] = {}
         self._rich_in_flight: set[int] = set()
         self._rich_wanted: dict[int, int] = {}
-        self._rich_shown: dict[int, object] = {}
+        #: newest result per pipeline, whatever frame it came from - the
+        #: playback fallback, mirroring `_latest_perception`. What actually
+        #: gets drawn is `_rich_display_result`, which prefers the result
+        #: computed for the frame on screen.
+        self._rich_latest: dict[int, object] = {}
         self._rich_stat_labels: dict[int, tk.Label] = {}
 
         self._load_gt()
@@ -624,6 +649,56 @@ class TimelineScreen:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    # -- playback prefetch ----------------------------------------------------
+    #
+    # Async detector work is requested one frame at a time, at most one job
+    # in flight per detector/pipeline, and the newest wanted frame wins. That
+    # keeps scrubbing responsive, but on its own it can only ever show a
+    # result computed for a frame that is already gone. The two helpers below
+    # aim the request at a frame *ahead* of the display while playing, by
+    # however many frames that detector's own measured cost covers, so the
+    # result lands in `_perception_cache` before playback reaches it.
+
+    def _frame_delay_ms(self) -> float:
+        """Wall time one playback frame is meant to occupy, speed included."""
+        return self._base_delay_ms / max(0.05, float(self.speed_mult.get()))
+
+    def _lead_frames(self, ms: float | None) -> int:
+        """How far ahead to run something that costs `ms` per frame.
+
+        Zero while paused or scrubbing - there is no "ahead" then, and the
+        frame on screen is the only one worth computing. `+ 1` covers the
+        drain/redraw the result still has to go through after it finishes.
+        """
+        if not self.playing or not ms:
+            return 0
+        delay = self._frame_delay_ms()
+        if delay <= 0:
+            return 0
+        return max(1, min(_MAX_LEAD_FRAMES, int(ms / delay) + 1))
+
+    def _lead_target(self, idx: int, ms: float | None) -> int:
+        """`idx` advanced by `_lead_frames`, in whatever units playback
+        actually steps in - raw frames normally, positions in
+        `_labeled_idxs` in review mode, where `_play_tick` skips
+        everything unlabeled and a raw +N would prefetch frames playback
+        never visits."""
+        lead = self._lead_frames(ms)
+        if lead == 0:
+            return idx
+        if self._review_only:
+            if not self._labeled_idxs:
+                return idx
+            pos = self._labeled_pos.get(idx, 0)
+            return self._labeled_idxs[min(len(self._labeled_idxs) - 1, pos + lead)]
+        return max(0, min(self.n - 1, idx + lead))
+
+    def _note_detect_ms(self, ms: float) -> None:
+        """Called from the detection worker thread - one float assignment,
+        no lock needed, and a stale read only mis-sizes the next prefetch."""
+        prev = self._detect_ms
+        self._detect_ms = ms if prev is None else prev + _LATENCY_ALPHA * (ms - prev)
+
     def _request_detection(self, idx: int) -> None:
         """Called on every `_render()`, including every frame during
         playback (space) - not debounced against a pause, since a pause
@@ -632,23 +707,41 @@ class TimelineScreen:
         (playback re-renders faster than the debounce window, so it kept
         getting cancelled and rescheduled forever). Instead: at most one
         detection in flight at a time: if none is running, launch one for
-        `idx` now; if one's already running, just remember `idx` as the
-        latest wanted frame - when the in-flight job finishes, `_poll()`
-        re-requests whatever's newest at that point. This self-throttles to
-        whatever the detector can actually keep up with (every frame for a
-        fast one, only the latest frame for a slow one) without an
-        arbitrary timeout to tune."""
+        the wanted frame now; if one's already running, just remember the
+        wanted frame - when the in-flight job finishes, `_poll()` chases
+        whatever's newest at that point. This self-throttles to whatever
+        the detector can actually keep up with (every frame for a fast
+        one, only the latest frame for a slow one) without an arbitrary
+        timeout to tune.
+
+        The wanted frame is `idx` while paused and `idx + lead` while
+        playing (see `_lead_target`); the canvas is redrawn from the cache
+        every time, so what is on screen is the detection for the frame on
+        screen whenever the prefetch landed one."""
         if self._detector is None:
             self.canvas.set_pred(None)
             return
-        key = (self._detector_epoch, idx)
-        if key in self._perception_cache:
-            self._apply_perception(key, self._perception_cache[key])
+        self._draw_pred()
+        want = self._lead_target(idx, self._detect_ms)
+        if (self._detector_epoch, want) in self._perception_cache:
             return
-        self._latest_wanted_idx = idx
+        self._latest_wanted_idx = want
         if self._detect_in_flight:
             return
-        self._launch_detection(idx)
+        self._launch_detection(want)
+
+    def _chase_detection(self) -> None:
+        """Start the newest wanted frame once the in-flight job has landed.
+
+        Deliberately not `_request_detection`, which would apply the
+        playback lead a second time to an index that already carries it.
+        """
+        want = self._latest_wanted_idx
+        if want is None or self._detect_in_flight or self._detector is None:
+            return
+        if (self._detector_epoch, want) in self._perception_cache:
+            return
+        self._launch_detection(want)
 
     def _launch_detection(self, idx: int) -> None:
         self._detect_in_flight = True
@@ -658,36 +751,47 @@ class TimelineScreen:
         image = self.frames[idx]
 
         def worker() -> None:
+            t0 = perf_counter()
             try:
                 perception = detector.detect(
                     Frame(seq=tick.seq, t_capture=tick.t_tick, image=image, telem=tick.telem))
             except Exception as exc:  # noqa: BLE001 - surfaced to the UI thread
                 self._q.put(("detect_error", key, str(exc)))
                 return
+            self._note_detect_ms((perf_counter() - t0) * 1000.0)
             self._q.put(("detect_done", key, perception))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _apply_perception(self, key: tuple[int, int], perception) -> None:
-        """Shows `perception` as long as it's from the *current detector*
-        (`key[0] == self._detector_epoch`) - deliberately does NOT also
-        require `key[1] == self.idx` (exact frame match). During
-        continuous playback the displayed frame has essentially always
-        moved on by the time a detection finishes (confirmed live: real
-        DINOv2 detections completed for 44 distinct frames over one 5s
-        playback burst, but the exact-frame check discarded every single
-        one, so the overlay never updated at all - the actual bug behind
-        "doesn't seem like it started to work live", 2026-08-17). A
-        same-epoch prediction lagging the display by a frame or two during
-        smooth playback is still the right thing to show - that lag *is*
-        what "live" looks like for a detector slower than the frame rate.
-        The window where this shows a position from a genuinely distant
-        frame (e.g. a large slider jump landing while an old detection is
-        still in flight) is bounded by however long that detection takes
-        to finish, then immediately corrected by the next result."""
+        """Caches the result and redraws. Results from a since-replaced
+        detector (`key[0] != self._detector_epoch`) are never shown."""
         self._perception_cache[key] = perception
         if key[0] != self._detector_epoch:
-            return  # from a since-replaced detector - never show this
+            return
+        self._latest_perception = (key[0], perception)
+        self._draw_pred()
+
+    def _draw_pred(self) -> None:
+        """Draws the detection for the frame that is actually on screen.
+
+        The exact-frame result is preferred and, with the playback
+        prefetch above, is normally there. The fallback - the newest
+        same-epoch result, from whatever frame - is what the old code did
+        unconditionally, and it exists for the case that fix cannot cover:
+        a detector slower than the frame interval genuinely has no result
+        for most frames, and showing a slightly-off position beats showing
+        nothing (that blank overlay was the 2026-08-17 bug: an exact-frame
+        check with no prefetch discarded all 44 detections of a 5 s
+        playback burst). It also covers the moment after a slider jump,
+        until the next result lands.
+        """
+        perception = self._perception_cache.get((self._detector_epoch, self.idx))
+        if perception is None:
+            latest = self._latest_perception
+            if latest is None or latest[0] != self._detector_epoch:
+                return
+            perception = latest[1]
         if perception.target_uv is not None:
             self.canvas.set_pred(perception.target_uv, perception.target_scale)
         else:
@@ -1058,8 +1162,14 @@ class TimelineScreen:
                     pipeline.perceiver.params = replace(
                         pipeline.perceiver.params, **{field: value})
                     boxes = pipeline.reselect()
+                    # the knob moved the decision rule, so every cached
+                    # result for this pipeline was selected under the old
+                    # one - keeping them would show stale choices the
+                    # moment the frame is revisited
+                    self._rich_cache = {k: v for k, v in self._rich_cache.items()
+                                        if k[0] != pipeline.id}
                     if boxes or pipeline.last_observation is not None:
-                        self._rich_shown[pipeline.id] = boxes
+                        self._rich_latest[pipeline.id] = boxes
                     self._redraw_rich_detections()
 
                 var.trace_add("write", _on)
@@ -1142,7 +1252,7 @@ class TimelineScreen:
     def _remove_rich(self, rich_id: int, row: tk.Frame) -> None:
         self._rich_pipelines = [p for p in self._rich_pipelines if p.id != rich_id]
         self._rich_cache = {k: v for k, v in self._rich_cache.items() if k[0] != rich_id}
-        self._rich_shown.pop(rich_id, None)
+        self._rich_latest.pop(rich_id, None)
         self._rich_wanted.pop(rich_id, None)
         self._rich_in_flight.discard(rich_id)
         self._rich_rows.pop(rich_id, None)
@@ -1153,17 +1263,22 @@ class TimelineScreen:
     def _request_rich_all(self, idx: int) -> None:
         for pipeline in self._rich_pipelines:
             self._request_rich(pipeline, idx)
+        if self._rich_pipelines:
+            self._redraw_rich_detections()
 
     def _request_rich(self, pipeline, idx: int) -> None:
-        """Mirrors `_request_comparison` exactly - see its docstring."""
-        key = (pipeline.id, idx)
-        if key in self._rich_cache:
-            self._apply_rich(pipeline.id, self._rich_cache[key])
+        """Mirrors `_request_detection`, per pipeline: one job in flight
+        each, prefetched by that pipeline's own measured cost while
+        playing. Does NOT redraw - the caller does, once, after asking
+        every pipeline (a redraw per pipeline per frame is the same
+        picture drawn N times over during playback)."""
+        want = self._lead_target(idx, getattr(pipeline, "last_ms", None))
+        if (pipeline.id, want) in self._rich_cache:
             return
-        self._rich_wanted[pipeline.id] = idx
+        self._rich_wanted[pipeline.id] = want
         if pipeline.id in self._rich_in_flight:
             return
-        self._launch_rich(pipeline, idx)
+        self._launch_rich(pipeline, want)
 
     def _launch_rich(self, pipeline, idx: int) -> None:
         self._rich_in_flight.add(pipeline.id)
@@ -1181,8 +1296,18 @@ class TimelineScreen:
         threading.Thread(target=worker, daemon=True).start()
 
     def _apply_rich(self, rich_id: int, result) -> None:
-        self._rich_shown[rich_id] = result
+        self._rich_latest[rich_id] = result
         self._redraw_rich_detections()
+
+    def _rich_display_result(self, pipeline):
+        """What to draw for the frame on screen: this pipeline's result
+        for that exact frame when the prefetch produced one, else its
+        newest result from any frame. Same rule as `_draw_pred`, and the
+        fallback is there for the same reason."""
+        key = (pipeline.id, self.idx)
+        if key in self._rich_cache:
+            return self._rich_cache[key]
+        return self._rich_latest.get(pipeline.id)
 
     def _rich_stats(self, pipeline, shown) -> str:
         """Per-showcase readout: inference cost, and agreement with the
@@ -1211,7 +1336,7 @@ class TimelineScreen:
     def _redraw_rich_detections(self) -> None:
         entries = []
         for pipeline in self._rich_pipelines:
-            result = self._rich_shown.get(pipeline.id)
+            result = self._rich_display_result(pipeline)
             if result is None:
                 continue
             if pipeline.mode == "boxes":
@@ -1427,7 +1552,7 @@ class TimelineScreen:
         self._cmp_cache.clear()
         self._cmp_shown.clear()
         self._rich_cache.clear()
-        self._rich_shown.clear()
+        self._rich_latest.clear()
         self._avg_fps = self._compute_avg_fps()
         self._base_delay_ms = 1000.0 / self._avg_fps
         self.timeline_bar.set_episode(self.n)
@@ -1435,6 +1560,20 @@ class TimelineScreen:
         self._render(self.idx)
 
     def _poll(self) -> None:
+        self._drain_queue()
+        self._poll_job = self._root.after(_POLL_MS, self._poll)
+
+    def _drain_queue(self) -> None:
+        """Hand every finished background job to the UI.
+
+        Split out of `_poll` (2026-08-27) so `_play_tick` can call it on
+        the playback tick instead of waiting for the next `_POLL_MS` one.
+        On the 100 ms timer alone, a detection finishing at t+20 ms sat in
+        the queue until t+100 and the *next* detection was not launched
+        until then either - so the overlay refreshed at 10 Hz against a
+        30 Hz image no matter how fast the detector was, which is most of
+        why predictions visibly trailed the frame during autoplay.
+        """
         try:
             while True:
                 item = self._q.get_nowait()
@@ -1450,12 +1589,10 @@ class TimelineScreen:
                 elif kind == "detect_done":
                     self._detect_in_flight = False
                     self._apply_perception(item[1], item[2])
-                    if self._latest_wanted_idx is not None:
-                        self._request_detection(self._latest_wanted_idx)
+                    self._chase_detection()
                 elif kind == "detect_error":
                     self._detect_in_flight = False
-                    if self._latest_wanted_idx is not None:
-                        self._request_detection(self._latest_wanted_idx)
+                    self._chase_detection()
                 elif kind == "comparison_ready":
                     cmp_id, pipeline = item[1], item[2]
                     self._comparisons.append(pipeline)
@@ -1503,6 +1640,7 @@ class TimelineScreen:
                     self._add_rich_row(pipeline)
                     self._rich_status.configure(text=f"added {pipeline.name}", fg=_ACCENT)
                     self._request_rich(pipeline, self.idx)
+                    self._redraw_rich_detections()
                 elif kind == "rich_build_error":
                     _rich_id, name, msg = item[1], item[2], item[3]
                     self._rich_status.configure(text=f"{name}: {msg}", fg=_FAIL)
@@ -1530,7 +1668,6 @@ class TimelineScreen:
                             self._launch_rich(pipeline, wanted)
         except queue.Empty:
             pass
-        self._poll_job = self._root.after(_POLL_MS, self._poll)
 
     # -- playback / navigation -----------------------------------------------
 
@@ -1572,10 +1709,25 @@ class TimelineScreen:
         self.play_btn.configure(text="Pause [space]" if self.playing else "Play [space]")
         if self.playing:
             self._play_tick()
+        else:
+            # the lead is zero while paused, so this asks for the frame the
+            # user actually stopped on - without it, pausing on a frame the
+            # prefetch never covered would leave the fallback overlay (a
+            # neighbouring frame's detection) sitting there for good, since
+            # nothing re-renders again until the next navigation.
+            self._request_detection(self.idx)
+            self._request_rich_all(self.idx)
 
     def _play_tick(self) -> None:
         if not self.playing:
             return
+        # before advancing, not after: results that finished during the
+        # last frame interval get cached and redrawn against the frame
+        # about to be shown, and the next prefetch is launched now rather
+        # than up to _POLL_MS later
+        self._drain_queue()
+        if not self.playing:
+            return          # a drained message (e.g. a reload) stopped playback
         if self._review_only:
             pos = self._labeled_pos.get(self.idx, -1)
             if pos < 0 or pos >= len(self._labeled_idxs) - 1:

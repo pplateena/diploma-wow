@@ -24,6 +24,7 @@ data/observations/
 data/observations_gen5/
 data/detections/
 data/detections_gen5/
+data/detections_arm2/
 
 # Per-machine UI state, not project configuration.
 data/label_view_prefs.json
@@ -36,3 +37,7 @@ data/live_control_prefs.json
 
 # Scratch screenshots pasted at the repo root during debugging.
 /img*.png
+
+# The round ledger is a live append-only index, rewritten on every agent
+# run. It is a disposable lead-index, not history.
+.claude/round-ledger.md

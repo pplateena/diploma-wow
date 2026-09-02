@@ -11054,6 +11054,42 @@ the detector was tuned on" is true of two courses and false of the third, and
 the third is the one contributing the most frames. Any blackout prediction
 made from 71.4% is a wild/river prediction.
 
+#### Correction (2026-08-27, post-flight): the baseline above is the wrong set, and gen5 is WORSE, not "barely above"
+
+The paragraph above is **not edited** — the rule is that the log records what
+was claimed as well as what is true. But the comparison it makes is wrong on
+the baseline side, and the conclusion flips.
+
+**66.1% was measured over ALL human runs, `run1`–`run31`.** That set no longer
+exists as a training input: the audit retained only the `clean` section,
+`run21`–`run31`. Comparing gen5 against a baseline that includes 19 episodes
+the project *threw away* measures nothing anyone can act on. Re-derived from
+`data/detections/hybrid/density_lb050_p098_pk050_cur020_nex040/`, same variant,
+same `cur020/nex040` floors:
+
+    set                                    eps   frames   current    next
+    all human runs (run1-run31, no run14)   30    83732     66.7%   21.5%   <- what 66.1% was
+    RETAINED clean (run21-run31)            11    33960     68.4%   21.4%   <- the baseline that matters
+    gen5, all nine (data/detections_gen5)    9    25583     67.2%   27.8%
+
+(The original 66.1% re-derives to **66.7%**; the 0.6pp gap is unexplained and
+the old number is not reproducible from what is on disk. It does not change
+anything below — both figures are for a set that is no longer the baseline.)
+
+**Against the data actually still in the training set, gen5 is 1.2pp WORSE on
+current-ring detection** — 67.2% against 68.4% — not better and not at parity.
+So the framing above ("barely above", and "the fresh recordings read better
+than the data the detector was tuned on" being *true of two courses*) is
+**unsupported**: wild (70.6%) and river (72.1%) clear the retained baseline by
+2–4pp, vakthros (60.8%, and 50.4% on `g5_vak_opt2`) misses it by 7.6pp, and
+the weighted result is a net regression because vakthros carries 40% of the
+frames. Any claim that gen5 footage is *sharper to the detector* should be
+struck; the honest one is that it is **cleaner in provenance and slightly
+harder to see**.
+
+The one real gain is `next`: **27.8% against 21.4%**, +6.4pp, and that holds
+against either baseline. It is the second ring that improved, not the first.
+
 `n_sentinel_seq: 0` on all nine — the `seq = -1` emission that has been a
 standing item since the audit **did not recur in this generation**. It is not
 fixed at the source; it simply did not fire.
@@ -11282,8 +11318,22 @@ warning `score_eval.py` prints names only `slow%`, `medspd` and losses, and it
 should name `race_s` too.
 
 **Whether any of the other four finished is not recorded anywhere.**
-`telem.ring_index` is 0 in every tick of all seven episodes here, as it was in
-all eight on 2026-08-26, and `gates_cleared` is blank in all six reviews. So
+Not because a signal came back empty — because there is no signal. Two of the
+three places one might look are dead by construction, and citing their zeroes
+as if they were measurements (as an earlier draft of this entry did) dresses an
+absence up as evidence:
+
+- **`telem.ring_index` is a placeholder the addon never populates.** It holds a
+  slot in the strip layout and always decodes 0. It is not "0 on these
+  flights"; it is 0 everywhere, always, and reading it is reading nothing.
+  Already stated in the 2026-08-26 entry and PROJECT.md §7 V9 — restated here
+  only because it was briefly mistaken for a finding.
+- **The review template's structured fields are vestigial.** `gates_cleared`,
+  `gates_missed`, `yaw_aggression`, `close_range` and the rest are half-dead:
+  **only the free-text note is written and only the free text is used.** Their
+  blankness across all six reviews carries no information either.
+
+So
 `g5_optonly_wild`'s 64.7 s — 40 s under the 105 s wild baseline, with zero
 flight losses and 17.9% of the stick in the operator's hands — is exactly the
 shape of the row the 01:00 entry warns about, and nothing on disk can say
@@ -11468,3 +11518,740 @@ Suite **1057 → 1070 passing**, 48 s, re-run here rather than taken on trust.
   has now come and gone without it.
 - `race_s` belongs in `score_eval.py`'s compaction warning. It is currently
   omitted, and it is the column most distorted.
+
+---
+
+## 2026-08-27 — the showcase flights: recovery is real, and it does not finish a course
+
+Nine flights on **vakthros** between 22:19 and 22:50, plus a tenth on wild at
+22:55 that arrived while this entry was being written and is recorded at the
+end. **These were footage flights for DEMO 2, not a designed experiment** —
+`docs/SHOWCASE_EVAL_CARD.md` says so in its first line ("Optimised for how it
+looks"), the operator marked two of them "candidate" and "candidate 2", and
+six of the nine are repeat takes of one model. Nine flights of `g5_bigdata`
+and `g5_gen3clean` is a shoot, not a round. It produced a result anyway.
+
+**It is the first time any g3/g4/g5 policy has flown vakthros.** Verified from
+telemetry rather than from names: every prior g3/g4/g5 flight starts inside
+wild at roughly (+910…+1555, +650…+1080); all nine of these start at
+(-2253…-2266, -2719…-2724). Only the gen2 and v1/v2 generations had ever been
+flown there. Every course-level comparison below therefore crosses a
+model-generation boundary or a course boundary, never neither.
+
+**Both flown models were trained for the parked arm-2 objective** — new cleans
++ old cleans + takeover, `docs/ARM2_PLAN.md` — and were flown here
+opportunistically because footage was being shot and they had never been in
+the air. The result arrived sideways; that is how it should be written down.
+
+### The nine flights
+
+None of these episodes is compacted, so every column is sound — including
+`race_s` and the loss counts, which are the two that compaction destroys.
+
+    episode                  race_s  tko%  yawrev/s  |yaw|  commit  slow%  medspd  loss P/H
+    eval_show_g3pass_vak      121.5  15.6    0.79    18.41   23.3   36.9   44.6    3/2
+    eval_show_g5g3c_vak       119.6   5.8    0.95    28.17   29.6   12.4   51.6    2/1
+    eval_show_g5g3c_vak2      131.8  10.0    0.90    22.62   25.3   20.1   47.7    0/0
+    eval_show_g5big_vak       106.2   9.6    0.72    20.12   28.1   18.1   52.8    8/0
+    eval_show_g5big_vak2      141.6   8.9    0.69    24.29   35.3   31.6   44.9   12/1
+    eval_show_g5big_vak3       60.5  11.9    1.06    22.76   21.5   16.5   47.9    2/0
+    eval_show_g5big_vak4       79.6   6.5    0.95    30.70   32.2   28.6   45.2    8/0
+    eval_show_g5big_vak5       25.6   3.4    1.56    39.14   25.1   44.1   42.5    1/0
+    eval_show_g5big_vak6       78.1   9.3    0.93    19.59   21.0   34.5   46.5    5/0
+
+Re-measured with `score_eval.py` for this entry; the table matches the brief it
+was written from to the last digit.
+
+`g5_bigdata`, 6 flights: takeover mean **8.27%** (3.4–11.9), commit mean 27.2,
+**36 policy-attributed losses, mean 6.0 per flight**.
+`g5_gen3clean`, 2 flights: takeover mean **7.90%**, commit mean 27.5, **2**
+policy losses.
+
+### The operator's notes are the finding
+
+Verbatim from `review.txt`, and they are the evidence this entry rests on:
+
+- `eval_show_g5big_vak4`: *"actually best self recovering model ever"*
+- `eval_show_g5big_vak6`: *"its insanely good in recoveries, which make it put
+  itself in very ankward unseen previously trajectories, dnf"*
+- `eval_show_g5big_vak5`: *"dnf all times but super good recoveries on start"*
+- `eval_show_g5big_vak3`: *"dnf"*
+- `eval_show_g5g3c_vak2`: *"candidate"* · `eval_show_g5big_vak2`: *"candidate 2"*
+
+**Two of the nine have no review at all** — `eval_show_g5big_vak` and
+`eval_show_g5g3c_vak` have no `review.txt` and no entry in
+`docs/flight_reviews.md` — and `eval_show_g3pass_vak`'s review exists with an
+**empty** free-text note. So the primary evidence covers six of nine flights,
+and the baseline flight is one of the three it does not cover. The structured
+review fields (`gates_cleared`, `yaw_aggression`, …) are blank on all of them,
+as they have been on every review; they remain vestigial.
+
+### Low takeover and high losses are the same fact
+
+The two columns look contradictory — the operator's hands were on the stick
+less than on almost anything ever flown on this course, while the aircraft hit
+the ground more often than on anything ever flown anywhere — and the operator's
+notes say why. **The losses are not crashes that end a run. They are falls the
+model climbs out of by itself.** Takeover is low *because* the losses are high:
+there was nothing for the human to fix.
+
+`eval_show_g5big_vak5` is the sharpest single row in the project's history:
+**3.4% takeover — the lowest ever recorded on vakthros**, across the 34
+episodes on disk that carry a policy log for that course — on a run the
+operator describes as *"dnf all times"*. Seven of the ten lowest-takeover
+vakthros flights on record were flown tonight.
+
+**And the failure mode is the recovery capability itself.** `vak6`'s note is
+the mechanism in one sentence: recovering brilliantly puts the aircraft into
+trajectories no demonstration ever covered, and from there it cannot complete a
+course. Recovery without route knowledge manufactures its own
+off-distribution states.
+
+#### The loss comparison in the brief is wrong, and the honest version is smaller
+
+The brief for this entry claimed "a prior project maximum of **5** losses in
+any single flight". Re-measured over all **102** prior policy flights on disk:
+
+    max policy-attributed losses, any prior flight    6   g2_pass_glide2_river  (compacted)
+    max total losses (P+H), any prior flight         10   g2_pass_glide2_river, eval_r60_riverrapids
+    max policy losses, any UNCOMPACTED prior flight   2   g5f_pass_wild
+
+The 5 appears to be an old reading of the single-`loss` column from the
+2026-08-26 03:20 entry (`ev4_minnone_vakthros`, which scores 2/3 = 5 today).
+
+**And the comparison set is nearly worthless for this column.** 96 of the 102
+prior flights are compacted, and `loss_policy`/`loss_human` are both in
+`score_eval.py`'s `TELEMETRY_KEYS`. Compaction keeps the *takeover* runs plus
+padding — which is precisely the complement of where a policy-attributed loss
+can occur, since `loss_policy` requires that the human had *not* held the stick
+for `ATTRIB_S` before the transition. **Every compacted flight's policy-loss
+count is a floor**, and a low one.
+
+So the defensible statements are: `eval_show_g5big_vak2`'s **12** policy losses
+is double the highest number ever printed for any flight (6), and six times the
+highest on any episode where the number is trustworthy (2). The 36-across-six
+figure is real; "against a prior maximum of 5" is not, and the prior maxima are
+not measured on comparable ground.
+
+### It closes the `clean-bad` experiment from the other side — but not as cleanly as expected
+
+The entry above established the two poles of the dataset question: the
+`clean-bad` runs' `VISIBLE` frames destroy commitment (`g5_pass`, commit 22.2),
+and deleting them destroys recovery (`g5_optonly`, commit 33.2 and takeover
+17.9%). `g5_bigdata` was expected to be the far end of the recovery axis.
+
+Composition, verified from the checkpoint's own `train_composition`:
+
+    g5_bigdata      45,149 train chunks          g5_gen3clean    30,583
+      clean          16,833  (37.3%)  11 eps       clean          13,290  (43.5%)  11 eps
+      clean-optimal   5,627  (12.5%)   6 eps       dagger          2,176   (7.1%)   6 eps
+      clean-bad       5,396  (12.0%)   3 eps       eval           14,624  (47.8%)  60 eps
+      dagger          2,176   (4.8%)   6 eps       takeover          493   (1.6%)   1 ep
+      eval           14,624  (32.4%)  60 eps
+      takeover          493   (1.1%)   1 ep
+
+Both figures match the brief. But the simplest reading of the mechanism does
+not survive the table:
+
+- **`g5_gen3clean` carries a *larger* share of corrective data than
+  `g5_bigdata`** — `dagger`+`eval`+`takeover` is 17,293 chunks, **56.5%** of its
+  training set against **38.3%** of `g5_bigdata`'s — and it is the *same*
+  17,293 chunks, identical episode for episode. It produced 2 policy losses in
+  2 flights against `g5_bigdata`'s 36 in 6.
+- So "more takeover corpus ⇒ more self-recovery ⇒ more losses" is not what
+  separates these two models. What separates them is the **11,023 gen5 chunks**
+  `g5_bigdata` has and `g5_gen3clean` does not: `clean-optimal` + `clean-bad`,
+  recorded on these three courses, **including 4,387 chunks of vakthros itself**
+  and the 5,396 `clean-bad` chunks the entry above blames for lost commitment.
+- Which also means `g5_bigdata` is **not** the clean opposite of `g5_optonly`.
+  It contains the full `clean-bad` corpus. Yet its commit mean on vakthros
+  (27.2) is *above* the baseline's on the same course (23.3), so the
+  commitment penalty measured on wild does not reproduce here — on a sample of
+  six flights of one model against one flight of another, on a course where
+  commit runs lower for everything.
+
+**What this round establishes is that the recovery behaviour exists and is
+visible to the operator. Which ingredient produces it is not established**, and
+the two-model comparison points away from the corpus share being the answer.
+That is a call for the driver conversation, not for this entry.
+
+One bookkeeping note: `ARM2_PLAN.md` recommended an equal-thirds mix of 33,069
+chunks. Neither flown model used it — both have `mix: null` and took the
+natural composition (45,149 and 30,583).
+
+### A fourth instance of a metric measuring something other than the model
+
+Takeover% measured the operator again. **3.4% on a DNF**: the number said "the
+human barely touched it" and meant "the human had nothing to fix, because the
+model kept saving itself off-route".
+
+This is the same shape as three findings already in this log, though the log
+tallies them under two separate running counts rather than one:
+
+1. **Per-frame detection metrics** — YOLO wins every per-frame table and fails
+   live on temporal sustain (2026-08-25/26; `MEMORY.md` Phase 3 status).
+   Sharpened on 2026-08-26 into "mAP 0.983 `ring_current` precision coexisting
+   with a 45% frame-level class error", the fifth of the *aggregate-hides-a-
+   mechanism* tally.
+2. **The executor, not the policy** — `yawrev/s` moved 2.80 → 1.02 on the
+   *identical checkpoint* by switching from single-step to chunked+ensemble
+   (2026-08-26 03:20). Every cross-generation ranking that used it was reading
+   the executor.
+3. **Offline policy ranking** — `amp_yaw`/holdout `rmse` have ordered models
+   backwards live **six** times (running count, entry above).
+
+The fourth is the sharpest of them, because the number is not merely
+uninformative: it is the **best ever recorded on this course**, on a flight
+that did not finish.
+
+### The offline metric pointed at `g5_bigdata`, and this time it did not point backwards
+
+`g5_bigdata` was the only model of the round to improve **both** rmse (0.7270)
+and `amp_yaw` (0.4783) against `g5_pass` (0.7303 / 0.4396) on the identical
+1,430-chunk `clean-optimal` holdout — verified from both checkpoints'
+`holdout_metrics`. It did produce the most distinctive live behaviour of the
+round.
+
+**Do not overclaim this and do not increment the tally.** It still did not
+complete courses; "best recovery" is an operator judgement over six flights of
+one model; and the thing offline predicted (lower error) is not the thing that
+showed up live (self-recovery). What can be said is narrow and worth saying:
+**the "offline ranked backwards" count stays at six.** This round did not add
+to it, which is the first time a round has not.
+
+`g5_gen3clean`'s offline numbers (rmse 0.8094, `amp_yaw` 0.5778) are scored on
+a **different holdout** — 3,367 `clean` chunks from `run21`–`run31`, not the
+1,430 `clean-optimal` gen5 chunks — and are not comparable to any other row.
+
+### `g3_pass_split` does not transfer to vakthros
+
+**15.6% takeover**, higher than every other flight of the nine — the next
+worst is 11.9 — with `slow%` 36.9 and `medspd` 44.6, second-worst on both
+behind `eval_show_g5big_vak5`'s 44.1 / 42.5. Its commit drops to 23.3 from
+41.8 / 27.7 on wild.
+
+It lands **inside the card's registered 10–20% prediction**, so the prediction
+held — but at the top of the band, and worse than all four gen2 vakthros
+flights (12.0, 12.6, 13.0, 15.5) the band was derived from. The current
+baseline posts the highest takeover of the round on the harder course.
+
+### The tenth flight: the same model on wild, with the opposite note
+
+Recorded at **22:55:17**, after the brief for this entry was written, and
+included because it bears directly on the finding:
+
+    eval_show_g5big_wild   92.2   4.6   0.54   30.45   56.2   17.9   49.7   1/0
+
+Review, verbatim: *"bad, hesitant to recover, not good on performance and
+fixation, dnf"*.
+
+Two things about this row. **`commit` 56.2 is the highest ever recorded for any
+g3/g4/g5 policy**, 34% above `g3_pass_split`'s best-ever 41.8, with 4.6%
+takeover and one loss — every column says this was the best flight the
+generation has produced. The operator says it was bad and did not finish. That
+is the *fifth* instance of the pattern above, arriving five minutes after the
+fourth.
+
+And its note contradicts the round's headline on a different course: *hesitant*
+to recover, where six vakthros flights of the same checkpoint read as
+insanely good at it. Whether "best self-recovering model ever" is a property of
+`g5_bigdata` or of `g5_bigdata` **on vakthros** — the one course in its training
+set that `g5_gen3clean` lacks — is open, and this single wild flight is the
+only evidence either way.
+
+### Where this round's data does not reach
+
+- **Whether these flights hit vakthros's known failure clusters is not
+  established.** `docs/SHOWCASE_EVAL_CARD.md` quotes four clusters absorbing
+  **125 of 152** onsets for 7 of 8 models (devlog 2026-08-25); the later
+  14-flight re-measure (2026-08-26 04:40) found **three** spots absorbing 100
+  of 151 onsets across 10 models, at different centres. Both are in the log and
+  they are different measurements, not one number quoted twice.
+  `scripts/takeover_map.py` would answer whether tonight's onsets fall in the
+  same places and **has not been run on these episodes**.
+- **Whether any flight finished is still not machine-measurable**
+  (`PROJECT.md` §7 V9). Four of the nine are known DNFs only because the
+  operator wrote "dnf"; for the other five, including both "candidate" takes,
+  nothing on disk can say.
+- **The card planned six flights and three of them never happened**:
+  `g5_optonly`, `g5_pass` and `g3_a005_split` have no vakthros episode. The
+  card's prediction table is left unedited; the "Actual results" section
+  records what was actually flown.
+
+### Standing items
+
+- **Run `takeover_map.py` over the nine.** It is the one measurement that can
+  turn "it recovers a lot" into "it recovers *here*", and it is the only tool
+  that distinguishes a model failure from the course.
+- **`loss_policy` on a compacted episode is a floor, and nothing says so.**
+  `score_eval.py`'s compaction footnote names `race_s`, `slow%`, `medspd` and
+  the loss columns as affected, but the *direction* for losses is systematic —
+  compaction deletes exactly the policy-flown stretches where they are defined.
+  Worth stating in the docstring; worth not comparing loss counts across the
+  compaction boundary at all.
+- **Two of nine flights have no review.** Same standing item as the last two
+  entries, now inside a round whose entire result is the reviews.
+- **The dataset question is open in a new place.** `g5_gen3clean` has more
+  corrective data by share and none of the loss behaviour; the gen5 recordings
+  are what separates the two models. Testing that costs one training run.
+
+## 2026-08-28 — The clustering method was chaining, and the real map: 13 spots, 0 owned by a single model
+
+`scripts/takeover_map.py`'s single-link clustering had never been plotted.
+Plotted for the first time today, its largest vakthros "cluster" was 150
+onsets smeared over ~900 yd of the northern arc, centred at `(-1949,-2908)` —
+a point in open air *inside* the route loop that no flight ever passed
+through. **Every 2-D cluster figure this project has produced before today is
+a chaining artifact and must not be quoted going forward** — that includes the
+two figures below, which were the standing citations for "vakthros own% ≈ 0":
+
+- 2026-08-25 (this log): "four clusters absorb 125 of 152 onsets, 7 of 8
+  models"
+- 2026-08-26 04:40 (this log): "three spots, 100 of 151 onsets, 10 models"
+
+Both numbers are real reads of a broken method, not errors of arithmetic.
+
+### Cause, and why it took this long to notice
+
+`_cluster`'s radius is adaptive: `sqrt(extent_area / n_onsets)`, the mean
+inter-point spacing of a uniform scatter over the course. It was calibrated by
+hand at n=152 (110 yd) on 2026-08-25 and never revisited. At today's n=330 it
+works out to **76 yd** — verified by running `--method singlelink` directly —
+while onset density along the route has roughly doubled since then, so
+neighbours link transitively into a snake instead of staying local. The
+script's own docstring warned single-link "chains" from day one; nobody had
+rendered the output as a picture to check.
+
+### The fix: Gaussian mean-shift, landed as the default
+
+Replaced with a hand-rolled mean-shift (`_mean_shift` in
+`scripts/takeover_map.py`) — neither `sklearn` nor `scipy` is installed in the
+venv, confirmed (`ModuleNotFoundError` for both), so this is plain numpy.
+Every point climbs the density surface to a local maximum; converged modes are
+merged if they land within bandwidth/4 of each other. Linkage is to a mode,
+never through a neighbour, so it cannot chain the way single-link did.
+
+Landed as the script's **default** (`--method meanshift --bandwidth 55`, 55
+yd). `--method singlelink` is retained solely to reproduce the old numbers,
+with its own docstring now stating plainly that any figure it produces is an
+artifact, not a new claim.
+
+Test suite after the change: **1108 passed, 0 failed, 31.7 s**
+(`.venv/bin/python -m pytest -q`).
+
+### The real measurement, pooled over every vakthros policy flight
+
+**33 flights, 21 models, 330 takeover onsets** — five generations (v1
+`policy_*`, v2, g2, g3, g5) across four architectures. Reproduced directly
+with `.venv/bin/python -u scripts/takeover_map.py --all` (course #6, extent
+1621×1163 yd, matches `docs/VAKTHROS_FAILURE_MAP.md` to the onset).
+
+**13 clusters** (≥5 onsets) hold **325 of 330 onsets (98.5%)**:
+
+| # | onsets | models | centre (x=N, y=W) |
+|---|---|---|---|
+| 0 | 48 | 19 | (-2097, -2693) |
+| 1 | 47 | 20 | (-2726, -2661) |
+| 2 | 36 | 18 | (-3125, -3580) |
+| 3 | 35 | 16 | (-1792, -2742) |
+| 4 | 28 | 13 | (-1772, -2986) |
+| 5 | 25 | 14 | (-3039, -3384) |
+| 6 | 25 | 16 | (-3122, -3049) |
+| 7 | 22 | 12 | (-1948, -3158) |
+| 8 | 18 | 12 | (-2350, -2673) |
+| 9 | 15 | 8 | (-2166, -3399) |
+| 10 | 11 | 7 | (-2980, -2822) |
+| 11 | 8 | 5 | (-2294, -3571) |
+| 12 | 7 | 5 | (-2498, -3709) |
+
+r68 (radius holding 68% of a cluster's onsets) runs 40–105 yd across these 13;
+that column is emitted by the renderer and was not independently recomputed
+here. **0 of 13 are single-model clusters** — minimum 5 models, median 13, max
+20, of 21. The chained 150-onset blob resolves into four genuine spots (#0,
+#3, #4, #7 — 133 onsets between them) along the northern arc.
+
+Bandwidth is a resolution knob, not a fitted parameter — spot-checked at both
+ends: 40 yd gives **15** clusters, 120 yd gives **6** (both reproduced
+directly; 55/70/85/100 taken from the script's own docstring, not
+independently re-run this round). The shared-ness conclusion is unchanged at
+every setting checked.
+
+**The finding got stronger, not weaker.** The chained version made
+shared-ness trivially true by making clusters enormous; these are 40–105 yd
+spots and still nobody owns one.
+
+### A limit that does not survive pooling all 21 models
+
+Re-run on just the 8 showcase flights (3 models: `g3_pass_split`, `g5_bigdata`
+×5, `g5_gen3clean` ×2) with the default settings — reproduced directly —
+own% is **not** zero there: `g5_bigdata` owns 5 onsets at `(-1794,-2989)` and
+3 at `(-3188,-3116)`; `g3_pass_split` owns 2 at `(-2773,-3716)`;
+`g5_gen3clean` owns 2 at `(-2989,-2860)`. Not a contradiction — at 55 yd
+resolution a spot needs a *second* model to have flown and failed there to
+count as shared, and three models is not twenty-one. The ≈0 claim rests on the
+21-model pool specifically.
+
+Also still true, restated because this entry's headline number sits right
+next to it: onsets/flight is protocol-confounded the same way takeover% is —
+median takeover% 48.0 free-intervention vs 12.8 under the "arm, then do not
+touch" protocol frozen at `docs/EVAL_PROTOCOL.md:22`. Co-location across
+models is immune to this; the rate is not.
+
+### Compaction has destroyed most of the position data behind this map, and it is not recoverable
+
+Re-derived directly from disk, not taken from a prior brief:
+
+- **25 of the 33 vakthros flights are compacted; 8 are not** (the 8 `eval_show_*`
+  showcase flights).
+- Across the 25 compacted flights: **86,871 `policy_full.jsonl` rows,
+  22,872 of them still resolve to a position in the (compacted) `ticks.jsonl` —
+  73.7% destroyed.**
+- **Per-flight range is wider than expected: 22.7%–90.6% destroyed**, not a
+  tight band. `ev3_facing_vakthros` (many short takeover segments, wide pad)
+  sits at 23%; `ev4_slide_a01_vakthros` sits at 91%. This is a genuine spread,
+  not noise.
+- **Not recoverable from any source checked.** `policy_full.jsonl` survives
+  compaction complete (e.g. `ev4_a00none_vakthros`: 4,521 rows against 1,209
+  kept ticks) but carries no position — its keys are all policy-side
+  (`predicted_deg_s`, `human_counts`, `commanded_deg_s`, `takeover`, `seq`,
+  `frame_idx`, `orig_frame_idx`, …). Telemetry travels inside the frame
+  pixels, and `frames.bin` was compacted in lockstep with `ticks.jsonl`.
+- Consequence for any position-based figure: the 330 takeover onsets are
+  complete for all 33 flights (compaction preserves takeover runs), but the
+  gray policy-flying trace is truncated for the 25 compacted ones. Gray
+  understates unaided flight; it never overstates it.
+- Hole count and max-seq-gap: a same-methodology count found 239 seq-gaps
+  >30 across the 25 compacted flights, close to but not identical to a figure
+  quoted for this round (240) — plausibly a rounding or off-by-one in whichever
+  count is being compared, not chased further. The max-gap-per-episode figure
+  could **not** be reliably reproduced here: seq wraps at 65536
+  (`fields.lua`), and two different reasonable ways of measuring it here gave
+  inconsistent results (a naive numeric sort produces spurious huge gaps at
+  the wrap point; a modular file-order diff still produced an implausible
+  57,931-tick "gap" on an *uncompacted* flight, which should not be possible if
+  compaction is the only source of gaps). The renderer that produced the
+  quoted 2607/13 figures is not in the repo to compare against. Flagged as
+  unverified rather than asserted.
+
+### A rendering bug, same class as the clustering one
+
+The first version of the map drew long straight lines across the interior of
+the loop. Cause: polylines were broken at compaction holes, but the last point
+before the hole was still carried into the new segment, bridging it — drawing
+a path that was never flown. Fixed so carry-over happens only across a
+takeover state change (so red and gray still meet at the boundary). Same
+shape of bug as the clustering one: a plausible-looking line standing in for
+data that was not actually there.
+
+### Coordinate system, documented for the first time
+
+Confirmed directly in the addon source. `strip.lua:160–162`:
+
+```
+-- NB: UnitPosition returns posY, posX, posZ, instanceID — in that order.
+-- z is not read: always 0 in the open world (PROJECT.md §3.1, lost data).
+local py, px = UnitPosition("player")
+```
+
+So `telem.x`/`telem.y` are continent-space yards from `UnitPosition("player")`,
+**not** the 0–100 in-game map coordinates, and **+x = north, +y = west** — on
+a north-up map the horizontal axis is **−y** and the vertical axis is **+x**.
+Plotting x horizontally rotates and mirrors the course. `fields.lua:27–28`
+confirmed: both `x` and `y` are 24 bits, scale 0.01, offset −83886.08. `z` is
+never recorded, so all clustering above is ground-plane — Vakthros is an
+ascent, and two failures at the same x/y but different altitude merge into one
+point.
+
+Map anchor for the overlay: race start at world **(−2257.4, −2721.9)**,
+measured across the 8 showcase flights (sd 3.0 / 1.1 yd), corresponding to
+in-game map coordinate 71.3, 24.7. Scale **7.0 yd/px is provisional** — fitted
+by eye, not derived; one anchor fixes position only. A second in-game
+coordinate offset in both axes would pin the scale and confirm the map's
+pixels are square in world terms.
+
+### Deliverables
+
+- `docs/METRICS.md` (370 lines, confirmed) — consolidated record of every
+  metric the project uses: the offline holdout family, the live
+  `score_eval.py` suite, the compaction trap, the takeover-disagreement
+  family, spatial clustering, what is not measurable, and a metric→decision
+  ledger.
+- `docs/VAKTHROS_FAILURE_MAP.md` (121 lines, confirmed) — statistics for the
+  figure, **emitted by the renderer itself** so the document and the picture
+  cannot drift apart. That pattern exists specifically because the earlier
+  cluster numbers *did* drift and stood uncorrected for three days.
+- `docs/figures/`: `vakthros_map_clean.png` (2000×2329, confirmed, undecorated,
+  axes fill the frame), `vakthros_map_colorbar.png` and
+  `vakthros_map_legend.png` (both transparent RGBA, confirmed), plus
+  `vakthros_map_{all,uncompacted,interp}.png`, `vakthros_clusters.png`,
+  `vakthros_zoom_variants.png`, `vakthros_scale_candidates.png`,
+  `vakthros_scale_zoom.png`.
+- Figure semantics: red = operator takeover (341 runs, all 33 flights,
+  complete), gray = policy flying (598 runs, truncated for the 25 compacted
+  flights), green dashed = human clean-optimal reference (`g5_vak_opt1`/
+  `opt2`), circles = mean-shift clusters coloured by how many of the 21 models
+  needed help there, label `48·19m` = 48 onsets from 19 models.
+- **The renderer itself is still in a scratchpad directory and has not been
+  landed as a script.** Standing item.
+
+### Stale figures still on record — do not quote
+
+Grepped `docs/` for the pre-fix numbers. Every hit:
+
+- `docs/devlog.md:7562` (2026-08-25 entry) — "152 onsets" as the original
+  n for the fixed-100-yd-radius test; historical description of that day's
+  measurement, already correctly attributed to that date, not an active claim.
+- `docs/devlog.md:7571–7573` (2026-08-25 entry) — "vakthros 0% for 7 of 8
+  models... absorb 125 of 152 onsets" — **stale, chaining artifact.**
+- `docs/devlog.md:8830–8837` (2026-08-26 04:40 entry) — "100 of 151 onsets
+  (66%)... 10 models" and the three named coordinates — **stale, chaining
+  artifact.**
+- `docs/devlog.md:11764–11770` (2026-08-27 entry) — already correctly frames
+  both prior numbers as two separate historical measurements, not
+  double-counted; no correction needed there beyond this entry's note that
+  both are now known to be chaining artifacts.
+- `docs/HANDOVER_BRIDGE.md:1123–1126` — "vakthros 0% for 7 of 8 models... 125
+  of 152 onsets" — **stale, chaining artifact.**
+- `docs/SHOWCASE_EVAL_CARD.md:50–52` — "Four clusters absorb 125 of 152
+  intervention onsets... Same four for 7 of 8 models" plus four named
+  coordinates — **stale, chaining artifact.**
+- `docs/results/2026-08-25_takeover_map.md:14,30,35–36` — the original
+  write-up of the fixed-radius/single-link results, including the 125/152
+  figure — **stale, chaining artifact**, dated correctly but not flagged as
+  superseded.
+- A defense-slide reference to "125 зі 152" / "7 з 8" was named in the brief
+  for this entry but was **not found in the repo tree** — grepped for the
+  Ukrainian text and for slide/presentation files under `docs/`; it is not a
+  file this session has access to, so it could not be checked or corrected
+  here.
+
+None of the files above were edited as part of this entry — they are listed
+so the driver conversation can decide what, if anything, gets corrected in
+them.
+
+## 2026-08-28 — takeover% computed from a compacted file (14x error), and the defense-slide measurements
+
+### The bug: `takeover%` was computed from a compacted file
+
+Compaction rewrites `policy.jsonl`, keeping takeover runs plus pad and
+discarding the rest. The numerator of `takeover%` (takeover ticks) survives
+that; the denominator ("all armed ticks") does not — so any rate with that
+denominator is inflated on a compacted episode by roughly the compaction
+factor.
+
+Re-derived directly on `g3_h4_rearm_wild`, both files read in full:
+
+- `policy.jsonl`: 69 takeover ticks / 261 armed ticks = **26.44%**.
+- `policy_full.jsonl` (survives compaction intact): the same 69 takeover
+  ticks / **3,759** armed ticks = **1.84%**.
+- **14.4x error.** Manifest confirms `compacted_from: g3_h4_rearm_wild`,
+  `compacted_pad: 32`.
+
+`policy_full.jsonl` is the only correct source for any rate whose denominator
+is "all armed ticks." Re-derived directly, matching `score_eval.py`'s own
+load order (`policy_full.jsonl` when present, `policy.jsonl` otherwise): of
+the **110** flights with >=500 armed ticks, **94** are compacted — exact
+match to the figure carried into this entry. Every archive-wide takeover
+ranking built from `policy.jsonl` alone is therefore wrong.
+
+The takeover-disagreement family (`docs/METRICS.md` §5) is **not** affected —
+it is conditioned on takeover ticks, which compaction preserves regardless of
+what happens to the denominator.
+
+`docs/METRICS.md` §3 already carries this as a "DESTROYED" bullet with the
+same two numbers (26.44% / 1.84%, the 94-of-110 count); confirmed present and
+consistent with what is re-derived here, not re-edited.
+
+A corrected takeover ranking with the fixed denominator was produced while
+chasing this bug down. It is bookkeeping, not a result, and is deliberately
+not recorded here as one.
+
+### Defense-slide measurements — vakthros, one session, explicit DNFs removed
+
+All eight 2026-08-27 showcase vakthros flights are **uncompacted** (checked:
+no `compacted_from` key in any of the eight manifests), so the full
+`score_eval.py` metric set is valid for them with no compaction caveat.
+
+Completion is not recorded structurally — `telem.ring_index` is a placeholder
+literal 0, and the review template's structured fields are vestigial; only
+the free-text note is used. Two of the eight carry an explicit `dnf` in
+`review.txt`: `eval_show_g5big_vak3` ("dnf") and `eval_show_g5big_vak6` ("its
+insanely good in recoveries, which make it put itself in very ankward unseen
+previously trajectories, dnf") — both `g5_bigdata`. Both were excluded from
+the comparison below. `eval_show_g5big_vak` and `eval_show_g5g3c_vak` have
+**no `review.txt` at all** (confirmed: neither file exists), so completion is
+unknown for them and they were **retained** — this is "explicitly-marked
+DNFs excluded," not "all DNFs excluded." Worth holding next to this: an
+earlier measurement (`docs/METRICS.md` §6, 25 discordant same-policy pairs)
+found completion carries no statistical information (p = 0.56–0.74), so the
+exclusion here is presentational, not statistical.
+
+Re-run directly with `scripts/score_eval.py` on all eight episodes:
+
+    episode                 race_s tko%  yawrev/s |yaw| commit pitrev/s slow% medspd loss P/H
+    eval_show_g3pass_vak    121.5  15.6    0.79   18.41  23.3    0.84   36.9  44.6   3/2
+    eval_show_g5big_vak     106.2   9.6    0.72   20.12  28.1    1.02   18.1  52.8   8/0
+    eval_show_g5big_vak2    141.6   8.9    0.69   24.29  35.3    1.06   31.6  44.9  12/1
+    eval_show_g5big_vak3     60.5  11.9    1.06   22.76  21.5    1.27   16.5  47.9   2/0  (dnf, excluded)
+    eval_show_g5big_vak4     79.6   6.5    0.95   30.70  32.2    1.36   28.6  45.2   8/0
+    eval_show_g5big_vak6     78.1   9.3    0.93   19.59  21.0    1.10   34.5  46.5   5/0  (dnf, excluded)
+    eval_show_g5g3c_vak     119.6   5.8    0.95   28.17  29.6    1.13   12.4  51.6   2/1
+    eval_show_g5g3c_vak2    131.8  10.0    0.90   22.62  25.3    1.12   20.1  47.7   0/0
+
+And the takeover-disagreement table (`tko_s`, `humY`, `p/hY` per flight),
+same run:
+
+    episode                 tko_s  tko%  humY   p/hY
+    eval_show_g3pass_vak     19.3  15.6  2077   0.33
+    eval_show_g5big_vak      10.5   9.6  1570   0.29
+    eval_show_g5big_vak2     13.5   8.9  1593   0.39
+    eval_show_g5big_vak4      5.2   6.5   273   0.48
+    eval_show_g5g3c_vak       7.2   5.8  1303   0.46
+    eval_show_g5g3c_vak2     13.4  10.0  2045   0.39
+
+Aggregated over the six retained flights — `takeover%` and `p/hY` as the
+mean across a model's flights, "operator effort" as `sum(humY) /
+sum(takeover_s)` (degrees of yaw the operator inserted per second of
+takeover, weighted by how much takeover each flight actually had):
+
+| model | flights | takeover% | takeover s/flight | operator effort | p/h yaw |
+|---|---|---|---|---|---|
+| g3_pass_split | 1 | 15.6% | 19.3 | 108 deg/s | 0.33 |
+| g5_bigdata | 3 | 8.3% | 9.7 | 118 deg/s | 0.39 |
+| g5_gen3clean | 2 | 7.9% | 10.3 | 163 deg/s | 0.43 |
+
+All five columns reproduced exactly from the per-flight numbers above.
+
+**Finding 1.** `takeover%` cannot separate the two gen5 models (8.3% vs
+7.9% — within noise for n=3 vs n=2). Operator effort separates them by 38%
+(118 vs 163 deg/s). One metric calls the two models equivalent; the other
+says they fail in different shapes — `g5_gen3clean`'s takeovers are shorter
+and get corrected harder.
+
+**Finding 2.** All three models under-commit at the moments the operator
+intervened: p/h 0.33–0.43, i.e. the policy was pushing a third to under half
+of the operator's amplitude. Consistent across g3 and both gen5 variants —
+a property of the approach, not of one model, and the same standing finding
+`docs/METRICS.md` §5 already carries ("p/h is under 1.0 everywhere").
+
+**Finding 3 (offered, not slide material).** Flight losses per minute, same
+DNF exclusion, `loss_policy` summed over a model's flights divided by
+`race_time_s` summed (in minutes): **g3_pass_split 1.5, g5_bigdata 5.1,
+g5_gen3clean 0.5** — reproduced exactly from the `loss P/H` and `race_s`
+columns above. A tenfold gap between two models of the same generation, on
+an axis `takeover%` cannot see at all. No causal explanation is offered for
+the gap; it is recorded as a number, not a diagnosis.
+
+**Offline metrics are not comparable across these three models — a stronger
+statement than "non-predictive."** Read directly from each checkpoint's own
+`meta["holdout_metrics"]`:
+
+| model | holdout | n holdout chunks | rmse (policy) |
+|---|---|---|---|
+| g3_pass_split | frostland courses + run5 + run25 | 4,044 | 1.5933 |
+| g5_bigdata | six gen5 clean-optimal runs (river/vak/wild x2) | 1,430 | 0.7270 |
+| g5_gen3clean | run21–run31 (11 clean episodes, 11 different courses) | 3,367 | 0.8094 |
+
+Every value here is read straight off the `.pt` checkpoints in
+`data/models/hybrid/policies/`, exact to the last digit stored. The three
+holdouts share no episodes and are built by three different mechanisms
+(fixed episode list / clean-optimal segment split / clean-run split), so the
+rmse values measure three different populations. For these three models,
+offline comparison is **unavailable**, not merely historically unreliable.
+
+Also worth recording: all three checkpoints list 21–24 vakthros episodes
+among their `train_episodes` (`ev*_vakthros`, `dag_vakthros`, `eval*_vakthros`
+etc. appear in all three lists), so vakthros is in-distribution for every one
+of them — this comparison is not a held-out-course result.
+
+### Architecture-slide measurements (secondary)
+
+Also produced this session, re-derived directly against the checkpoints and
+source rather than transcribed:
+
+- **Feature vector**: all three current checkpoints (`g3_pass_split`,
+  `g5_bigdata`, `g5_gen3clean`) carry an **identical 18-column spec**,
+  `history=1`, `horizon=8`, `stride=2`, `target_shift=1` — confirmed by
+  reading `meta["feature_spec"]` off each `.pt` file directly. By family:
+  Геометрія (`cur.uv.0/1`, `cur.present`, `nxt.uv.0/1`, `nxt.present`) 6,
+  Швидкість (`telem.glide_speed`, `telem.is_gliding`, `telem.is_falling`,
+  `@glide_decel`, `@boost`) 5, Пам'ять (`@cur.log_age`, `@cur.last_size`,
+  `@cur.seen`) 3, Траєкторія (`@facing_rate`, `@facing_delta:0.50`) 2,
+  Гейт (`@cur.recency:0.30`, `@nxt.recency:0.30`) 2 — 6+5+3+2+2 = 18,
+  confirmed.
+- **Architecture, read from `g5_bigdata`'s weight tensors directly**:
+  `vec_encoder.0.weight` (64, 18), `head.0.weight` (256, 576),
+  `head.2.weight` (16, 256) — exact match. `img_embed=0` (`Identity`, so the
+  image branch enters the fusion at the full backbone width 512), `vec_embed
+  =64` — an 8:1 imbalance at the fusion point (576 = 512 + 64), which is
+  what the recency gate exists to correct. Trainable parameters (`head` +
+  `vec_encoder` + `img_encoder`) sum to exactly **153,040**; the frozen
+  `backbone.*` tensors sum to **11,186,132** — the trained head is **1.37%**
+  of the frozen trunk by parameter count. (The brief's "11.7M" for the
+  backbone is the standard published ResNet18 total, which includes the
+  1000-way `fc` layer this checkpoint replaces with `Identity`; the frozen
+  submodule actually stored here is 11.19M. Same conclusion either way —
+  the head is on the order of 1.3–1.4% of the trunk — flagged only because
+  the two figures are not literally the same tensor count.)
+- **`freeze_backbone` does two things, both confirmed in
+  `src/mountnav/policy/model.py`**: `requires_grad = False` on every
+  backbone parameter, plus a `train()` override that forces
+  `self.backbone.eval()` whenever `freeze_backbone` is set — because
+  `requires_grad = False` alone stops gradients but not BatchNorm's running
+  statistics, which keep drifting toward the training set on every forward
+  pass without the `eval()` override.
+- **`model.py`'s own docstring is stale.** It says the image branch
+  "receives gradient only from no-detection frames (~13% of the set)" —
+  confirmed as the exact text still in the file, written against the v1
+  detector. Re-derived on `g5_bigdata`'s own training set (see below): with
+  perception_v2 the gate-open fraction is ~38–39%, not 13% — roughly 3x.
+  Recorded here as stale; not edited, per instruction.
+- **The telemetry strip is cropped before recording, confirmed at the
+  recording call site**: `src/mountnav/recorder/session.py:242` reads
+  `cropped = image[F.BLOCK_PX:]` (`BLOCK_PX = 8`, `src/mountnav/fields.py`),
+  the same crop used at every live/replay read site. The policy never sees
+  the encoded pixel strip.
+
+**Gate duty cycle, train vs. live — live confirmed closely, train only
+partially reproduced.** Replicated the live side directly from the six
+`eval_show_g5big_*` episodes' `policy.jsonl` (`g5_bigdata`'s own flights:
+`vak`, `vak2`, `vak3`, `vak4`, `vak6`, `wild`), taking `m = 1 - (1 - alpha) *
+max(cur.recency, nxt.recency)` at every tick carrying a logged detection
+(`alpha=0.10`, `tau=0.30`, matching `HybridPolicy.forward` and
+`Recency.read()` in `src/mountnav/policy/features_v2.py` exactly):
+
+| | n | mean m | frac m>alpha | mean m (open) | frac m>=0.9 |
+|---|---|---|---|---|---|
+| LIVE, re-derived | 19,410 | 0.345 | 42.3% | 0.681 | 15.4% |
+| LIVE, as briefed | 19,410 | 0.346 | 42.3% | 0.682 | 15.4% |
+
+`n` matches exactly (19,410 of 24,592 total armed ticks carry a logged
+detection — 78.9%, inside the briefed 77–79% range); every other figure
+agrees to the third significant digit. Confirmed.
+
+The train side does **not** reproduce to the same precision. Rebuilt
+directly using the project's own training code
+(`episode_matrix`/`FeatureSpec` from `src/mountnav/policy/training_gen5.py`
+and `features_v2.py`) over `g5_bigdata`'s own 87 `train_episodes` and its own
+`det_dir` (`data/detections_arm2/density_lb050_p098_pk050_cur020_nex040`),
+restricted to in-race ticks:
+
+| | n | mean m | frac m>alpha | mean m (open) | frac m>=0.9 |
+|---|---|---|---|---|---|
+| TRAIN, re-derived | 115,359 | 0.287 | 38.5% | 0.586 | 10.0% |
+| TRAIN, as briefed | 163,645 | 0.285 | 39.1% | 0.574 | 8.7% |
+
+Same direction and the same rough magnitude on every percentage (within
+1–2 points relative), but the frame count is **42% lower** than briefed and
+was not reconciled — one train episode named in the checkpoint
+(`eval_dag_mix_d10_1`) no longer exists on disk (it is one of the four short
+episodes deleted 2026-08-28 per `docs/METRICS.md` §6) and was skipped here,
+but that alone accounts for only a few hundred ticks, nowhere near the
+~48,000-frame gap. Whatever produced 163,645 either used a different frame
+accounting (not "in-race ticks over the checkpoint's own `train_episodes`
+through its own feature builder") or a different/larger set of episodes or
+detections than reproduced here. **Flagged as a real disagreement, not
+silently resolved**: the qualitative claim — the gate opens WIDER live than
+in training, not more OFTEN — holds under both versions (mean-when-open
+0.681 vs 0.586–0.574; frac>alpha is nearly flat, 42% vs 38–39%), but the
+exact train-side figures in the brief could not be confirmed here.
