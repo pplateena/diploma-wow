@@ -76,11 +76,30 @@ predictions; everything after that is reference.
 
 ## Existing cards
 
-- `docs/defense/mkr2/SHOWCASE_EVAL_CARD.md` — DEMO 2 footage flights (current)
-- `docs/G5_FLIGHT_CARD.md` — the gen5 models on the rebuilt dataset (current)
-- `docs/G4_TEST_CARD.md` — g4 + the rewritten speed rule (current)
-- `docs/RERUN_CARD.md` — the 2026-08-27 rerun round after the SLOW re-arm fix
-- `docs/WILD_FLIGHT_CARD.md` — policy flights on the wild course
-- `docs/SPEED_RULE_CHEATSHEET.md` — the rule-based speed controller
-- `docs/RACE_CARD.md`
-- `docs/POLICY_CHEATSHEET.md` — a model index rather than a flight card
+**Current**
+
+- `docs/G5_FLIGHT_CARD.md` — the gen5 models on the rebuilt dataset
+
+**Retired** (`docs/deprecated/cards/`, with lifecycle notes in that folder's
+README) — kept because a card records what was predicted before a flight, which
+stays evidence even when the round is over:
+
+- `G4_TEST_CARD.md` — g4 + the rewritten speed rule
+- `RERUN_CARD.md` — the 2026-08-27 rerun round after the SLOW re-arm fix
+- `WILD_FLIGHT_CARD.md` — policy flights on the wild course
+- `RACE_CARD.md` — 4-race eval batch, 2026-08-24
+- `POLICY_CHEATSHEET.md` — a model index rather than a flight card
+- `SPEED_RULE_FLIGHT_CARD_2026-08-27.md` — split from the speed-rule doc when
+  that became a mechanic spec; its Actual results were never filled in
+- `docs/deprecated/defense/mkr2/SHOWCASE_EVAL_CARD.md` — DEMO 2 footage flights
+
+**Not a card.** `docs/SPEED_RULE_CHEATSHEET.md` was listed here once; it is now
+the source-of-truth spec for the speed-control mechanic across recording and
+live control, not a record of any flight.
+
+## Writing one
+
+`/flight-card` carries the procedure — where cards live, how to register a new
+one here, and how to add Actual results afterwards. **This document stays the
+authority on the format itself**; the skill defers to it rather than restating
+it, so the rules have one home.

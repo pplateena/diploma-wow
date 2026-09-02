@@ -1252,7 +1252,7 @@ is at the end.
     reason: only the free-text note is written and only the free text is used, so their
     blankness carries no information either. **Gate counts, and whether a flight
     finished at all, come from the human's free-text `review.txt` and nowhere else** —
-    `docs/RACE_CARD.md` asks for the race's gate count precisely because the denominator
+    `docs/deprecated/cards/RACE_CARD.md` asks for the race's gate count precisely because the denominator
     cannot be recovered from telemetry, and `race_s` from `score_eval.py` measures the
     *recording*, not the race.
 

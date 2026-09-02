@@ -50,3 +50,9 @@ data/live_control_prefs.json
 # (240 KB) and rendered by docs/LABELING.md itself.
 docs/**/figures/
 *.pdf
+
+# Per-round commit scratch written by the commit-preparer agent. It describes
+# the commit being prepared, so tracking it means every commit carries a diff
+# about the previous one. The real record is the commit message itself.
+docs/COMMIT_PLAN.md
+docs/COMMIT_PLAN.msg

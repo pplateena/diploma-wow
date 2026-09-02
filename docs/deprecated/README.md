@@ -64,10 +64,18 @@ never retro-edited to match a later understanding.
 **Its figures and `deck_final.pdf` are gitignored, not committed** — see
 `figures/` below and the `.gitignore` note.
 
+Per-file contents are indexed one level down, in `defense/mkr2/README.md`
+(speech, Q&A, handover, showcase card, and the four recovered figure tools).
+
 ## cards/ — flight cards split from a document that outlived them
 
 | file | last touched | used | what it was | why it stopped |
 |---|---|---|---|---|
+| `G4_TEST_CARD.md` | 2026-08-27 | 2026-08-27 | g4 + the rewritten speed rule | Round finished. Superseded by gen5; the speed rule it tested has since gained escalation, recharge and an absolute SLOW re-arm |
+| `RERUN_CARD.md` | 2026-08-27 | 2026-08-27 | The 2026-08-27 rerun round, after the SLOW re-arm fix | Round finished |
+| `WILD_FLIGHT_CARD.md` | 2026-08-27 | 2026-08-27 | Policy flights on the wild course | Round finished |
+| `RACE_CARD.md` | 2026-08-25 | 2026-08-25 | 4-race eval batch, 2026-08-24 | Round finished. Still cited by `PROJECT.md` for *why* it asks for a race's gate count — the denominator problem outlived the card |
+| `POLICY_CHEATSHEET.md` | 2026-08-24 | never | A model index, not a flight card — the format document said so itself | Indexed pre-gen5 policies. No devlog entry ever referenced it |
 | `SPEED_RULE_FLIGHT_CARD_2026-08-27.md` | 2026-08-27 | 2026-08-27 | The flight-card half of `SPEED_RULE_CHEATSHEET.md` — three planned flights and their pre-flight predictions | Split out 2026-09-02 when that file became the speed-control mechanic spec. **Its Actual results were never filled in**, and predictions are never edited after the fact, so it is preserved verbatim. The mechanic has since gained escalation, recharge, and an absolute SLOW re-arm, so its predictions describe a rule that no longer exists in that form |
 
 ## results/ — per-round result records, 2026-08-24 to 2026-08-26
@@ -101,6 +109,12 @@ Two carry a warning worth keeping attached to them:
   The clustering method used in this old version was later found to be
   **chaining**, so its clusters do not agree with the current ones.
 
+## findings/ — results that stopped driving development
+
+| file | last touched | used | what it was | why it stopped |
+|---|---|---|---|---|
+| `VAKTHROS_FAILURE_MAP.md` | 2026-09-01 | 2026-08-28 | The vakthros failure-cluster result — 13 clusters over 325/330 takeover onsets, **0 owned by a single model**, min 5 / median 13 of 21 models per cluster, stable across bandwidths 40–120 yd and replicated on three other courses | Presented at МКР2 and not carried into gen6 planning. **The finding still holds** — it is retired because it no longer drives a decision, not because it was superseded. Emitted by `../defense/mkr2/tools/render6.py` from the same computation as the figure, so document and picture cannot disagree. Cite it on demand; do not re-derive it casually, the clustering method matters (single-link chains, mean-shift does not) |
+
 ## inventory/ — generated census output
 
 | file | last touched | used | what it was |
@@ -111,7 +125,7 @@ Two carry a warning worth keeping attached to them:
 Both are regenerable output, dated in their own filenames. They had been
 pending a keep/discard decision since 2026-08-27 without one being taken.
 
-## figures/ — exploration variants, MKR2 defense
+## figures/ — exploration variants, МКР2 defense
 
 Ten PNGs (~25 MB) produced while choosing how to render the vakthros failure
 map for the МКР2 deck. **None of them were presented.** The four that were

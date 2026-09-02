@@ -164,7 +164,7 @@ targeted. The one real redistribution is the `next` ring's share rising from
 
 ## 5. Connecting weights to live behaviour
 
-The live flights (`docs/results/2026-08-25_wild_preserve_flights.md`,
+The live flights (`docs/deprecated/results/2026-08-25_wild_preserve_flights.md`,
 `2026-08-25_combo_flights.md`) line up with the two findings above.
 
 **`vec512` -> more `next`-ring weight -> oscillation.** The `next` ring is by

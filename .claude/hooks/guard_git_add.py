@@ -14,7 +14,12 @@ import json, re, sys
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1\n.*?^\t*\2$",
                      re.MULTILINE | re.DOTALL)
 
-MASS = re.compile(r"\bgit\s+(?:-[^\s]+\s+)*add\b(?![^|;&]*\b--dry-run\b)"
+# NOTE on the --dry-run exemption: it must NOT be written `\b--dry-run\b`.
+# `\b` before a hyphen never matches after a space -- space and `-` are both
+# non-word characters, so there is no boundary between them. Written that way
+# the exemption silently never fired and `git add -A --dry-run`, which stages
+# nothing, was blocked like a real mass add. Use a lookbehind instead.
+MASS = re.compile(r"\bgit\s+(?:-[^\s]+\s+)*add\b(?![^|;&]*(?<![\w-])--dry-run\b)"
                   r"[^|;&]*?(?:\s-A\b|\s--all\b|\s-{1,2}\S*\s+\.(?:\s|$)|\s\.(?:\s|$))")
 
 

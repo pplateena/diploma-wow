@@ -199,10 +199,10 @@ w("| `vakthros_map_clean.png` | the map alone, no decoration, axes fill the figu
 w("| `vakthros_map_colorbar.png` | detachable colour scale, transparent |")
 w("| `vakthros_map_legend.png` | detachable line legend, transparent |")
 w("| `vakthros_map_all.png` | same figure with legend and heading attached |")
-Path("docs/VAKTHROS_FAILURE_MAP.md").write_text("\n".join(L) + "\n")
+Path("docs/deprecated/findings/VAKTHROS_FAILURE_MAP.md").write_text("\n".join(L) + "\n")
 
 print(f"clean map   crop {cw:.0f}x{ch:.0f} px, aspect {cw/ch:.3f}")
 print(f"red {nr} runs, gray {ng} runs, {len(CL)} clusters, {nbridge} compaction holes")
 print(f"compacted: {tf} ticks, {tp} with position, {(1-tp/tf)*100:.1f}% destroyed")
 print("wrote docs/deprecated/defense/mkr2/figures/vakthros_map_{clean,colorbar,legend}.png")
-print("wrote docs/VAKTHROS_FAILURE_MAP.md")
+print("wrote docs/deprecated/findings/VAKTHROS_FAILURE_MAP.md")
