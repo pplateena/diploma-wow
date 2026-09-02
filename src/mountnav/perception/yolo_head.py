@@ -98,7 +98,7 @@ class YoloRingDetector:
                   ) -> list[tuple[float, float, float, float, float, str]]:
         """Every box above `conf_floor` - independent of `self.
         conf_threshold` (the live-detection operating point) - for
-        display/eyeballing (docs/label_view_detections_tasks.md), not
+        display/eyeballing (docs/deprecated/planning/DONE_label_view_detections_tasks.md), not
         part of the `Detector` protocol. Returns (u, v, conf, w_norm,
         h_norm, class_name) tuples sorted best-confidence-first; w_norm/h_norm
         are box extents in the same [-1, 1]-span normalized scale as u/v.

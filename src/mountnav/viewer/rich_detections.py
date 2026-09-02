@@ -1,5 +1,5 @@
 """Raw, un-fused multi-detection display pipelines (round 2,
-docs/label_view_detections_tasks.md) - the single-target `Detector`
+docs/deprecated/planning/DONE_label_view_detections_tasks.md) - the single-target `Detector`
 protocol (`detect(Frame) -> Perception`) stays untouched; this is
 viewer-only display plumbing sitting alongside it.
 

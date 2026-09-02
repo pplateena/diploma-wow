@@ -313,7 +313,7 @@ def cosine_score(patches: np.ndarray, positive_centroid: np.ndarray,
     """Per-patch nearest-centroid score (roughly [-2, 2]), no localization -
     factored out of `score_patches` (2026-08-23) so the raw, un-localized
     field is independently available (`DinoRingDetector.score_grid`,
-    docs/label_view_detections_tasks.md's "show all head patches" ask,
+    docs/deprecated/planning/DONE_label_view_detections_tasks.md's "show all head patches" ask,
     applied here too since a `dino`-kind config is one of the two eligible
     "patch-scores" display modes)."""
     norm = patches / np.linalg.norm(patches, axis=1, keepdims=True)
@@ -402,7 +402,7 @@ class DinoRingDetector:
     def score_grid(self, frame: Frame) -> tuple[np.ndarray, int, int]:
         """Every patch's raw score (`cosine_score`, roughly [-2, 2]), no
         localization step - for display/eyeballing
-        (docs/label_view_detections_tasks.md), not part of the `Detector`
+        (docs/deprecated/planning/DONE_label_view_detections_tasks.md), not part of the `Detector`
         protocol. Returns (score[gh*gw], gh, gw)."""
         patches, gh, gw = extract_patch_grid(self.model, self.processor, frame.image,
                                               self.grid_target)

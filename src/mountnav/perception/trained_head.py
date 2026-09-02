@@ -194,7 +194,7 @@ class TrainedHeadDetector:
 
     def score_grid(self, frame: Frame) -> tuple:
         """Every patch's raw sigmoid score, no localization step - for
-        display/eyeballing (docs/label_view_detections_tasks.md), not part
+        display/eyeballing (docs/deprecated/planning/DONE_label_view_detections_tasks.md), not part
         of the `Detector` protocol. Returns (score[gh*gw], gh, gw)."""
         patches, gh, gw = extract_patch_grid(self.model, self.processor, frame.image,
                                               self.grid_target)

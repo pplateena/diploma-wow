@@ -1,5 +1,5 @@
 """Raw multi-detection display pipeline tests (round 2,
-docs/label_view_detections_tasks.md) - fake detectors only, no real
+docs/deprecated/planning/DONE_label_view_detections_tasks.md) - fake detectors only, no real
 model/GPU (matches this suite's speed convention)."""
 from __future__ import annotations
 

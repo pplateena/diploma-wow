@@ -8,14 +8,33 @@ Verified end-to-end on `data/episodes/live_policy_hybrid_gated_ts4_1`
 
 ## Files
 
-A policy session writes the normal episode plus one sidecar. Both have exactly
-one line per frame and are **1:1 aligned — line index == `frame_idx`**, so no
-join key is needed beyond position.
+A policy session writes the normal episode plus one sidecar. At **write time**
+both have exactly one line per frame and are 1:1 aligned — line index ==
+`frame_idx` — so no join key is needed beyond position.
 
-    frames.bin      the usual flat frame array
-    ticks.jsonl     one Tick per line  (what was RECORDED as the label)
-    policy.jsonl    one row per line   (what the POLICY did/wanted)
-    manifest.json   run metadata: execution mode, ensemble settings, etc.
+    frames.bin        the usual flat frame array
+    ticks.jsonl       one Tick per line  (what was RECORDED as the label)
+    policy.jsonl      one row per line   (what the POLICY did/wanted)
+    policy_full.jsonl the pre-compaction policy stream, where it exists
+    manifest.json     run metadata: execution mode, ensemble settings, etc.
+
+### ⚠ That alignment does NOT survive compaction
+
+**Compaction rewrites both `policy.jsonl` and `ticks.jsonl`**, dropping frames.
+On a compacted episode the 1:1 line/`frame_idx` correspondence above is gone,
+and any rate computed by counting rows in `policy.jsonl` is measured against a
+denominator that no longer represents the flight.
+
+This is not hypothetical. `takeover_pct` read from `policy.jsonl` on
+`g3_h4_rearm_wild` gave **26.44% against a true 1.84%** — a 14x error, and it
+stood unnoticed until 2026-08-28. **114 of 151 episodes are compacted.**
+
+Use **`policy_full.jsonl`** for any rate or count. It survives compaction
+intact, but carries no position, so it cannot be joined against the map. A
+manifest with a `compacted_from` key marks a compacted episode.
+
+See `docs/METRICS.md` §3. This section was written 2026-08-24, before
+compaction existed; the sections below it were verified then and still hold.
 
 Relevant fields:
 

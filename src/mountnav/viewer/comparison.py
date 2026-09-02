@@ -1,5 +1,5 @@
 """Pipeline predictions for the timeline's recorded-vs-predicted overlay
-(T2, docs/DONE_label_view_ui_tasks.md) - pure prediction logic kept out of Tk
+(T2, docs/deprecated/planning/DONE_label_view_ui_tasks.md) - pure prediction logic kept out of Tk
 callbacks per the doc's own convention reminder, so it's importable/
 testable without a display.
 
@@ -54,7 +54,7 @@ def next_color(n_existing: int) -> str:
 def recorded_deg_s(ticks: list[Tick], idx: int) -> tuple[float, float]:
     """The episode's own recorded action at `idx`, normalized to deg/s.
     `Tick.action.dyaw/dpitch` means different things by episode type
-    (docs/DONE_label_view_ui_tasks.md UNITS section): human recordings store
+    (docs/deprecated/planning/DONE_label_view_ui_tasks.md UNITS section): human recordings store
     raw evdev counts accumulated that tick (degrees = counts x
     DEG_PER_COUNT, then / tick_dt to get a rate); live-agent recordings
     already store commanded deg/s rates directly."""

@@ -1,0 +1,101 @@
+[
+ {
+  "course": "wild_preserve_stalom",
+  "mount": "quilan",
+  "run_hint": "g5_wild_opt1",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "wild_preserve_stalom",
+  "mount": "sandstone_drake",
+  "run_hint": "g5_wild_opt2",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "wild_preserve_stalom",
+  "mount": "obsidian_worldbreaker",
+  "run_hint": "g5_wild_bad1",
+  "section": "clean-bad",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "river_rapids",
+  "mount": "onyx_netherwing_drake",
+  "run_hint": "g5_river_opt1",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "river_rapids",
+  "mount": "sky_golem",
+  "run_hint": "g5_river_opt2",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "river_rapids",
+  "mount": "bronze_courser",
+  "run_hint": "g5_river_bad1",
+  "section": "clean-bad",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "vakthros_ascent",
+  "mount": "firework_rocket",
+  "run_hint": "g5_vak_opt1",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "vakthros_ascent",
+  "mount": "crimson_shreddertank",
+  "run_hint": "g5_vak_opt2",
+  "section": "clean-optimal",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ },
+ {
+  "course": "vakthros_ascent",
+  "mount": "arcanovoid_construct",
+  "run_hint": "g5_vak_bad1",
+  "section": "clean-bad",
+  "kind": "human",
+  "compacted": false,
+  "policy": "",
+  "n_frames": 0,
+  "note": "gen5 fresh dataset, speed rule active"
+ }
+]

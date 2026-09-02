@@ -494,7 +494,7 @@ class PickerScreen:
             log(f"picker: {len(rows)} rows / {_n} widgets | build {_build_ms:.0f} ms"
                 f" | LAYOUT {_lay_ms:.0f} ms ({_lay_ms/max(_n,1):.1f} ms/widget)"
                 f" | refresh total {1000*(_time.perf_counter()-_t0):.0f} ms"
-                + ("   <-- Tk realization, see docs/UI_PERFORMANCE.md"
+                + ("   <-- Tk realization, see docs/deprecated/sessions/UI_PERFORMANCE.md"
                    if _lay_ms > 1000 else ""))
 
         # drop checkbox state for episodes that no longer exist (stale key) -

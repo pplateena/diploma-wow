@@ -141,7 +141,7 @@ class FrameCanvas:
 
     def set_rich_detections(self, entries: list[dict]) -> None:
         """Round 2's "eyeball everything" raw-detection overlay
-        (docs/label_view_detections_tasks.md) - one entry per added
+        (docs/deprecated/planning/DONE_label_view_detections_tasks.md) - one entry per added
         detection-display pipeline:
         `{"mode": "boxes", "color": str, "boxes": [YoloBox, ...]}` or
         `{"mode": "patch-scores", "color": str, "score": ndarray,
@@ -434,7 +434,7 @@ class FrameCanvas:
                                      fill=dot["color"], outline="",
                                      tags="decision_overlay")
 
-        # round 2 (docs/label_view_detections_tasks.md): raw, un-fused
+        # round 2 (docs/deprecated/planning/DONE_label_view_detections_tasks.md): raw, un-fused
         # multi-detection display. Same tag-based delete+recreate as the
         # comparison arrows above, for the same reason (dynamic entry
         # count) - a "patch-scores" entry can be a few hundred cells, so

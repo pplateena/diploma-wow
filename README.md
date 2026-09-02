@@ -101,15 +101,22 @@ Note that **gen5 is a dataset generation, not a stage** — its policies
 
 ## `docs/`
 
-`devlog.md` is the record. `ROADMAP.md` tracks in-flight work across parallel
-paths. `FLIGHT_CARD_FORMAT.md` fixes the format for a flight card — a table of
+`devlog.md` is the record; `PROJECT.md` (repo root) is the source of truth for
+scope, architecture and current phase. `METRICS.md` is the consolidated metric
+record and carries live constraints — read it before trusting any takeover
+number. `FLIGHT_CARD_FORMAT.md` fixes the format for a flight card — a table of
 flights plus predictions written *before* flying, never edited afterwards; the
 cards themselves are `G5_FLIGHT_CARD.md`, `G4_TEST_CARD.md`, `WILD_FLIGHT_CARD.md`,
 `RACE_CARD.md`, `RERUN_CARD.md`. `PERCEPTION_V2.md`, `LABELING.md`,
 `EVAL_PROTOCOL.md`, `DAGGER_PROTOCOL.md`, `LIVE_CONTROL_UI.md` and the
-`*_CHEATSHEET.md` files are working references. `results/` holds per-round
-write-ups, `ideas.md` is a 2026-08 parking lot (untouched), and anything named
-`DONE_*` or `during_*` is a finished task list kept for provenance.
+`*_CHEATSHEET.md` files are working references. `VAKTHROS_FAILURE_MAP.md` holds
+the failure-cluster finding.
+
+`defense/` holds material produced for a defense presentation, frozen after the
+event. `deprecated/` holds documents that stopped being true or stopped being
+used — planning scaffolding, one-off session audits, the pre-gen3 per-round
+`results/` write-ups, and generated inventory. Its README is a lifecycle index,
+not a summary; nothing in there is current.
 
 ## Where things stand — 2026-08-27
 

@@ -229,7 +229,7 @@ class TimelineScreen:
         # round 2: raw multi-detection ("eyeball everything") display
         # pipelines - same id/cache/in-flight/wanted/shown shape as the
         # comparisons block above, mirrored deliberately (see
-        # docs/label_view_detections_tasks.md).
+        # docs/deprecated/planning/DONE_label_view_detections_tasks.md).
         self._rich_pipelines: list[BoxesPipeline | ScoreGridPipeline] = []
         # Tk BooleanVars must outlive the widget that reads them, or the
         # trace fires against a collected variable

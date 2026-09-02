@@ -33,7 +33,7 @@ with no translation step in between.
 
 A stage holds ~70 MB of YOLO checkpoints and `DetectorConfigPanel` is built
 three times per timeline screen, where construction time is already the
-tracked problem (docs/UI_PERFORMANCE.md). So discovery is a directory
+tracked problem (docs/deprecated/sessions/UI_PERFORMANCE.md). So discovery is a directory
 listing, and the md5 is computed only for the checkpoint actually selected -
 which is the only one whose identity anybody needs to see. Memoised on
 (path, mtime, size), so a retrain in place invalidates it.

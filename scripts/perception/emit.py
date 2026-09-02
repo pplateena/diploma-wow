@@ -103,7 +103,8 @@ def main() -> None:
                     help="override the derived variant directory name")
     ap.add_argument("--force", action="store_true")
     # ---- SelectParams. Defaults are the current operating point
-    # (docs/results/NEXT.md, devlog 2026-08-25 22:00), NOT neutral values.
+    # (docs/deprecated/results/NEXT.md — retired; note its holdout was stale —
+    # devlog 2026-08-25 22:00), NOT neutral values.
     ap.add_argument("--mass", default="density", choices=("density", "share"))
     ap.add_argument("--label-bonus", type=float, default=0.05)
     ap.add_argument("--patch-min-score", type=float, default=0.98)

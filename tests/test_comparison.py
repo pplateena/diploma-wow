@@ -1,5 +1,5 @@
 """Pure prediction-logic tests for the timeline's comparison overlay (T2,
-docs/DONE_label_view_ui_tasks.md) - `recorded_deg_s`/`pursuit_deg_s`/`next_color`
+docs/deprecated/planning/DONE_label_view_ui_tasks.md) - `recorded_deg_s`/`pursuit_deg_s`/`next_color`
 only; `PursuitPipeline`/`PolicyPipeline` need a real detector/GPU model and
 are exercised live, not here (project convention: fast suite, no GPU).
 """

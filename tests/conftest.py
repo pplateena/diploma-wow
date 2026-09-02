@@ -4,7 +4,7 @@ Two things live here, both about the cost of Tk (2026-08-27 test audit).
 
 **`MOUNTNAV_TIMING` is off for the whole suite.** The UI screens force a
 `update_idletasks()` pass purely so their layout cost is attributable in the
-terminal (`viewer/timing.py`, `docs/UI_PERFORMANCE.md`). Under XWayland that
+terminal (`viewer/timing.py`, `docs/deprecated/sessions/UI_PERFORMANCE.md`). Under XWayland that
 one pass realizes every widget at ~20-95 ms each - measured 2026-08-27,
 ~3.3 s per `PickerScreen` construct+destroy. Nothing in the suite ever maps a
 window, so realizing widgets nobody looks at buys the tests nothing at all.

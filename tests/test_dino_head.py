@@ -15,7 +15,7 @@ DIM = 8
 
 def test_cosine_score_matches_score_patches_before_localization():
     """`cosine_score` was factored out of `score_patches` (round 2,
-    docs/label_view_detections_tasks.md - `DinoRingDetector.score_grid`
+    docs/deprecated/planning/DONE_label_view_detections_tasks.md - `DinoRingDetector.score_grid`
     needs the raw field, not just the localized result) - confirms the
     refactor didn't change the computed score itself."""
     positive_centroid = _unit(np.ones(DIM))

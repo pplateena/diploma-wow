@@ -1,4 +1,4 @@
-"""YoloRingDetector.all_boxes tests (round 2, docs/label_view_detections_tasks.md)
+"""YoloRingDetector.all_boxes tests (round 2, docs/deprecated/planning/DONE_label_view_detections_tasks.md)
 - a fake ultralytics-shaped result, no real model/weights loaded (matches
 this suite's speed convention: fast, synthetic/fake data only)."""
 from __future__ import annotations

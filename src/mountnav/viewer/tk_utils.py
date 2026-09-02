@@ -119,7 +119,7 @@ def release_variables(owner) -> None:
     A `tk.Variable` registers a Tcl variable that survives its widget being
     destroyed, and its traces survive with it. Screens that create one per row
     therefore leak per swap - measured at ~88 variables and ~51 commands each,
-    with layout time rising in step (2026-08-24, docs/UI_PERFORMANCE.md).
+    with layout time rising in step (2026-08-24, docs/deprecated/sessions/UI_PERFORMANCE.md).
 
     Safe to call twice, and safe on a partially-built screen: anything that
     cannot be released is skipped rather than raising during teardown."""

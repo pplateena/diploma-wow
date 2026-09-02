@@ -471,7 +471,11 @@ Give the agent the same discipline every time:
   report — the user reviews, then approves commit and push separately.
 - **Verify the suite before committing** and report the measured count. Never
   commit a tree whose tests were not run.
-- **Never add a `Co-Authored-By: Claude` trailer** — see the top-level rule.
+- **Never add a `Co-Authored-By: Claude` trailer, and never a
+  `Claude-Session:` line.** This is enforced, not remembered:
+  `attribution` is set to empty in both `.claude/settings.json` and the
+  user-level settings. If a future default reintroduces either trailer,
+  the setting wins — leave it that way.
 - The commit message says what actually changed and, after a gap, says plainly
   that maintenance lapsed rather than inventing a history that never existed.
 
