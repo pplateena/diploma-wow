@@ -3,7 +3,7 @@
 > **STATUS: COMPLETED 2026-08-23** (confirmed by the user; implemented in a
 > parallel session — see `src/mountnav/viewer/comparison.py`, the
 > `_comparisons` machinery in `timeline_screen.py`, and their tests).
-> Kept for reference. Follow-up round: `docs/label_view_detections_tasks.md`.
+> Kept for reference. Follow-up round: `DONE_label_view_detections_tasks.md` (same folder).
 
 Written 2026-08-23 by a Claude session working on the policy stack, for a
 fresh session to implement `scripts/label_view.py` UI changes. Read

@@ -41,7 +41,7 @@ for l in sorted(set(lab.tolist())):
                    r68=max(float(np.percentile(np.linalg.norm(sel-c, axis=1), 68)), 25.0)))
 CL.sort(key=lambda d: -d["n"])
 
-img = np.array(Image.open("docs/defense/mkr2/figures/azure_span_full_map.png").convert("RGB"))
+img = np.array(Image.open("docs/deprecated/defense/mkr2/figures/azure_span_full_map.png").convert("RGB"))
 H, W = img.shape[:2]; AX, AY = MAP_FRAC[0]*W, MAP_FRAC[1]*H
 f = lambda x, y: (AX + (START_WORLD[1]-y)/YPP, AY - (x-START_WORLD[0])/YPP)
 CMAP, NORM = plt.get_cmap("turbo"), colors.Normalize(vmin=1, vmax=NMOD)
@@ -80,7 +80,7 @@ for d in CL:
                 xytext=(d["r68"]/YPP*0.75, d["r68"]/YPP*0.75), fontsize=10,
                 weight="bold", color=col, zorder=8, path_effects=HALO)
 ax.set_xlim(X0, X1); ax.set_ylim(Y1, Y0); ax.axis("off")
-fig.savefig("docs/defense/mkr2/figures/vakthros_map_clean.png", dpi=200, pad_inches=0)
+fig.savefig("docs/deprecated/defense/mkr2/figures/vakthros_map_clean.png", dpi=200, pad_inches=0)
 plt.close(fig)
 
 # ---- detachable colorbar ----------------------------------------------------
@@ -89,7 +89,7 @@ cax = fig.add_axes([0.06, 0.05, 0.26, 0.90])
 sm = cm.ScalarMappable(norm=NORM, cmap=CMAP); sm.set_array([])
 cb = fig.colorbar(sm, cax=cax)
 cb.set_label(f"models needing help here (of {NMOD})", fontsize=11)
-fig.savefig("docs/defense/mkr2/figures/vakthros_map_colorbar.png", dpi=200,
+fig.savefig("docs/deprecated/defense/mkr2/figures/vakthros_map_colorbar.png", dpi=200,
             bbox_inches="tight", pad_inches=0.05, transparent=True)
 plt.close(fig)
 
@@ -102,7 +102,7 @@ ax.legend(handles=[
     plt.Line2D([], [], color=GREEN, lw=2, ls=(0, (5, 4)),
                label="human clean-optimal (reference)")],
     loc="center", fontsize=12, frameon=False)
-fig.savefig("docs/defense/mkr2/figures/vakthros_map_legend.png", dpi=200,
+fig.savefig("docs/deprecated/defense/mkr2/figures/vakthros_map_legend.png", dpi=200,
             bbox_inches="tight", pad_inches=0.05, transparent=True)
 plt.close(fig)
 
@@ -120,7 +120,7 @@ L = []
 w = L.append
 w("# Vakthros failure map — statistics\n")
 w("Every number here is emitted by the renderer that draws the figure")
-w("(`docs/defense/mkr2/figures/vakthros_map_clean.png`), so the document and the picture")
+w("(`docs/deprecated/defense/mkr2/figures/vakthros_map_clean.png`), so the document and the picture")
 w("cannot drift apart. Regenerate both together.\n")
 w("## Sample\n")
 w(f"- **{len(ALL)} policy flights** on Vakthros Ascent, **{NMOD} distinct models**,")
@@ -204,5 +204,5 @@ Path("docs/VAKTHROS_FAILURE_MAP.md").write_text("\n".join(L) + "\n")
 print(f"clean map   crop {cw:.0f}x{ch:.0f} px, aspect {cw/ch:.3f}")
 print(f"red {nr} runs, gray {ng} runs, {len(CL)} clusters, {nbridge} compaction holes")
 print(f"compacted: {tf} ticks, {tp} with position, {(1-tp/tf)*100:.1f}% destroyed")
-print("wrote docs/defense/mkr2/figures/vakthros_map_{clean,colorbar,legend}.png")
+print("wrote docs/deprecated/defense/mkr2/figures/vakthros_map_{clean,colorbar,legend}.png")
 print("wrote docs/VAKTHROS_FAILURE_MAP.md")

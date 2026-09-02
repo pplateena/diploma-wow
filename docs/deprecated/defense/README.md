@@ -29,5 +29,5 @@ This material lived directly in `docs/` until 2026-09-01. Devlog entries written
 before that date refer to the old locations (`docs/SPEECH_MKR2.md`,
 `docs/figures/…`, `azure_span_full_map.png` at the repo root). Those references
 were left as written — the devlog is a chronological record and rewriting past
-entries to match a later layout would falsify it. Add the `docs/defense/mkr2/`
+entries to match a later layout would falsify it. Add the `docs/deprecated/defense/mkr2/`
 prefix when following one.

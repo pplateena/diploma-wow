@@ -41,3 +41,12 @@ data/live_control_prefs.json
 # The round ledger is a live append-only index, rewritten on every agent
 # run. It is a disposable lead-index, not history.
 .claude/round-ledger.md
+
+# Figures and rendered decks. Large, binary, and regenerable from
+# docs/deprecated/defense/mkr2/tools/ where the source episodes still exist.
+# 25 MB of exploration PNGs reached history once (a439f83) before this rule
+# existed; keep it that way by never adding an image path by hand.
+# Exception: docs/labeling_examples/ is inline documentation content, small
+# (240 KB) and rendered by docs/LABELING.md itself.
+docs/**/figures/
+*.pdf

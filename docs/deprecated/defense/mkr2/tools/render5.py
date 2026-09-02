@@ -93,7 +93,7 @@ for l in sorted(set(lab.tolist())):
 CL.sort(key=lambda d: -d["n"])
 
 START_WORLD, MAP_FRAC = (-2257.4, -2721.9), (0.713, 0.247)
-img = np.array(Image.open("docs/defense/mkr2/figures/azure_span_full_map.png").convert("RGB"))
+img = np.array(Image.open("docs/deprecated/defense/mkr2/figures/azure_span_full_map.png").convert("RGB"))
 H, W = img.shape[:2]; AX, AY = MAP_FRAC[0]*W, MAP_FRAC[1]*H
 f = lambda x, y: (AX + (START_WORLD[1]-y)/YPP, AY - (x-START_WORLD[0])/YPP)
 CMAP, NORM = plt.get_cmap("turbo"), colors.Normalize(vmin=1, vmax=NMOD)
@@ -152,6 +152,6 @@ sub = {"all": "gray = all 33 flights (compacted ones truncated to takeover +/- p
        "interp": "gray = all 33 + INFERRED straight bridges across compaction holes"}[MODE]
 ax.set_title(f"Where the policy needs a human on Vakthros Ascent   [{MODE}]\n{sub}",
              fontsize=13)
-out = f"docs/defense/mkr2/figures/vakthros_map_{MODE}.png"
+out = f"docs/deprecated/defense/mkr2/figures/vakthros_map_{MODE}.png"
 fig.savefig(out, dpi=150, bbox_inches="tight")
 print(f"{MODE:12s} -> {out}   red {nr} runs, gray {ng} runs, bridges {nb}")

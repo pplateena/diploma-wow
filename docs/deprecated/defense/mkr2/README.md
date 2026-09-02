@@ -38,7 +38,7 @@ as evidence of how the figures were made, **not** as maintained scripts:
 - `cbar.py` — the horizontal colorbar
 
 Run from the repo root with `tools/` importable, e.g.
-`PYTHONPATH=docs/defense/mkr2/tools .venv/bin/python -u docs/defense/mkr2/tools/render6.py`.
+`PYTHONPATH=docs/deprecated/defense/mkr2/tools .venv/bin/python -u docs/deprecated/defense/mkr2/tools/render6.py`.
 Output paths were updated to this folder when the scripts were archived; that
 edit has **not** been re-run and verified. They also read `data/episodes/`, so
 they only work where those episodes still exist.

@@ -1,7 +1,7 @@
 # Vakthros failure map — statistics
 
 Every number here is emitted by the renderer that draws the figure
-(`docs/defense/mkr2/figures/vakthros_map_clean.png`), so the document and the picture
+(`docs/deprecated/defense/mkr2/figures/vakthros_map_clean.png`), so the document and the picture
 cannot drift apart. Regenerate both together.
 
 ## Sample

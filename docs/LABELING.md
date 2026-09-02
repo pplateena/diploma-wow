@@ -30,7 +30,7 @@ and re-deriving it in the moment is how a label set drifts.
 After each box a **modal prompt** takes the two classes — it blocks until
 answered, so a box can never land unclassified:
 
-| axis A — occlusion | key | | axis B — traversability | key |
+| axis A — occlusion | key | | axis B — traversability (parked, see below) | key |
 |---|---|---|---|---|
 | `clear` | `1` | | `open` | `q` |
 | `soft` | `2` | | `partial` | `w` |
@@ -222,6 +222,39 @@ cannot read — it is not the answer to *this* one.)
 ---
 
 ## Axis B — traversability (`current` only)
+
+> ### ⚠ Axis B is PARKED — out of scope as of 2026-09-02
+>
+> **Nothing downstream consumes it.** Traced end to end on 2026-09-02:
+>
+> - `prepare_yolo_dataset.py` uses **only** `cls` + bbox. Both label axes are
+>   discarded before training.
+> - The 18-column policy vector is detection geometry and recency
+>   (`features_v2.WITH_PASSAGE`). **No condition feature of any kind.**
+> - `Perception.traversability` is a schema field that **every** detector sets
+>   to `None`; `fallback.py` only passes the `None` through.
+> - The sole consumers are `perception/condition.py`, `hybrid/train_condition.py`
+>   and `hybrid/sweep_condition.py`. `condition` is imported by nothing in
+>   `policy/`, `loop/`, `actuation/` or `detector_config.py` — **it is not in
+>   the online path.** One checkpoint exists,
+>   `data/models/hybrid/heads/condition.pt`.
+>
+> The project recorded this itself around 2026-08-23: *"the condition predictor
+> stops gaining training data while this is on. Correct trade while detector
+> precision is the bottleneck, but axis B is parked rather than progressing."*
+>
+> **The owner's call, 2026-09-02:** *"trav ocl might be a possible pivot for the
+> project later, but currently entirely besides the goal. I leave it aside of
+> current scope, because it doesn't seem to be that useful at the end, and is
+> very hard and time taxing to do."*
+>
+> **So: do not re-invest in axis B, and do not treat the parked state as a gap
+> to be closed.** It is a deliberate pivot option held in reserve. The section
+> below is kept because the labels already collected use this vocabulary and
+> must stay readable — not because the question is being asked going forward.
+>
+> Axis A (occlusion) is **not** parked: it still drives `label_stats.py` quality
+> review, even though it too is dropped before YOLO training.
 
 Whether a line exists through the opening **from this viewpoint**.
 

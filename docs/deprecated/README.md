@@ -51,6 +51,25 @@ Where a claim could not be evidenced, it is left out rather than guessed.
 | `TEST_AUDIT.md` | 2026-08-27 | never | Audit of the test suite, dated in its own title | A snapshot of a suite that has since changed — it audited a tree whose test count has since moved to 1108 |
 | `UI_PERFORMANCE.md` | 2026-08-24 | 2026-08-24 | Investigation into label_view/live UI slowdown. Self-marked **RESOLVED 2026-08-24** | Root cause was environmental, not code: Xwayland realization cost degrades across a session, 250x with no code change. Closed. **Still cited by four live source files** — see below |
 
+## defense/ — МКР2 presentation material, retired 2026-09-02
+
+The mid-term qualification defense (presented 2026-08-28, passed) and everything
+produced for it: speech script, anticipated Q&A, handover document, showcase
+flight card, the figure-rendering tools, and the deck.
+
+Retired as a whole once the event was over — it is a record of one
+presentation, not a working reference. It stays frozen: defense material is
+never retro-edited to match a later understanding.
+
+**Its figures and `deck_final.pdf` are gitignored, not committed** — see
+`figures/` below and the `.gitignore` note.
+
+## cards/ — flight cards split from a document that outlived them
+
+| file | last touched | used | what it was | why it stopped |
+|---|---|---|---|---|
+| `SPEED_RULE_FLIGHT_CARD_2026-08-27.md` | 2026-08-27 | 2026-08-27 | The flight-card half of `SPEED_RULE_CHEATSHEET.md` — three planned flights and their pre-flight predictions | Split out 2026-09-02 when that file became the speed-control mechanic spec. **Its Actual results were never filled in**, and predictions are never edited after the fact, so it is preserved verbatim. The mechanic has since gained escalation, recharge, and an absolute SLOW re-arm, so its predictions describe a rule that no longer exists in that form |
+
 ## results/ — per-round result records, 2026-08-24 to 2026-08-26
 
 Eleven records from the v1/gen2-era rounds. Every one is superseded as *current
@@ -96,9 +115,9 @@ pending a keep/discard decision since 2026-08-27 without one being taken.
 
 Ten PNGs (~25 MB) produced while choosing how to render the vakthros failure
 map for the МКР2 deck. **None of them were presented.** The four that were
-remain in `docs/defense/mkr2/figures/`.
+remain in `docs/deprecated/defense/mkr2/figures/`.
 
-Regenerable by `docs/defense/mkr2/tools/` — but only where the underlying
+Regenerable by `docs/deprecated/defense/mkr2/tools/` — but only where the underlying
 `data/episodes/` still exist, which the maintenance round may change. That is
 why they are retired here rather than deleted.
 
@@ -130,5 +149,5 @@ weeks.
   The devlog is a chronological record; rewriting past entries to match a later
   layout would falsify it. Add the `docs/deprecated/<group>/` prefix when
   following a link.
-- **`docs/defense/mkr2/HANDOVER_BRIDGE.md`** likewise. Defense material is
+- **`docs/deprecated/defense/mkr2/HANDOVER_BRIDGE.md`** likewise. Defense material is
   frozen after the event by policy.
