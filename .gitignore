@@ -56,3 +56,10 @@ docs/**/figures/
 # about the previous one. The real record is the commit message itself.
 docs/COMMIT_PLAN.md
 docs/COMMIT_PLAN.msg
+
+# The extracted vision store: 1,364 labelled frames lifted out of the episodes
+# before the 2026-09-05 retirement, as a flat memmap. Gitignored like every
+# other data/ tree -- but UNLIKE them it is NOT regenerable: the episodes it
+# came from are gone. It is the only copy of the detector training set.
+# scripts/verify_vision_store.py can no longer re-verify it against sources.
+data/vision/

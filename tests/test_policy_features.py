@@ -433,11 +433,18 @@ def test_vector_meta_carries_normalization(tmp_path):
     every vector policy trained in that window loaded with KeyError
     'norm_mean' - and only failed at flight time, never in training.
 
-    The only thing allowed to skip this is the cache not being checked out,
-    and that is decided BEFORE the subprocess runs (2026-08-27). It used to
-    skip on any non-zero exit, so `train_policy.py` failing for any reason at
-    all - including the one this test is here to catch - read as "no cache"
-    and went green.
+    Skipping is decided BEFORE the subprocess runs (2026-08-27) and may only
+    ever be decided on missing fixture data. It used to skip on any non-zero
+    exit, so `train_policy.py` failing for any reason at all - including the
+    one this test is here to catch - read as "no cache" and went green. Do not
+    move a skip past the subprocess call to make a failure go away.
+
+    2026-09-05: the holdout episode joined the precondition. `run22` was one
+    of 138 episodes retired that day, and `--holdout` validates against
+    `data/episodes/`, so the run failed at argument parsing - a missing
+    fixture reported as a real failure. Checking it up front keeps the
+    "never skip on a subprocess failure" rule intact while making the
+    precondition tell the truth about what this test needs.
     """
     import subprocess, sys, pytest, torch
     from pathlib import Path
@@ -445,6 +452,9 @@ def test_vector_meta_carries_normalization(tmp_path):
     cache = Path("data/policy_cache/hybrid")
     if not cache.is_dir() or not any(cache.iterdir()):
         pytest.skip(f"needs {cache}")
+    holdout = Path("data/episodes/run22")
+    if not holdout.is_dir():
+        pytest.skip(f"needs {holdout} (retired 2026-09-05)")
     out = tmp_path / "v.pt"
     r = subprocess.run([sys.executable, "scripts/train_policy.py",
                         "--model", "vector", "--per-class", "--sections", "clean",

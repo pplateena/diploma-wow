@@ -1,10 +1,12 @@
 # scripts / hybrid — active
 
-The **two-class** perception pipeline (`current` / `next`). New scripts
-rather than edits to `scripts/mvp/`, for the same reason the models and
-labels were stashed: those scripts, labels and checkpoints are one frozen
-generation, and changing them in place would make every archived number
-unreproducible while leaving nothing that reproduces them.
+The **two-class** perception pipeline (`current` / `next`). Built as new
+scripts rather than edits to the single-class `scripts/mvp/` pipeline, so that
+one frozen generation stayed reproducible while the next was built beside it.
+
+`scripts/mvp/` was retired on 2026-09-05, once the episodes it was measured on
+were deleted and it could no longer reproduce anything. The separation still
+stands as the reason this directory exists.
 
 | script | what it does |
 |---|---|

@@ -115,6 +115,36 @@ Two carry a warning worth keeping attached to them:
 |---|---|---|---|---|
 | `VAKTHROS_FAILURE_MAP.md` | 2026-09-01 | 2026-08-28 | The vakthros failure-cluster result — 13 clusters over 325/330 takeover onsets, **0 owned by a single model**, min 5 / median 13 of 21 models per cluster, stable across bandwidths 40–120 yd and replicated on three other courses | Presented at МКР2 and not carried into gen6 planning. **The finding still holds** — it is retired because it no longer drives a decision, not because it was superseded. Emitted by `../defense/mkr2/tools/render6.py` from the same computation as the figure, so document and picture cannot disagree. Cite it on demand; do not re-derive it casually, the clustering method matters (single-link chains, mean-shift does not) |
 
+## models/ — the record of deleted checkpoints
+
+Unlike everything else here, this documents artifacts that **no longer exist**
+rather than documents that stopped being useful.
+
+| file | covers | why it exists |
+|---|---|---|
+| `RETIRED_POLICIES.md` | 107 policy checkpoints, 4.06 GB, deleted 2026-09-05 | The checkpoints are gone; this is what remains of them |
+| `RETIRED_MVP_STAGE.md` | the whole `mvp` stage — 13 files, 288 MB, deleted 2026-09-05 | Same. Includes the stage README verbatim, and why a stage kept *for reproducibility* was deleted once its episodes were |
+
+It carries the `scripts/model_registry.py --archived --md` table taken
+immediately before deletion — derived from each checkpoint's own `meta`, so it
+could not drift — plus the eight `retired_*/` and `archive_*/` READMEs that
+existed (5 of the 13 directories had none), verbatim,
+which were the only account of what each group was and what it measured.
+
+**It also records a convention this deletion broke.**
+`data/models/hybrid/README.md` states that retiring a checkpoint here is *"a
+move and never a delete"* — moving it into a `retired_*/` subdirectory drops it
+from every dropdown while leaving it loadable by explicit path. Those thirteen
+subdirectories were that mechanism working as designed, and were deleted anyway
+on the owner's instruction, trading ~4 GB of lineage for a tree holding only
+what the next generation stands on. A checkpoint named in that file **cannot be
+reloaded**.
+
+Kept live: `g3_pass_split`, `g5_bigdata`, `g5_gen3clean`, plus all 9 YOLO and
+13 DINO weights. The three operating-point files were verified byte-identical
+after the deletion — their md5s are recorded in the lineage of every emitted
+detection set, and a change throws SENSOR MISMATCH on every flight.
+
 ## inventory/ — generated census output
 
 | file | last touched | used | what it was |
@@ -131,9 +161,11 @@ Ten PNGs (~25 MB) produced while choosing how to render the vakthros failure
 map for the МКР2 deck. **None of them were presented.** The four that were
 remain in `docs/deprecated/defense/mkr2/figures/`.
 
-Regenerable by `docs/deprecated/defense/mkr2/tools/` — but only where the underlying
-`data/episodes/` still exist, which the maintenance round may change. That is
-why they are retired here rather than deleted.
+**No longer regenerable.** `docs/deprecated/defense/mkr2/tools/` produced them
+from `data/episodes/`, and the 2026-09-05 retirement deleted 138 of the 151
+episodes — including every one those figures were drawn from. The tools still
+parse; they have nothing left to read. Retired here rather than deleted, which
+is now the only reason they exist at all.
 
 ---
 

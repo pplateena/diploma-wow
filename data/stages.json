@@ -3,15 +3,10 @@
   "stages": [
     {
       "name": "mvp",
-      "title": "MVP - theory probe (through 2026-08-23)",
+      "title": "MVP - theory probe (through 2026-08-23), RETIRED 2026-09-05",
       "status": "archived",
-      "description": "Single-class ring labels grown incrementally over run1-run20. Produced the DINO trained head, the YOLO comparison, and the first chunked action policies. Frozen: kept for reproducing every number in docs/devlog.md up to 2026-08-23. Do not add labels here.",
-      "holdout": [
-        "run5",
-        "run10",
-        "run15",
-        "run20"
-      ]
+      "description": "RETIRED 2026-09-05 \u2014 `data/models/mvp/` and `scripts/mvp/` are deleted. Single-class ring labels grown incrementally over run1-run20. Produced the DINO trained head, the YOLO comparison, and the first chunked action policies.\n\nIt was kept frozen so its numbers stayed reproducible. The same 2026-09-05 retirement deleted run1-run20, the episodes it was trained and scored on, so nothing it held could reproduce anything; artifacts that cannot reach their own inputs only look reproducible. The numbers remain in docs/devlog.md, 2026-08-07 to 2026-08-21; the inventory is in docs/deprecated/models/RETIRED_MVP_STAGE.md.\n\nThe stage stays DECLARED so `mountnav.stages` can still name it and old references resolve to something honest rather than a KeyError. `data/labels/mvp/ring_bboxes.json` (1582 records) and `data/policy_cache/mvp/` survive but are orphaned \u2014 every episode they point at is gone.",
+      "holdout": []
     },
     {
       "name": "hybrid",
@@ -23,6 +18,13 @@
         "run4",
         "run22"
       ]
+    },
+    {
+      "name": "atlas",
+      "title": "Atlas - course maps and spatial grounding",
+      "status": "active",
+      "description": "DECLARED 2026-09-02, NOT YET THE RESOLUTION TARGET - `active` above is still `hybrid`. There is deliberately no cross-stage fallback, so flipping `active` to a stage with no trained artifacts breaks model resolution in every UI. Flip it when atlas has a detector; archive `hybrid` only when atlas has a policy comparable to g3_pass_split, which is the only baseline a first atlas result can be measured against.\n\nThe stage's pivot: the apparatus stops being a variable. Ring maps in world coordinates make completion, progress-at-takeover and per-ring difficulty measurable for the first time - `Telemetry.ring_index` is a literal 0 on every frame ever recorded and no addon API exposes checkpoint progress, so until these maps exist, goal completion cannot be scored at all. With the recorder format and the metric set frozen alongside them, experiments vary data and features only.\n\n`holdout` is deliberately EMPTY: no atlas episodes exist yet, and the intended unit is held-out COURSES rather than runs, which this field cannot express. An empty holdout is visibly incomplete; a wrong one is silently harmful. Fill it at the recorder freeze.",
+      "holdout": []
     }
   ]
 }

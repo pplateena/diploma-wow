@@ -10,9 +10,21 @@ rule it enforces was written after the failure it describes:
 """
 import json, re, sys
 
+#: Heredoc bodies are script text, not shell syntax. Without stripping them a
+#: Python format spec (`{'eps':>5}`) reads as a redirect, and an inline script
+#: is exactly what a data sweep is. Same fix, same reason, as guard_git_add.
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1\n.*?^\t*\2$",
+                     re.MULTILINE | re.DOTALL)
+
+#: A shell redirect is whitespace-preceded (`cmd > f`, `cmd >> f`) or an
+#: explicit fd (`2> f`). `2>&1` is not a file redirect and is allowed.
+REDIRECT = re.compile(r"(?:(?<=\s)>>?|(?<![0-9<>&])\d>)\s*(?!&[12])[^\s&|;<>]")
+
+
 def problems(cmd: str) -> list[str]:
+    cmd = HEREDOC.sub("<<STRIPPED", cmd)
     out = []
-    if re.search(r"(?<![0-9<>])>>?\s*(?!&[12])\S", cmd):
+    if REDIRECT.search(cmd):
         out.append("redirects stdout/stderr to a file (the harness shows what "
                    "the command prints; a redirect hides it)")
     if re.search(r"&\s*$", cmd) or re.search(r"&\s*\n", cmd):

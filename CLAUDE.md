@@ -49,9 +49,11 @@ Common scripts (all under `scripts/`, run with `.venv/bin/python`):
 - `hybrid/` — the current two-class (`current`/`next`) perception pipeline:
   `train_dino_heads.py`, `prepare_yolo_dataset.py`, `train_yolo.py`. All
   `--stage`-aware; holdouts come from `data/stages.json`.
-- `mvp/` — the frozen single-class pipeline that produced every devlog number
-  up to 2026-08-23. Archived alongside `data/{labels,models}/mvp/`; do not
-  modify to add features, add them under `hybrid/` instead.
+- `mvp/` — **retired 2026-09-05.** The frozen single-class pipeline that
+  produced the devlog numbers up to 2026-08-23. It was kept so those numbers
+  stayed reproducible; the 2026-09-05 retirement deleted `run1`-`run20`, the
+  episodes every one of them was measured on, so nothing it contained could
+  reproduce anything any more. The numbers remain in `docs/devlog.md`.
 - `label_stats.py` — consistency review of a stage's label set.
 - `gen_fields.py` — regenerate `src/mountnav/fields.py` after editing
   `addon/MountNavTelemetry/fields.lua` (the Lua field table is the single source of

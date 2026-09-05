@@ -751,7 +751,8 @@ wasted detour: it is the outcome D1 predicted, with evidence behind it.
 ### Phase 5 — Learned perception: frozen backbone, trained head, YOLO — **met 2026-08-21**
 
 Deliverables: `perception/{dino_head,trained_head,yolo_head,fallback}.py`,
-`perception/base.py`'s `Detector` protocol, `scripts/mvp/` (now frozen).
+`perception/base.py`'s `Detector` protocol, and `scripts/mvp/` (retired
+2026-09-05 — see below).
 
 - [x] Domain-gap sanity check (2026-08-07) — frozen DINOv2 separates ring from
       background crops at 90–95% 1-NN accuracy on WoW's stylised rendering, so
@@ -787,10 +788,12 @@ Deliverables: `perception/{dino_head,trained_head,yolo_head,fallback}.py`,
    offline/live gaps that recur through the rest of this plan.
 
 Every threshold and checkpoint from this phase is superseded — by the two-class
-split (Phase 9) and then by perception_v2 (Phase 11). The pipeline is frozen
+split (Phase 9) and then by perception_v2 (Phase 11). The pipeline was frozen
 under `scripts/mvp/` alongside `data/{labels,models}/mvp/` so that its numbers
-stay reproducible; add features under `hybrid/` or `perception_v2/`, never
-there. Numbers: `docs/devlog.md`, 2026-08-07 → 2026-08-21.
+stayed reproducible. **That is no longer true and the pipeline is retired
+(2026-09-05):** the same round deleted `run1`-`run20`, the episodes it was
+trained and scored on, so the artifacts could no longer reproduce their own
+results. Numbers: `docs/devlog.md`, 2026-08-07 → 2026-08-21.
 
 ### Phase 6 — Traversability head — **not built, deliberately**
 

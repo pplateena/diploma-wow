@@ -12255,3 +12255,321 @@ silently resolved**: the qualitative claim — the gate opens WIDER live than
 in training, not more OFTEN — holds under both versions (mean-when-open
 0.681 vs 0.586–0.574; frac>alpha is nearly flat, 42% vs 38–39%), but the
 exact train-side figures in the brief could not be confirmed here.
+
+## 2026-09-05 — The retirement: 138 episodes and 107 checkpoints deleted, 1,364 labelled frames lifted out first, and three different totals for the same bytes
+
+The maintenance round CLAUDE.md had blocked until the demo and the development
+round closed. The documentation half landed in `1a37135`..`c60da4e`; this is
+the data and code half. It is the largest destructive round the project has
+had, and most of what it destroyed cannot be re-measured, so this entry
+separates hard — what is still on disk and was re-derived here — from what is
+now only a claim in a document.
+
+### The extraction gate, which had to happen first
+
+1,364 labelled frames lifted out of 34 episodes into a flat memmap before those
+episodes were deleted. **This was the only irreversible-if-skipped step in the
+round**: those frames were the entire detector training set and lived inside
+episodes that were about to go.
+
+Re-derived directly, all four counts agreeing independently:
+
+- `data/vision/manifest.json` — `n_frames` **1364**, `frame_shape`
+  `[1072, 1920, 3]`, `uint8`, **34** `source_episodes`.
+- `index.jsonl` — **1364** lines, **34** distinct episodes.
+- `frames.bin` — 8,422,318,080 bytes ÷ (1072·1920·3) = **1364.0** rows exactly,
+  no remainder and no unused tail.
+- `data/labels/hybrid/ring_bboxes.json` — **1387** records over **37**
+  episodes. 1387 − 1364 = **23**; 37 − 34 = **3**.
+
+Those 23 are the orphans, and they are the point of the whole exercise. They
+belong to `live_policy_hybrid_h8_clean_1`, `live_policy_hybrid_h8_perclass_1`
+and `live_yolo_2class_dino_head_current_1` — three episodes deleted at some
+earlier, unrecorded point *without* their labels. Confirmed here by set
+difference against the store's source list, not taken from the brief. They are
+unrecoverable, and they are a working example of the failure this extraction
+was built to prevent.
+
+The extractor's safety property, read out of the code rather than the brief
+(`scripts/extract_vision_store.py`, 224 lines):
+
+```
+got = seqs[fi]
+if got == -1:
+    skipped_sentinel += 1
+    ...  continue
+if got != rec.get("seq"):
+    _log(f"ABORT: {name}[{fi}] seq mismatch — label says ...")
+    return 2
+```
+
+Compaction reindexes frames and labels together, so a drifted `frame_idx` would
+have copied the **wrong pixels** into a store whose sources were then deleted —
+silently, and undetectably afterwards. Every frame is checked against
+`Tick.seq` before the copy, and a mismatch aborts the entire run rather than
+skipping the row. `seq == -1`, the documented failed-decode sentinel, can never
+*confirm* a match, so such frames are skipped and counted rather than trusted.
+Neither path fired: **0 rows in `index.jsonl` carry `seq == -1`**, and 0 rows
+are missing, since row count equals label count minus exactly the 23 known
+orphans.
+
+Verification is reported as having run three times, byte-for-byte against the
+originals while both still existed — 1,364 rows, 0 pixel / 0 seq / 0 box
+mismatches. **That could not be re-derived here and never can be again**: no
+run log was kept in the repo, and `scripts/verify_vision_store.py` compares
+against `data/episodes/`, where 0 of the 34 source episodes now survive. The
+script's own docstring states the same thing prospectively. What *is* checkable
+now — row/line/byte/label arithmetic, sentinel count, provenance keys
+(`row`, `episode`, `frame_idx`, `seq`, `section`, `course`, `mount`, `fov`,
+`boxes`) — all agrees.
+
+**A limit the brief did not state**: of the 1,364 rows, **1,102 carry at least
+one box and 262 carry none**. The store is 19% negative frames. Anything that
+quotes "1,364 labelled frames" as a positive-example count is wrong by that
+margin.
+
+Size: **8.42 GB / 7.84 GiB**. The brief's "7.84 GB" is the GiB figure; the
+value is right, the unit is not. `data/vision/` is now gitignored with a
+comment saying so, and it is the only copy — unlike every other `data/` tree it
+is **not regenerable**.
+
+### Episodes: 151 → 13 on disk, but three different figures for what that freed
+
+Confirmed directly: `data/episodes/` holds **13** episodes — 7 `dag_*` and 6
+`g5_*_opt*`, totalling **144.7 GB / 134.7 GiB**. The dagger seven were kept on
+a decision the owner deliberately left open.
+
+The per-bucket table (eval 60 / 497.9 GB, policy flights 36 / 344.3,
+labelled-extracted 34 / 163.6, clean 6 / 107.8, other 2 / 21.2) **cannot be
+re-derived — the episodes are gone.** Its arithmetic is internally consistent
+(60+36+34+6+2 = 138; the sizes sum to 1,134.8 ≈ 1,135 GB), and the
+labelled-extracted count of 34 matches the vision store's source list exactly.
+Beyond that the byte figures rest on one `du` pass that left no artifact.
+
+What *is* still checkable is `docs/deprecated/inventory/episodes_2026-08-27.json`,
+a census taken nine days before the deletion. Its byte semantics were validated
+here against the seven surviving dagger episodes — **ratio 1.000 on all seven**,
+so it records exact full-directory sizes and can be trusted for what it covers.
+It holds **128** episodes, of which **121 are now gone, totalling 1,613.0 GB at
+that date**. It also contains exactly **60** episodes of `kind: eval`, matching
+the brief's eval count.
+
+So the round has produced **three totals for the same deletion**:
+
+| source | figure | covers |
+|---|---:|---|
+| `episodes_2026-08-27.json`, re-derived here | **1,613.0 GB** | 121 of the 138, sizes as of 2026-08-27 |
+| `scripts/verify_vision_store.py` docstring (2026-09-02) | **~971 GB** | "episodes to be deleted" |
+| the brief, and `docs/deprecated/models/RETIRED_POLICIES.md` | **1,135 GB** | all 138 |
+
+Compaction between 08-27 and 09-05 shrinks episodes and explains the
+*direction* of the 1,613 → 1,135 gap, but not its size, and it cannot explain
+the eval bucket at all: the same 60 eval episodes measure **296.9 GB** in the
+08-27 census against the brief's **497.9 GB**, and compaction can only make
+that number smaller. **Those two cannot both describe the same 60 episodes.**
+Recorded as an unresolved disagreement, not silently averaged.
+
+Free space, measured now rather than quoted: `df -B1 /home` reports
+**1,192,772,120,576 bytes free — 1,111 GiB / 1.19 TB**, on a 2.6 TiB
+filesystem at 58% used. The "166 GB" starting figure is not re-derivable. Nor
+does the arithmetic close: 166 + 1,135 freed − 7.84 written back ≈ 1,293,
+against 1,111 GiB measured, leaving roughly 180 GiB unaccounted for. `/home`
+holds more than this project, so `df` was never a clean measure of what the
+round freed — the two quantities were never the same thing, which is the
+brief's own correction, and it does not fully reconcile even after it.
+
+**What the disk figure was for is unaffected by any of this.** The gen6/atlas
+collection plan needs 500 GB–1 TB and had 173 GB. There is now 1.11 TiB. The
+constraint is gone by any of the three accountings.
+
+### Policy checkpoints: 110 → 3
+
+Kept: `g3_pass_split`, `g5_bigdata`, `g5_gen3clean` — confirmed present, 45.4 MB
+each. `data/models/` now holds **31 files, 194 MiB**, of which **25 `.pt`** —
+9 YOLO, 13 DINO heads, 3 policies, matching the "kept live" claim exactly.
+
+`docs/deprecated/models/RETIRED_POLICIES.md` (**579 lines**, confirmed) was
+written *before* the deletion and its removal table sums correctly:
+**107 checkpoints**, 13 subdirectories (3+6+14+5+4+3+2+2+23+14+5+8+4 = 93) plus
+**14 at top level**, sizes summing to 4,163 MB = **4.07 GiB**, i.e. the quoted
+4.06 GB.
+
+Two corrections to how that set is described. The brief calls them "13
+`retired_*`/`archive_*` subdirectories" — **11 are; `session_2026-08-25/` and
+`stash_passthrough/` are neither.** And the document is said to carry "the nine
+retired-directory READMEs verbatim": parsed directly, it has 13 directory
+sections of which 5 are marked `*(no README)*`, so **8**, not nine. The same
+"nine" appears in `docs/deprecated/README.md`, which is a live document; it is
+flagged here and was not edited.
+
+`data/models/hybrid/README.md` states the project's own rule that retirement
+here is *"a move and never a delete"*. The owner overrode it. The trade is
+recorded in the retirement document itself rather than left implicit, which is
+the right shape for a broken convention.
+
+Three orphaned `.pt.bak-stage` files (130 MB) were missed by the first pass's
+`*.pt` glob and removed afterwards — backups of checkpoints deleted in the same
+pass, which left in place would have made the record false. Confirmed only
+negatively: no `.bak-stage` file exists anywhere under `data/models/` now.
+
+**The three operating-point files were re-verified here independently**, and
+this one *is* fully re-derivable. Their md5s are recorded in the lineage of
+every emitted detection set, and drift throws `SENSOR MISMATCH`
+(`src/mountnav/policy/live_v2.py:365,382`). Hashing the files now and comparing
+against all six `data/detections*/**/meta.json`:
+
+    yolo_2class.pt         2628146a…  MATCH in 5 of 6 stores
+    dino_head_current.pt   e122e013…  MATCH in 5 of 6 stores
+    dino_head_next.pt      084d9fd7…  MATCH in 5 of 6 stores
+
+The sixth, `data/detections/hybrid_lab2/`, records the lab2-pilot weights
+(`yolo_2class_lab2.pt` and two differently-hashed heads) — a different detector
+generation that still lives in `retired_lab2_pilot/`, not drift.
+
+### The `mvp` stage: deleted, and the reasoning is the record
+
+`data/models/mvp/` no longer exists. Its inventory
+(`docs/deprecated/models/RETIRED_MVP_STAGE.md`, 127 lines) lists **13 files**
+whose byte column sums to 301,451,285 bytes = **287.5 MiB**, confirming the
+"288 MB" figure as MiB.
+
+`data/models/` at **4.4 GB → 194 MiB** reconstructs exactly: 194 (now) + 288
+(mvp) + 3,872 (policies, 4.06 GB) + 130 (`.bak-stage`) MiB = **4.38 GiB**. The
+brief's earlier "4.4 GB → 288 MB" was a `du` read taken mid-deletion; its own
+correction is right and is what is recorded here.
+
+The reasoning matters more than the bytes. `stages.json` and the stage README
+both said mvp was kept frozen **so its numbers stayed reproducible**. The same
+round deleted `run1`-`run20`, every episode it was trained and scored on.
+Artifacts that cannot reach their own inputs reproduce nothing; they only look
+like they can. The stage stays **declared** in `stages.json` — retitled,
+re-described, `holdout` emptied from `["run5","run10","run15","run20"]` to `[]`
+— so `mountnav.stages` still names it and old references resolve to something
+honest instead of a `KeyError`. Verified in the diff.
+
+`data/labels/mvp/ring_bboxes.json` survives (434 KB) alongside
+`data/policy_cache/mvp/` (2.5 MB), kept as human labelling work and unusable
+because every episode they point at is gone.
+
+**One surviving claim about that file is wrong, and it is wrong in three
+places.** Parsed directly: **1,582 records, 1,389 with at least one box** (193
+with none) — both figures confirmed. But it is described as `run1`-`run20`
+only. It covers **25 distinct episodes**: 19 `run*` (run1–run20, with **run14
+absent**) plus `live1`, `live2`, `live3`, `live_dino_linear`,
+`live_yolo_nano_full_dino_linear_full_1` and `run_control` — **123 records
+outside the `runN` set**. The claim originates in `data/labels/mvp/README.md`
+and has been carried into `RETIRED_MVP_STAGE.md`. Flagged, not edited. It
+changes nothing operationally — the file is orphaned either way — but it is
+exactly the kind of inherited sentence this round exists to stop repeating.
+
+### Codebase
+
+Scripts **52 → 43** `.py` under `scripts/`, not the 54 → 43 in the brief: the
+tracked count is 52 at HEAD and was 52 at all five recent commits
+(`7889850`, `1a37135`, `d33e665`, `3bf58f2`, `c60da4e`), verified with
+`git ls-tree`. Eleven `.py` removed, two added (`extract_vision_store.py`,
+`verify_vision_store.py`): 52 − 11 + 2 = 43. Tests **69 → 68**, confirmed.
+
+`git diff --cached --stat` gives the exact removal: **13 files, 2,557
+deletions** — the brief's "~2,600" rounded up. Per file:
+`compact_takeover.py` 672, `test_compact_takeover.py` 274, `mvp/train_dino_head.py`
+270, `hybrid/sweep_fusion_thresholds.py` 201, `sweep_ensemble_decay.py` 193,
+`mvp/train_yolo.py` 164, `compare_policies.py` 146, `sync_plan.py` 146,
+`mvp/sweep_dino_thresholds.py` 127, `export_video.py` 126,
+`mvp/prepare_yolo_dataset.py` 116, `mvp/fit_dino_centroids.py` 94,
+`mvp/README.md` 28.
+
+All three policy trainers were **kept** on the owner's call, the latest wanted
+as reference for building the next one. Five stale reproducibility claims were
+repaired in `CLAUDE.md`, `PROJECT.md` (×2), `scripts/hybrid/README.md` and
+`src/mountnav/perception/head_training.py` — all five diffs read directly, all
+five turning "is frozen so its numbers stay reproducible" into past tense with
+the date and the reason attached.
+
+### The audit method was wrong, and that is the transferable part
+
+The script audit searched for **full paths** (`scripts/observe_gen5.py`) to find
+references. Tests import these as bare modules after a `sys.path` insert
+(`import observe_gen5`), often indented inside a function body — so any script
+imported that way read as **"0 test references"** and looked dead.
+
+`scripts/gen5/observe_gen5.py` was deleted on that basis and restored. Verified
+here by AST-parsing `tests/test_gen5_pipeline.py` and checking which test
+functions contain the name: **3 tests**, named
+`test_observe_status_runs_without_loading_any_model`,
+`test_observe_skips_everything_already_done_without_loading_a_model` and
+`test_store_refuses_a_second_detector_generation`. The third exercises
+`check_store_identity` (`observe_gen5.py:116`, called at `:345`), the guard
+against mixing detector generations inside one observation store — the thing
+that would have gone unprotected. `git diff HEAD` on the file is empty, so the
+restoration is byte-exact.
+
+`compact_takeover.py` had the identical flaw: its 17 tests were found only
+*after* deletion. Its retirement was already approved on other grounds, so it
+stayed deleted.
+
+**The next audit of this kind must search for bare-module imports, indented or
+not, not just full paths.** One script was nearly lost to a grep pattern.
+
+### The test failure, and why the fix went in the precondition
+
+`tests/test_policy_features.py::test_vector_meta_carries_normalization` shells
+out to `train_policy.py --holdout run22`. `run22` was among the 138 deleted, and
+`--holdout` validates against `data/episodes/`, so the subprocess failed at
+argument parsing. `commit-preparer` refused to stage a failing tree and left
+the call to the driver — correct behaviour.
+
+The fix extends the **precondition** (skip when the holdout episode is absent,
+decided before the subprocess) rather than loosening the assertion. Read
+directly from the diff: a `Path("data/episodes/run22").is_dir()` check next to
+the existing cache check, plus a docstring note. This matters because the
+test's own docstring records that it *used* to skip on any non-zero exit — so
+`train_policy.py` failing for any reason, including the one the test exists to
+catch, read as "no cache" and went green. Loosening it would have restored
+exactly that bug.
+
+Suite re-run here: **1089 passed, 2 skipped in 22.96 s** (24.31 s wall,
+`.venv/bin/python -m pytest -q`). The arithmetic against the previous 1108
+holds: 1108 − 17 (retired with `compact_takeover`; the 17 `def test_` in the
+deleted file counted from `git show HEAD:tests/test_compact_takeover.py`) − 2
+(now skipped) = **1089**.
+
+### Also in this round
+
+The **`atlas` stage** is declared in `stages.json` — `status: active`, `holdout`
+deliberately empty, and **not** the resolution target: `"active"` remains
+`"hybrid"`, because there is no cross-stage fallback and flipping to a stage
+with no trained artifacts breaks model resolution in every UI. Named for the
+ring maps that would make completion measurable at all; `Telemetry.ring_index`
+is a literal 0 on every frame ever recorded. All of this confirmed in the
+`data/stages.json` diff.
+
+`.claude/hooks/guard_bg_task.py` was flagging Python format specs
+(`{'eps':>5}`) inside heredocs as shell redirects — an inline script is exactly
+what a data sweep looks like, so the guard was blocking the thing it exists to
+encourage. Now strips heredoc bodies before matching, and the redirect pattern
+was tightened to require whitespace or an explicit fd while still allowing
+`2>&1`. Exercised here against an independently written 10-case set (heredoc
+with a format spec, heredoc containing `>>`, real `>`/`>>`/`2>` redirects,
+`2>&1`, trailing `&`, a heredoc *followed* by a real redirect, and a plain
+pipe): **10/10**. That is this session's case set, not the round's — the "10/10"
+in the brief could not be re-derived, as no test for the hook exists under
+`tests/`.
+
+### What this round cannot answer
+
+Stated plainly, because the round's whole subject is destroyed evidence:
+
+- **Every episode byte figure is unverifiable**, and three mutually
+  inconsistent totals exist (971 / 1,135 / 1,613 GB). The bucket table, the
+  free-disk delta and the per-bucket sizes rest on `du` passes that left no
+  artifact.
+- **The byte-for-byte verification of `data/vision/` can never be repeated.**
+  0 of its 34 source episodes survive. Its internal consistency is checkable
+  forever; its faithfulness to the originals is now permanently a matter of
+  trust in one unlogged run.
+- **The 107 deleted checkpoints cannot be reloaded**, so nothing in
+  `RETIRED_POLICIES.md` can be re-derived from the artifacts it describes —
+  only from the `meta`-derived registry table captured before deletion.
+- **`data/vision/` has no second copy.** 7.84 GiB, gitignored, not regenerable,
+  and the sole surviving form of the detector training set.

@@ -1,10 +1,13 @@
 """Class-agnostic training/eval core for DINOv2 patch heads (2026-08-23).
 
 Extracted from `scripts/mvp/train_dino_head.py` when the hybrid stage needed
-**one head per ring class** instead of one head total. Deliberately a new
-module rather than a refactor of that script: the mvp script is frozen so
-its numbers stay reproducible (see `scripts/mvp/README.md`), so it keeps its
-own inline copies and this library serves the hybrid pipeline only.
+**one head per ring class** instead of one head total. It was deliberately a
+new module rather than a refactor, so the frozen mvp script kept its own
+inline copies and stayed reproducible while this library served hybrid.
+
+That script was retired 2026-09-05 with the rest of `scripts/mvp/`; this
+library is now the only surviving implementation. The split is history, not a
+constraint.
 
 Nothing here knows about ring classes. A caller supplies "which labelled
 boxes are positive for this head" and gets a trained head back, so training
