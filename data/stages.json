@@ -1,5 +1,5 @@
 {
-  "active": "hybrid",
+  "active": "atlas",
   "stages": [
     {
       "name": "mvp",
@@ -10,20 +10,16 @@
     },
     {
       "name": "hybrid",
-      "title": "Hybrid - two-class detection + fused policy",
-      "status": "active",
-      "description": "Fresh two-class label set (current / next checkpoint) sampled 70% dirty / 15% optimal / 15% clean, with per-section holdouts. Feeds a two-class YOLO and two DINO heads, whose separate outputs become separate policy inputs instead of one fused top-1.",
-      "holdout": [
-        "run20",
-        "run4",
-        "run22"
-      ]
+      "title": "Hybrid - two-class detection + fused policy (superseded 2026-09-08)",
+      "status": "archived",
+      "description": "SUPERSEDED by `atlas` on 2026-09-08. Fresh two-class label set (current / next checkpoint), a two-class YOLO and two DINO heads whose separate outputs became separate policy inputs.\n\nIts three surviving policies (g3_pass_split, g5_bigdata, g5_gen3clean) and all 9 YOLO / 13 DINO weights remain on disk and are the only baselines a first atlas result can be measured against. Load them by EXPLICIT PATH -- there is no cross-stage fallback, so they no longer resolve as defaults.\n\nIts declared holdout (run20, run4, run22) named episodes deleted in the 2026-09-05 retirement and has been emptied rather than left pointing at nothing.",
+      "holdout": []
     },
     {
       "name": "atlas",
       "title": "Atlas - course maps and spatial grounding",
       "status": "active",
-      "description": "DECLARED 2026-09-02, NOT YET THE RESOLUTION TARGET - `active` above is still `hybrid`. There is deliberately no cross-stage fallback, so flipping `active` to a stage with no trained artifacts breaks model resolution in every UI. Flip it when atlas has a detector; archive `hybrid` only when atlas has a policy comparable to g3_pass_split, which is the only baseline a first atlas result can be measured against.\n\nThe stage's pivot: the apparatus stops being a variable. Ring maps in world coordinates make completion, progress-at-takeover and per-ring difficulty measurable for the first time - `Telemetry.ring_index` is a literal 0 on every frame ever recorded and no addon API exposes checkpoint progress, so until these maps exist, goal completion cannot be scored at all. With the recorder format and the metric set frozen alongside them, experiments vary data and features only.\n\n`holdout` is deliberately EMPTY: no atlas episodes exist yet, and the intended unit is held-out COURSES rather than runs, which this field cannot express. An empty holdout is visibly incomplete; a wrong one is silently harmful. Fill it at the recorder freeze.",
+      "description": "ACTIVE from 2026-09-08. The stage's pivot: the apparatus stops being a variable. Ring maps in world coordinates make completion, progress-at-takeover and per-ring difficulty measurable for the first time -- `Telemetry.ring_index` is a literal 0 on every frame ever recorded and no addon API exposes checkpoint progress. With the recorder format and the metric set frozen alongside them, experiments vary data and features only.\n\nRECORDER FREEZE (2026-09-08): the join anchor is `game_time` (32-bit, ms, strictly monotonic, zero duplicates over 23,425 measured ticks) -- never `seq`, which is 16-bit and wraps after ~18 minutes of play, and never row position. Frames bind to ticks through an explicit row->game_time index. Takeover episodes store frames only for takeover spans with the sparseness declared in the manifest. Frames are recorded RAW; encoding is revisited past 30-50 sections.\n\n`holdout` is deliberately EMPTY: no atlas episodes exist yet, and the intended unit is held-out COURSES rather than runs, which this field cannot express. The owner decides it during the recording round.\n\nNOTE: atlas has no trained detector or policy yet, so stage defaults resolve to paths that do not exist. Model-assisted labelling works by pasting an explicit hybrid weights path until an atlas detector is trained.",
       "holdout": []
     }
   ]

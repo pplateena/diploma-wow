@@ -20,6 +20,7 @@ What a component *is* and what its data *contains*. Read before changing one.
 | `VECTOR_BRANCH.md` | The vector branch — inputs, path, and the measured weighing behind the 18 columns |
 | `SPEED_RULE_CHEATSHEET.md` | **Source of truth for the speed-control mechanic**, across both recording and live control. Verified against `speed_control.py` |
 | `LIVE_CONTROL_UI.md` | Every field, checkbox and button of `live_control_ui`, with defaults |
+| `RECORDER_FREEZE.md` | **The frozen episode format for the `atlas` stage.** The join anchor (`game_time`, never `seq`, never row position), sparse takeover episodes, raw frames this round, and the raw-as-staging tier rule. Changing anything in it invalidates every atlas episode |
 | `TAKEOVER_DATA.md` | What a policy recording stores — the two definitions of "takeover", the invariants, and the deg/s vs raw-counts unit trap |
 
 ## How to produce data — procedures
