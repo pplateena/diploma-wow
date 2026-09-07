@@ -49,6 +49,16 @@ detections sidecar `mountnav.policy.training.load_cache` zips against
 `ticks` by list position, not by an id field - goes stale after a trim.
 `scripts/cache_detections.py <episode>` needs rerunning before any policy
 training/comparison touches this episode again.
+
+Also NOT handled here: `data/courses_routes/<course>/<episode>.json`, the
+hand-marked ring positions (`mountnav.viewer.course_routes`). A trim on a
+marked episode is **refused outright**, not remapped. The marks are anchored
+to `game_time`, and a trim can delete the very frames they name - so
+"remapping" would silently have to decide which marks survive and what a
+course's ring list means once some of its rings are outside the episode.
+That is a decision about the course map, not a mechanical fixup, and it
+belongs to whoever marked it: delete the route file first, or trim a
+different copy.
 """
 from __future__ import annotations
 
@@ -57,6 +67,7 @@ import os
 from pathlib import Path
 
 from mountnav.recorder.writer import SEQ_WRAP
+from mountnav.viewer.course_routes import has_marks, route_files
 from mountnav.viewer.labels_io import load_labels, save_labels
 
 _CHUNK_BYTES = 16 * 1024 * 1024  # bounds peak memory regardless of episode size/resolution
@@ -64,7 +75,8 @@ POLICY_SIDECAR = "policy.jsonl"
 
 
 def trim_episode(episode_dir: Path, start_idx: int, end_idx: int,
-                  labels_path: Path | None = None) -> dict:
+                  labels_path: Path | None = None,
+                  routes_root: Path | None = None) -> dict:
     """Keeps frames/ticks `[start_idx, end_idx]` inclusive. Returns the
     rewritten manifest. Raises `ValueError` on an out-of-range selection or
     a `frames.bin`/`ticks.jsonl` that doesn't match what `manifest.json`
@@ -76,8 +88,20 @@ def trim_episode(episode_dir: Path, start_idx: int, end_idx: int,
     hardcoded `data/labels/mvp/ring_bboxes.json`, which named the archived
     stage and would have rewritten the wrong generation's labels; both real
     callers pass the stage's own label file explicitly, so the default is
-    now "touch nothing" rather than "touch mvp"."""
+    now "touch nothing" rather than "touch mvp".
+
+    Raises `ValueError` before touching anything if this episode carries
+    course-route marks - see the module docstring. `routes_root` is the
+    route tree to check (default `course_routes.ROUTES_ROOT`)."""
     episode_dir = Path(episode_dir)
+    if has_marks(episode_dir, routes_root):
+        named = ", ".join(str(p) for p in route_files(episode_dir, routes_root))
+        raise ValueError(
+            f"refusing to trim {episode_dir}: it carries hand-marked course-route "
+            f"rings ({named}). Route marks are anchored to game_time and a trim "
+            f"can delete the frames they name; deciding which rings survive is "
+            f"not a mechanical remap. Delete the route file(s) first if the marks "
+            f"are to be redone.")
     manifest = json.loads((episode_dir / "manifest.json").read_text())
     n = manifest["n_frames"]
     if not (0 <= start_idx <= end_idx < n):

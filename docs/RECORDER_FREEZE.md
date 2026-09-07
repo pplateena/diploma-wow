@@ -39,16 +39,24 @@ Measured over all 13 surviving episodes, 23,425 ticks:
 | | `seq` | `race_time` | `game_time` |
 |---|---|---|---|
 | width | 16 bit | 16 bit | **32 bit** |
-| range | ~18 min of play | 655 s | ~49.7 days |
+| range | **~9 min of play** | 655 s | ~49.7 days |
 | resets | on wrap | **every race; 0 outside a race** | client restart only |
 | duplicates | 0 | 4 in one episode | **0** |
 | monotonic | 12 of 13 episodes | within a race only | **13 of 13** |
 | resolution | per game frame | 10 ms | **1 ms** |
 | min observed gap | — | — | **8 ms** |
 
-`seq` counts *game* frames at 60+ fps, so its 16 bits are about **18 minutes of
-play**, not 24 — a recorder left open across several runs crosses it
-mid-session. It is also non-monotonic in `g5_river_opt2`.
+`seq` counts *game* frames, and the game renders at **~120 fps** — measured,
+not assumed: median `seq` advance is 3.0 per captured frame at 45.7 Hz. So its
+16 bits are about **9 minutes of play**, not the 18 an assumed 60 fps would
+give and not the 24 the capture rate alone suggests. A single long session
+crosses it, let alone a recorder left open across several runs. It is also
+non-monotonic in `g5_river_opt2`.
+
+*(Corrected 2026-09-08: this document first said ~18 minutes, from assuming
+60 fps rather than measuring. The error made `seq` look twice as usable as it
+is. The commit message of `9ec74ee` carries the original figure and is not
+rewritten.)*
 
 `race_time` returns literal `0` for every frame outside a race
 (`strip.lua:ReadRaceTime`) and resets on every race start.

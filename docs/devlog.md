@@ -12573,3 +12573,249 @@ Stated plainly, because the round's whole subject is destroyed evidence:
   only from the `meta`-derived registry table captured before deletion.
 - **`data/vision/` has no second copy.** 7.84 GiB, gitignored, not regenerable,
   and the sole surviving form of the detector training set.
+
+## 2026-09-08 — The recorder freeze: `game_time` is the only usable anchor, and `seq` wraps in 9 minutes, not 18
+
+The format the next generation records in, decided **before** the first section
+is recorded rather than discovered after it. Committed as `9ec74ee`
+(`data/stages.json`, `docs/README.md`, `docs/RECORDER_FREEZE.md` — 201 lines,
+documentation and the stage flip only, no recorder code). The course-routes
+feature below is still uncommitted.
+
+Every figure here was re-derived from the 13 surviving episodes and the source,
+not taken from the brief. Three disagreed; they are marked where they fall.
+
+### The join anchor: `game_time`, never `seq`, never row position
+
+Measured over all 13 episodes in `data/episodes/`, **23,425 ticks** — count
+confirmed by reading every `ticks.jsonl` line:
+
+| | `seq` | `race_time` | `game_time` |
+|---|---|---|---|
+| width | 16 bit | 16 bit | 32 bit |
+| resolution | per game frame | 10 ms (`scale = 0.01`) | 1 ms (`scale = 0.001`) |
+| duplicates | 0 | **32, in 10 of 13 episodes** | 0 |
+| strictly monotonic | 12 of 13 | within a race only | **13 of 13** |
+
+Widths and scales read straight out of `addon/MountNavTelemetry/fields.lua`
+lines 26/43/45 — the single source of truth the strip layout is generated
+from. Duplicate and monotonicity columns re-derived over the full tick set.
+
+**Correction 1 — `seq` wraps in ~9 minutes, not ~18.** The brief, the commit
+message and `docs/RECORDER_FREEZE.md` §1 all say 16 bits is "~18 minutes of
+play, not 24", reasoning from 60 fps. `seq` increments once per `OnUpdate`, and
+the game does not run at 60. Measured directly as `(seq[last] - seq[0]) /
+(game_time[last] - game_time[0])` on each of the 12 monotonic episodes: **109.1
+to 119.1 seq/s**, giving a wrap period of **9.2 to 10.0 minutes**. The briefed
+figure is roughly 2x too generous. The decision it drove is unchanged and the
+correction only strengthens it — but the number is wrong in a document the
+commit message calls "the contract", and it was not edited here.
+
+**The non-monotonic episode is a literal wrap, and it was caught inside 51
+seconds of recording.** `g5_river_opt2` has exactly **one** decreasing step in
+2,221 ticks: `65533 -> 0` at row 288. Not a glitch, not a dropped decode — the
+16-bit counter rolling over mid-episode, in a 50.8 s clip, because the game
+session had already been running ~9 minutes. This is the concrete failure the
+anchor decision avoids, and it is present in the surviving data rather than
+hypothetical.
+
+**Correction 2 — `race_time` duplicates.** The brief says "4 in one episode".
+Counting values that repeat *within a single race* (splitting each episode at
+every `race_time` reset, ignoring the out-of-race zeros): **32 duplicates
+across 10 of the 13 episodes**, worst `dag_flowing_forest` with 7. The briefed
+4 is what `g5_wild_opt2` alone shows. Every duplicate is a consecutive pair —
+two ticks landing inside the same 10 ms bucket, which is exactly what a 16-bit
+`scale = 0.01` field must do at a 40+ Hz capture rate.
+
+`race_time` also returns **literal 0** for every frame outside a race, and
+resets on every race start — read directly from `strip.lua:122-131`
+(`ReadRaceTime`: `if not inRace then raceStartTime = nil; return 0 end`). It is
+a within-race stopwatch, not a clock.
+
+`game_time`'s **minimum observed positive gap is 8 ms**, identical across all
+13 episodes. The capture ceiling is **45.7 Hz** — confirmed as the highest
+per-episode rate in the set (`g5_vak_opt1`, 3,057 ticks over 66.8 s = 45.74
+Hz); the six continuous `g5_*` episodes run 40.4–45.7 Hz. So ~20x headroom
+before two frames could share a millisecond. Only monotonicity is relied on;
+nothing converts `game_time` to wall clock.
+
+`seq` is demoted to a diagnostic. **97.67%** of consecutive tick pairs show a
+`seq` gap greater than 1 (22,866 of 23,412) — the game renders faster than we
+capture, so gaps measure capture health rather than data loss. `seq == -1`
+remains the failed-decode sentinel; **0 ticks in the 13 episodes carry it**.
+
+**Frames bind to ticks through an explicit `row -> game_time` index.** A stored
+frame carries no identity of its own: `src/mountnav/recorder/session.py:242`
+writes `cropped = image[F.BLOCK_PX:]` with `BLOCK_PX = 8`
+(`src/mountnav/fields.py:33`), cutting the 8 telemetry rows before the frame
+reaches disk. Confirmed at the call site. This is the direct fix for the
+failure recorded on 2026-08-28: compaction rewrote both files, the 1:1
+correspondence silently stopped holding, and `takeover_pct` was computed
+against a denominator that no longer described the flight — 26.44% against a
+true 1.84%, a 14.4x error.
+
+### The other freeze decisions
+
+- **Takeover episodes store frames only for takeover spans**, full tick stream
+  alongside, sparseness declared in the manifest rather than inferable from
+  file lengths. **This is a contract, not code** — `9ec74ee` touched no file
+  under `src/mountnav/recorder/`, and nothing there reads or writes a sparse
+  flag today.
+- **Raw frames this round.** Re-derived exactly: 25 sections x the measured
+  mean of **2,407.5 frames** (the six continuous `g5_*` episodes: 2441, 2221,
+  3057, 3019, 1888, 1819) x 1072x1920x3 bytes = 371.6 GB = **346.0 GiB**.
+  Against **1,192,413,736,960 bytes free** on `/home` — 1.11 TiB / 1.19 TB
+  (`df -B1`, measured now; the brief's "1.1 TB" is the TiB figure, right value,
+  wrong unit). The reason for deferring encoding is not disk: the detector is
+  threshold-based, so a confidence crossing the threshold *deletes* a detection
+  rather than degrading it, which sets `cur.fresh` to 0 and swings the image
+  gate from x0.10 to x1.00 for that tick. Validating that needs a detector
+  worth keeping and data representative of what is flown; neither exists yet.
+- **960 px archive tier parked.** All three consumer resolutions confirmed in
+  source: `scripts/hybrid/train_yolo.py:72` `--imgsz` default **960**;
+  `src/mountnav/perception/dino_head.py:46` `DEFAULT_GRID_TARGET = (252, 448)`;
+  `src/mountnav/policy/dataset.py:29` `DEFAULT_INPUT_HW = (144, 256)`. 960 is
+  the largest resolution any machine consumer reads, so anything above it
+  serves human labelling only — and whether 960 suffices to label a distant
+  ring is a judgement about the operator's eyes, not a measurement.
+- **Raw frames are a staging tier**, deletable once labels are extracted *and
+  verified*, detections cached, frame cache built. The derivative tiers are
+  ~56x smaller (110,592 vs 6,174,720 bytes per frame — 55.8x, confirmed).
+- **No altitude.** `UnitPosition` returns `posY, posX, posZ, instanceID`; the
+  addon reads only the first two (`strip.lua:160-162`, where the comment
+  states `posZ` "is not read: always 0 in the open world"). The brief cites
+  line 161; the comment is at 160 and the call at 162. There is no `z` in the
+  field table or the schema, so route maps are **2D**. Estimation was
+  considered and rejected — no ground truth to validate against.
+
+### Stage flip: `atlas` active, `hybrid` archived
+
+Confirmed in `data/stages.json` and its diff: `"active"` moved `hybrid` ->
+`atlas`; `hybrid.status` moved `active` -> `archived`.
+
+hybrid's artifacts stay on disk and were counted here: **9 YOLO `.pt`, 13 DINO
+head `.pt`, 3 policies** (25 total, matching the 2026-09-05 census exactly).
+They are the only baselines a first atlas result can be measured against, and
+they load by explicit path only — there is deliberately no cross-stage
+fallback.
+
+hybrid's declared holdout was `["run20", "run4", "run22"]`, all three deleted
+in the 2026-09-05 retirement (none is present in `data/episodes/`), and has
+been emptied rather than left pointing at nothing.
+
+`data/models/atlas/` exists and is **empty**, so with `atlas` active every
+stage default now resolves to a path that does not exist. That is by design and
+does not crash: `default_model` "falls back to a plausible name when nothing
+exists, so the UI shows something readable and reports a missing file only when
+it is actually used" (`src/mountnav/stages.py:290-298`). `atlas.holdout` is
+deliberately empty — the intended unit is held-out **courses**, which the field
+cannot express.
+
+### Course routes — the feature
+
+`Telemetry.ring_index` is a literal 0 on every frame ever recorded, so course
+progress is unmeasurable. The fix: mark by hand in the viewer the frame where
+the player passes each ring; telemetry at that frame gives the position, frame
+order gives the order.
+
+Landed, line counts confirmed with `wc -l`: `src/mountnav/viewer/
+course_routes.py` **275**, `scripts/ring_map_stats.py` **109**,
+`tests/test_viewer_course_routes.py` **373** with **24** `def test_`, plus
+`timeline_screen.py` +220, `tk_utils.py` +35, `trim.py` +28, `timeline_bar.py`
++27 (`git diff --stat`: 4 files, 302 insertions, 8 deletions).
+
+Storage `data/courses_routes/<course>/<episode>.json`, `SCHEMA = 1`, top-level
+and deliberately **not** stage-scoped — a route describes the world, and the
+world does not change when a label generation does. `game_time` is the
+authority and `frame_idx` an explicit hint; `_ordered()` re-derives ring index
+`i` from `game_time` order on every write. `trim.py` **refuses** to trim an
+episode carrying route marks rather than remapping them, on the stated ground
+that deciding which marks survive a trim is a decision about the course map,
+not a mechanical fixup.
+
+**Scope limit, re-derived from the manifests.** The 13 surviving episodes span
+**8 distinct courses** (via `data/course_plan_gen5.json`, which covers all 13).
+Only **3** are mappable: `river_rapids`, `vakthros_ascent`,
+`wild_preserve_stalom`, from the six continuous `g5_*_opt*` episodes. The seven
+`dag_*` all carry `compacted_from` and have inter-tick `game_time` gaps up to
+**18.72 s** (`dag_archive_ambit`; the other six 8.34–15.24 s), against a
+maximum of **0.14–0.19 s** on the `g5_*` six. The frame where a ring was passed
+is frequently simply absent. Route files can only come from continuous optimal
+recordings, which means the recording round decides the measurable course set.
+
+**Nothing has been marked yet.** `data/courses_routes/` does not exist;
+`scripts/ring_map_stats.py` prints `no course routes under
+data/courses_routes`. The apparatus is in place, the data is not.
+
+### A real bug, fixed on the way
+
+`n`, `u` and `c` are bound on the Tk **toplevel** (`timeline_screen.py:573-575`),
+and Tk propagates key events upward from the focused widget. **Typing any of
+them into a side-panel entry field wrote label records** — `n` an explicit "no
+ring visible" negative, `u` an undo/clear, `c` a trim mark. Shipped behaviour
+until today.
+
+**Correction 3 — five handlers are guarded, not four.** AST-resolved from the
+guard call sites: `_on_key_trim` (1440), `_on_key_mark_ring` (1524),
+`_on_key_unmark_ring` (1548), `_on_key_none` (2107), `_on_key_clear` (2119).
+Three (`n`, `u`, `c`) were live bugs; `r`/`R` are new and were guarded on
+arrival. The guard is `tk_utils.text_input_focused`, matching
+`winfo_class()` against `TEXT_INPUT_CLASSES` and tolerant of a focus query
+raising during teardown. The test asserts real `tk`/`ttk` widget class strings
+are members of that set, so a typo in the frozenset cannot silently disable the
+guard.
+
+### Suite
+
+**1113 passed, 2 skipped in 22.30 s** (`.venv/bin/python -m pytest -q`,
+measured here). Baseline at `9ec74ee` was 1089 passed / 2 skipped, matching the
+2026-09-05 entry; +24 is exactly the new test file, and no existing test was
+modified (`git status` shows no tracked test file changed). The two skips are
+unchanged and both structural: `run22` retired 2026-09-05, and v1 baseline
+checkpoints absent.
+
+### Four claims withdrawn, and the method error behind three of them
+
+Recorded because the *method* error is the transferable part. All four
+re-derived here on `g5_vak_opt1` (3,057 ticks, one episode — this is a
+single-episode measurement and is not claimed to be more):
+
+| claim as made | measured | verdict |
+|---|---|---|
+| position is ~20 Hz stale | `x` changes on **97.4%**, `y` on **91.7%** of consecutive tick pairs | withdrawn — generalised from a comment about `facing` |
+| `ground_speed` is a dead field | **0 changes in 3,057 ticks**, and the recording is **98.7% gliding** | withdrawn — 0 is correct while gliding |
+| `facing` updates at ~16 Hz | **41.1%** of its 1,075 change events are on consecutive frames; the inter-change gap histogram peaks at **1 frame** (441 of 1,074) | withdrawn — a rate cap would show a hard floor at 2–3 frames; there is none |
+| the labelled set lacks no-ring and occluded cases | **262** explicit negatives of 1,364 rows; graded occlusion `soft` 102, `clear` 70, `solid` 65, `self` 54, `ring` 11 | withdrawn — all figures exact from `data/vision/index.jsonl` |
+
+The caveat that survives on the fourth: **1,229 of 1,531 boxes carry
+`occlusion: None`**, so the axis is graded on **19.7%** of boxes, not all of
+them.
+
+The first three share one mistake: **measuring how often a value changes and
+reading that as how often it updates.** That only holds for a quantity that is
+always changing. Position qualifies; heading and ground speed do not.
+
+A fifth correction is procedural rather than numeric. The implementation agent
+was told to resolve courses through `data/course_plan.json`;
+`src/mountnav/recorder/plan.py:44` sets `DEFAULT_PLAN_PATH = REPO_ROOT /
+"data" / "course_plan_gen5.json"`. The agent checked rather than trusting the
+brief. Both files exist and both cover all 13 surviving episodes (106 and 87
+entries respectively), so nothing broke — the habit is what mattered.
+
+### What this round did not establish
+
+- **`docs/RECORDER_FREEZE.md` §5 introduces a fourth figure for the same
+  deletion**: "the reason 1.27 TB accumulated". The 2026-09-05 entry already
+  records three mutually inconsistent totals for the retired episodes — 971 /
+  1,135 / 1,613 GB. 1,270 GB is a fourth, and like the others it rests on a
+  `du` pass that left no artifact. Flagged, not edited, not reconciled.
+- **§2 and §3 of the freeze are specifications, not implementations.** No
+  recorder writes a `row -> game_time` index or a sparseness flag today.
+  Whether the format survives contact with the recorder is untested.
+- **The 25-section / 346 GiB projection assumes the surviving mean.** 2,407.5
+  frames is the mean of six clean-optimal `g5_*` episodes, all 43–67 s. A
+  takeover section or a longer course moves it, and nothing here bounds by how
+  much.
+- **The capture ceiling of 45.7 Hz is the best rate observed**, not a measured
+  limit of the portal path. It is the maximum over 13 episodes recorded on one
+  machine with one backend; no capture-rate experiment was run.

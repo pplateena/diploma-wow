@@ -28,6 +28,7 @@ _BOXED = "#39ff6a"          # has at least one box (a real positive label)
 _LABELLED_EMPTY = "#5a5a68"  # labelled with no box - negative or skipped
 _TAKEOVER = "#b366ff"        # human takeover (mountnav.viewer.takeover)
 _PLAYHEAD = "#e0e0f0"
+_RING_MARK = "#ffd24a"       # a marked ring pass (mountnav.viewer.course_routes)
 
 _LABEL_ROW_FRAC = 0.72       # top ~72% of the bar height is the label strip
 _TAKEOVER_ROW_FRAC = 1.0 - _LABEL_ROW_FRAC  # rest is the takeover strip
@@ -42,6 +43,7 @@ class TimelineBar:
         self._boxed: frozenset[int] = frozenset()
         self._labelled_empty: frozenset[int] = frozenset()
         self._takeover: frozenset[int] = frozenset()
+        self._ring_marks: tuple[int, ...] = ()
         self._idx = 0
         self._photo = None      # kept alive - PhotoImage has no other referent
 
@@ -75,6 +77,30 @@ class TimelineBar:
     def set_takeover(self, takeover: frozenset[int]) -> None:
         self._takeover = takeover
         self._redraw_track()
+
+    def set_ring_marks(self, frame_idxs) -> None:
+        """Frames marked as a ring pass (`mountnav.viewer.course_routes`).
+
+        Drawn as full-height canvas lines **on top of** the PIL strip rather
+        than as a third horizontal band: a mark is a single frame, and one
+        pixel of a 26 px-tall band is not findable, while a full-height rule
+        is. Canvas items, not pixels, for the same reason the playhead is -
+        `_redraw_track` is already an O(width x frames) Python loop and a
+        handful of marks must not be paid for inside it."""
+        self._ring_marks = tuple(sorted(int(i) for i in frame_idxs))
+        self._redraw_ring_marks()
+
+    def _redraw_ring_marks(self) -> None:
+        self.canvas.delete("ringmark")
+        w = self.canvas.winfo_width()
+        if w <= 1:
+            return
+        for i in self._ring_marks:
+            x = max(0, min(self.n - 1, i)) / max(1, self.n - 1) * w
+            self.canvas.create_line(x, 0, x, self._height, fill=_RING_MARK, width=1,
+                                    tags="ringmark")
+        self.canvas.tag_raise("ringmark")
+        self.canvas.tag_raise(self._playhead_id)
 
     def set_position(self, idx: int) -> None:
         """Cheap: moves the playhead line only, never rebuilds the strip -
@@ -127,6 +153,7 @@ class TimelineBar:
         self.canvas.delete("track")
         self.canvas.create_image(0, 0, anchor="nw", image=self._photo, tags="track")
         self.canvas.tag_lower("track")
+        self._redraw_ring_marks()      # mark x depends on the new width too
         self.set_position(self._idx)   # playhead x depends on the new width
 
     # -- interaction --------------------------------------------------------------

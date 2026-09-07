@@ -34,7 +34,8 @@ from mountnav.perception.coherence import CoherenceConfig
 from mountnav.perception.boxes import DEFAULT_IOS_THRESHOLD
 from mountnav.perception.fallback import FallbackDetector
 from mountnav.recorder.plan import (
-    EDITABLE_FIELDS, KINDS, SECTIONS, PlanEntry, distinct_values, entry_for,
+    DEFAULT_PLAN_PATH, EDITABLE_FIELDS, KINDS, SECTIONS, PlanEntry, distinct_values,
+    entry_for,
     load_plan,
     upsert_entry,
 )
@@ -48,6 +49,10 @@ from mountnav.viewer.detector_config import (
     config_models,
 )
 from mountnav.viewer.class_prompt import ClassPrompt
+from mountnav.viewer import course_routes
+from mountnav.viewer.courses import (
+    NO_SOURCE, PLAN, CourseId, centroids, group_courses, plan_courses, resolve_courses,
+)
 from mountnav.viewer.label_colors import (
     CLASS_COLORS, DETECTOR_CLASS_ALIASES, box_overlay, detector_class_color,
     dim,
@@ -60,7 +65,9 @@ from mountnav.viewer.rich_detections import (
     YOLO_DISPLAY_FLOOR, BoxesPipeline, DecisionPipeline, ScoreGridPipeline)
 from mountnav.viewer.takeover import load_policy_log
 from mountnav.viewer.timeline_bar import TimelineBar
-from mountnav.viewer.tk_utils import bind_mousewheel, collapsible_panel, repaint_now
+from mountnav.viewer.tk_utils import (
+    bind_mousewheel, collapsible_panel, repaint_now, text_input_focused,
+)
 from mountnav.viewer.timing import log, phase
 from mountnav.viewer.trim import trim_episode
 
@@ -166,10 +173,18 @@ def format_action_text(action) -> str:
 class TimelineScreen:
     def __init__(self, parent, episode_dir: Path, labels_path: Path,
                  on_back: Callable[[], None], stage: str | None = None,
-                 review_only: bool = False) -> None:
+                 review_only: bool = False,
+                 plan_path: Path = DEFAULT_PLAN_PATH,
+                 routes_root: Path | None = None) -> None:
         self.episode_dir = episode_dir
         self.labels_path = labels_path
         self.stage = stage or default_stage()
+        # course-route marking (`mountnav.viewer.course_routes`). Both are
+        # threaded through rather than read from a hardcoded relative path,
+        # the same way `PickerScreen` takes `plan_path` - so a test can point
+        # at its own registry and its own route tree instead of the real ones.
+        self.plan_path = plan_path
+        self.routes_root = routes_root
         # read-only review mode (2026-08-24, picker's "review" checkbox):
         # navigation is restricted to labeled frames only (`_labeled_idxs`
         # below), relabeling/trim key bindings are never bound at all, and
@@ -225,6 +240,17 @@ class TimelineScreen:
         # trim mode: 'c' -> mark start, 'c' again -> mark end + show confirm
         self._trim_start: int | None = None
         self._trim_end: int | None = None
+
+        # course-route marking (2026-09-08): 'r' marks the frame where the
+        # player passes THROUGH a ring, 'R' removes the mark nearest the
+        # playhead. The mark's world position comes from that frame's own
+        # telemetry, and frame order is ring order - see
+        # `mountnav.viewer.course_routes`. Resolved once here rather than per
+        # keypress: the course is a property of the episode and cannot change
+        # while it is open.
+        self._course_id = self._resolve_course()
+        self._route_marks: list[dict] = self._load_route_marks()
+        self._route_rows: list[tk.Frame] = []
 
         # round 2: raw multi-detection ("eyeball everything") display
         # pipelines - same id/cache/in-flight/wanted/shown shape as the
@@ -334,6 +360,23 @@ class TimelineScreen:
         self._trim_cancel_btn = tk.Button(self._trim_btns, text="Cancel", command=self._cancel_trim,
                                            bg="#402020", fg=_FG, activebackground="#5a2a2a")
         self._trim_cancel_btn.pack(side="left", padx=(4, 0))
+
+        # -- course route (ring marks) -------------------------------------
+        # Collapsible, and closed by default: this is a per-course pass done
+        # once, not something the labelling flow looks at every frame.
+        route_frame = collapsible_panel(side, "course route", initial_open=False)
+        self._route_header = tk.Label(route_frame, font=("monospace", 9), fg=_FG_DIM,
+                                       bg=_BG, anchor="w", justify="left", wraplength=250)
+        self._route_header.pack(fill="x", padx=6, pady=(4, 0))
+        self._route_status = tk.Label(route_frame, font=("monospace", 9), fg=_FG_DIM,
+                                       bg=_BG, anchor="w", justify="left", wraplength=250)
+        self._route_status.pack(fill="x", padx=6)
+        # one row per mark - only THIS episode's, never the other run of the
+        # same course: a list mixing two runs reads as editing someone else's
+        # marks, and the cross-check between runs is a reporting job
+        # (`scripts/ring_map_stats.py`), not an editing one
+        self._route_list = tk.Frame(route_frame, bg=_BG)
+        self._route_list.pack(fill="x", padx=6, pady=(2, 4))
 
         log("timeline: ... decision panel")
         detector_frame = collapsible_panel(side, "decision")
@@ -492,7 +535,8 @@ class TimelineScreen:
         else:
             self.label_status.configure(
                 text="2 opposite corners per box - LMB current, RMB next. "
-                     "'n' = no ring visible, 'u' = undo last box / clear frame"
+                     "'n' = no ring visible, 'u' = undo last box / clear frame, "
+                     "'r' = mark a course-route ring pass, 'R' = unmark nearest"
             )
         self.label_status.pack(fill="x")
 
@@ -529,6 +573,12 @@ class TimelineScreen:
             self._root.bind("n", self._on_key_none)
             self._root.bind("u", self._on_key_clear)
             self._root.bind("c", self._on_key_trim)
+            # ring marking is a WRITE, so review mode gates it exactly the
+            # way it gates n/u/c
+            self._root.bind("r", self._on_key_mark_ring)
+            self._root.bind("R", self._on_key_unmark_ring)
+        with phase("timeline: route marks"):
+            self._rebuild_route_rows()
 
         with phase("timeline: start _poll loop"):
             self._poll()
@@ -554,6 +604,8 @@ class TimelineScreen:
         self._root.unbind("n")
         self._root.unbind("u")
         self._root.unbind("c")
+        self._root.unbind("r")
+        self._root.unbind("R")
         self._root.unbind("<Tab>")
         self.frame.destroy()
 
@@ -1385,6 +1437,8 @@ class TimelineScreen:
     # -- trim (permanently discards frames outside a selected range) -----------
 
     def _on_key_trim(self, _event=None) -> None:
+        if text_input_focused(self._root):
+            return
         if self._trim_start is None:
             self._trim_start = self.idx
             self._trim_end = None
@@ -1428,6 +1482,157 @@ class TimelineScreen:
             self._trim_btns.pack(fill="x", pady=(4, 0))
             if not was_mapped:
                 repaint_now(self._trim_btns)
+
+    # -- course route: marking where the player passes through each ring ------
+    # (2026-09-08, `atlas`.) `Telemetry.ring_index` is a literal 0 on every
+    # frame ever recorded and no addon API exposes checkpoint progress, so
+    # course progress, completion %, progress-at-takeover and per-ring
+    # difficulty are unmeasurable without a hand-marked ring list. One
+    # keypress on the frame where the player flies through a ring records
+    # that frame's world position; frame order gives ring order.
+
+    def _resolve_course(self) -> CourseId:
+        """Which course this episode is on, through the one shared resolver
+        (`courses.resolve_courses`): curated plan first, trajectory centroid
+        second, `?` last. The centroid pass is skipped when the plan already
+        names this episode - same shortcut `PickerScreen._resolve_courses`
+        takes, for the same reason."""
+        name = Path(self.episode_dir).name
+        try:
+            plan = plan_courses(self.plan_path)
+        except Exception:                       # a broken plan must not stop the viewer
+            plan = {}
+        if plan.get(name):
+            return CourseId(plan[name], PLAN)
+        try:
+            groups = group_courses(centroids(Path(self.episode_dir).parent))
+        except Exception:
+            groups = []
+        return resolve_courses([name], plan, groups)[name]
+
+    def _load_route_marks(self) -> list[dict]:
+        if self._course_id.source == NO_SOURCE:
+            return []
+        return course_routes.marks(self._course_id, str(self.episode_dir),
+                                   root=self.routes_root)
+
+    def _route_marked_idxs(self) -> list[int]:
+        return [int(r["frame_idx"]) for r in self._route_marks]
+
+    def _on_key_mark_ring(self, _event=None) -> None:
+        """'r' - this frame is where the player passed through a ring."""
+        if self.prompt.active or text_input_focused(self._root):
+            return
+        telem = self.ticks[self.idx].telem
+        if telem is None or telem.x is None or telem.y is None:
+            self._route_status.configure(
+                text=f"frame {self.idx + 1}: telemetry did not decode - no world "
+                     f"position to record", fg=_FAIL)
+            return
+        try:
+            self._route_marks = course_routes.mark(
+                self._course_id, str(self.episode_dir), x=float(telem.x),
+                y=float(telem.y), game_time=float(telem.game_time),
+                frame_idx=self.idx, root=self.routes_root)
+        except (ValueError, OSError) as exc:
+            self._route_status.configure(text=f"not marked: {exc}", fg=_FAIL)
+            return
+        self._rebuild_route_rows()
+
+    def _on_key_unmark_ring(self, _event=None) -> None:
+        """'R' - drop the mark nearest the playhead.
+
+        Nearest by `game_time`, the join anchor, not by frame index: the
+        marks are stored against `game_time` and nothing here may reintroduce
+        a positional join (docs/RECORDER_FREEZE.md section 1)."""
+        if self.prompt.active or text_input_focused(self._root):
+            return
+        if not self._route_marks:
+            self._route_status.configure(text="nothing marked in this episode", fg=_FG_DIM)
+            return
+        telem = self.ticks[self.idx].telem
+        if telem is None:
+            self._route_status.configure(
+                text=f"frame {self.idx + 1}: telemetry did not decode - cannot say "
+                     f"which mark is nearest", fg=_FAIL)
+            return
+        try:
+            self._route_marks = course_routes.unmark_nearest(
+                self._course_id, str(self.episode_dir), float(telem.game_time),
+                root=self.routes_root)
+        except (ValueError, OSError) as exc:
+            self._route_status.configure(text=f"not removed: {exc}", fg=_FAIL)
+            return
+        self._rebuild_route_rows()
+
+    def _remove_route_mark(self, i: int) -> None:
+        try:
+            self._route_marks = course_routes.unmark_index(
+                self._course_id, str(self.episode_dir), i, root=self.routes_root)
+        except (ValueError, OSError) as exc:
+            self._route_status.configure(text=f"not removed: {exc}", fg=_FAIL)
+            return
+        self._rebuild_route_rows()
+
+    def _rebuild_route_rows(self) -> None:
+        """The mark list, one row per ring, rebuilt from scratch.
+
+        Only ever called after a write (or at construction) - never from
+        `_render`, which runs on every frame during playback. Each row shows
+        the world distance to the previous mark, which is what makes a
+        duplicate visible: a ~5 yd gap in a column of ~300 yd gaps is one
+        ring marked twice. Nothing here enforces uniqueness - nothing in the
+        data knows what a ring is, and the threshold that would decide it has
+        not been measured (`course_routes`)."""
+        for child in list(self._route_list.winfo_children()):
+            child.destroy()
+        self._route_rows = []
+
+        if self._review_only:
+            self._route_header.configure(text="route marking disabled in review mode",
+                                          fg=_FG_DIM)
+        elif self._course_id.source == NO_SOURCE:
+            self._route_header.configure(
+                text="this episode's course could not be identified - a route file is "
+                     "keyed by course name, so nothing can be marked here. Register it "
+                     "with 'Edit plan' first.", fg=_FAIL)
+        else:
+            self._route_header.configure(
+                text=f"course {self._course_id.display}  |  {len(self._route_marks)} ring"
+                     f"{'' if len(self._route_marks) == 1 else 's'} marked in this episode\n"
+                     f"'r' = mark a ring pass on this frame, 'R' = remove the nearest mark",
+                fg=_FG_DIM)
+
+        gaps = course_routes.spacings(self._route_marks)
+        for mark, gap in zip(self._route_marks, gaps):
+            row = tk.Frame(self._route_list, bg=_BG)
+            row.pack(fill="x")
+            gap_text = "  -" if gap is None else f"{gap:7.1f} yd"
+            tk.Label(row, text=f"{int(mark['i']) + 1:3d}  f{int(mark['frame_idx']) + 1:<6d}"
+                               f"{gap_text}",
+                     font=("monospace", 9), fg=_FG, bg=_BG, anchor="w").pack(side="left")
+            tk.Button(row, text="x", command=lambda i=int(mark["i"]): self._remove_route_mark(i),
+                      font=("monospace", 8), bg="#402020", fg=_FG,
+                      activebackground="#5a2a2a").pack(side="right")
+            tk.Button(row, text="go", command=lambda f=int(mark["frame_idx"]): self._render(f),
+                      font=("monospace", 8), bg="#2a2a34", fg=_FG,
+                      activebackground="#3a3a48").pack(side="right", padx=(0, 4))
+            self._route_rows.append(row)
+
+        self.timeline_bar.set_ring_marks(self._route_marked_idxs())
+        self._update_route_status()
+
+    def _update_route_status(self) -> None:
+        """One `configure()` - cheap enough for every frame of playback,
+        unlike `_rebuild_route_rows`."""
+        marked = {m["frame_idx"]: m for m in self._route_marks}
+        here = marked.get(self.idx)
+        if here is not None:
+            self._route_status.configure(
+                text=f"this frame is ring {int(here['i']) + 1} of {len(self._route_marks)}",
+                fg=_ACCENT)
+        else:
+            self._route_status.configure(text="", fg=_FG_DIM)
 
     # -- course-plan editing (2026-08-24) ----------------------------------
     # `data/course_plan.json` is the registry that says what an episode IS -
@@ -1557,6 +1762,8 @@ class TimelineScreen:
         self._base_delay_ms = 1000.0 / self._avg_fps
         self.timeline_bar.set_episode(self.n)
         self._refresh_timeline_bar_data()
+        self._route_marks = self._load_route_marks()
+        self._rebuild_route_rows()
         self._render(self.idx)
 
     def _poll(self) -> None:
@@ -1760,6 +1967,7 @@ class TimelineScreen:
         self._request_rich_all(idx)
         self._redraw_comparison_arrows()  # "recorded" arrow always updates instantly
         self._update_trim_ui()  # live-updates the tentative end-of-range preview while scrubbing
+        self._update_route_status()  # one configure(); the row list is rebuilt only on a write
 
         tick = self.ticks[idx]
         pos_text = f"{idx + 1}/{self.n}  seq={tick.seq}"
@@ -1896,7 +2104,7 @@ class TimelineScreen:
     def _on_key_none(self, _event=None) -> None:
         """Explicit "no ring visible" negative - an empty box list, which
         is training signal, unlike an unlabelled frame."""
-        if self.prompt.active:
+        if self.prompt.active or text_input_focused(self._root):
             return
         self.canvas.clear_pending()
         tick = self.ticks[self.idx]
@@ -1908,7 +2116,7 @@ class TimelineScreen:
     def _on_key_clear(self, _event=None) -> None:
         """Peels back one step: pending corner, then the last box on this
         frame, then the frame's record entirely."""
-        if self.prompt.active:
+        if self.prompt.active or text_input_focused(self._root):
             return
         if self.canvas.has_pending_corner:
             self.canvas.clear_pending()

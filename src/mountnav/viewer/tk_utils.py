@@ -41,6 +41,41 @@ def repaint_now(widget) -> None:
     widget.winfo_toplevel().update()
 
 
+#: Tk widget classes that own the keyboard while they have focus, by
+#: `winfo_class()` name (both the classic and the themed `ttk` spellings).
+#: Matched on the class string rather than by `isinstance` so the check can
+#: be exercised without building real widgets.
+TEXT_INPUT_CLASSES = frozenset({
+    "Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox", "Listbox",
+})
+
+
+def text_input_focused(root) -> bool:
+    """True when a text-entry widget currently holds the keyboard focus.
+
+    Screens bind single-letter shortcuts on the **toplevel** (`root.bind("n",
+    ...)`), and Tk propagates a key event from the focused widget *upward*
+    through its ancestors - so a shortcut bound that way fires even while the
+    keystroke is being typed into an `Entry`. In `TimelineScreen` that meant
+    typing a weights path or a threshold into the side panel silently wrote
+    label records: `n` an explicit "no ring visible" negative, `u` an undo,
+    `c` a trim mark. Shipped behaviour until 2026-09-08.
+
+    Guard every toplevel-bound letter shortcut with this. Tolerant by
+    design - focus queries can raise while a widget is being destroyed, and a
+    failed check must not swallow the keystroke."""
+    try:
+        widget = root.focus_get()
+    except Exception:                             # torn-down widget, no display
+        return False
+    if widget is None:
+        return False
+    try:
+        return widget.winfo_class() in TEXT_INPUT_CLASSES
+    except Exception:
+        return False
+
+
 def bind_mousewheel(canvas) -> None:
     """Scrolls `canvas` on the mouse wheel, but only while the pointer is
     actually over it - binds/unbinds globally (`bind_all`) on Enter/Leave
