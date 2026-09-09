@@ -13106,3 +13106,234 @@ verifiable in the current tree; the third is verifiable only in its fixed form.
 - **Whether `reverse` shares checkpoint locations with `default`** is assumed
   by nothing and tested by nothing; the code is written to report a mismatch
   rather than survive one, and that path has never executed.
+
+## 2026-09-10 [00:13] — The atlas recording set closed at 38 episodes / 124,313 ticks / 19 courses both ways, with 0 decode failures and 0 `game_time` faults — and `seq` wrapped in 5 of them, which the freeze had already ruled out of the join
+
+Continues the 2026-09-09 [00:39] entry, which was written mid-recording and
+said so. Recording has stopped; every number below was re-derived from disk
+between 00:09 and 00:13 by running the three audit scripts written this round
+(`scripts/dev/audit_episodes.py`, `audit_directions.py`,
+`audit_truth_sources.py`), not read out of the brief. Where a figure could not
+be re-derived it is marked as such rather than repeated.
+
+### The recording set
+
+`audit_episodes.py` over `data/episodes`, prefix `g6_`:
+
+**38 episodes, 124,313 ticks, 19 courses, every course with both a `default`
+and a `reverse` clean-optimal.** Shortest `g6_wildStalom_default_opt1` at 1,819
+ticks, longest `g6_archive_reverse_opt1` at 5,345. The audit's closing line is
+`no conflicts: every episode agrees with its plan row and its manifest` — name
+parses back, name ↔ plan row ↔ manifest agree, no orphan rows either way, no
+numbering holes, no unresolved key collisions.
+
+Integrity across all 38, one pass over every `ticks.jsonl`:
+
+| check | result |
+|---|---|
+| telemetry decode failures | **0** |
+| `game_time` going backwards | **0** |
+| duplicate `game_time` | **0** (would have been reported as a conflict; none was) |
+| `frames.bin` size vs `n_frames` × frame shape | exact in all 38 |
+| `seq` wraps mid-recording | **5 of 38** |
+
+The five that wrapped: `g6_azureSprint_default_opt1`,
+`g6_azureStalom_reverse_opt1`, `g6_iskaara_default_opt1`,
+`g6_river_default_opt1`, `g6_river_reverse_opt1`. Every brief figure in this
+section reproduced exactly, names included.
+
+That is the freeze's join-anchor decision (`docs/RECORDER_FREEZE.md` §1) tested
+against a full set rather than against the two episodes it was derived from:
+had `seq` been the key, 5 of 38 episodes would be corrupt, and the corruption
+would have been silent because a wrapped counter still joins — onto the wrong
+rows.
+
+**Correction 1 — the plan holds 20 courses, not 19.** 48 rows over 20 distinct
+courses; 19 of them have the `default`/`reverse` clean-optimal pair. The 20th
+is `flowing_forest_flight`, whose only row is `dag_flowing_forest`
+(`section: dagger`, `n_frames: 2234`). The episode count of 19 courses is right;
+the plan's is not the same number.
+
+### Course-key collisions: the documented risk fired, and the fix is in code
+
+`course_key` carried the collision in its own docstring
+(`azure_span_sprint` / `azure_span_stalom`) and shipped anyway; the UI warned
+and did not resolve, so the operator typed camelCase by hand mid-recording and
+the name did not parse back. Re-derived from `HEAD` now, over the 20 atlas
+courses:
+
+- `course_key_collisions` returns exactly two bare-key clashes over the atlas
+  plan: `azure` → {`azure_span_sprint`, `azure_span_stalom`} and `wild` →
+  {`wild_preserve_circuit`, `wild_preserve_stalom`}.
+- `course_key(c, among=courses)` resolves both from the first word the rivals
+  do *not* share: `azureSprint`/`azureStalom`, `wildCircuit`/`wildStalom`.
+  Non-colliding courses are untouched (`ravine_river_run` → `ravine`).
+- `_RUN_NAME_RE`'s course group is `[a-zA-Z0-9-]+` (`plan.py:181`), and
+  `RunName.__str__` formats the fields directly rather than re-keying — the
+  re-key lowercased the disambiguator away and broke round-trip identity.
+  `parse_run_hint("g6_azureStalom_reverse_opt1")` now round-trips to itself,
+  and so does the hyphenated `g6_ravine-river-rum_default_opt1`.
+- The narrower miss in the same round is visible in the code as a comment and
+  in behaviour: hyphens are **not** folded in `normalize_name` (folding them
+  broke `clean-optimal`, since sections run through the same function);
+  splitting on either separator lives in `_words` (`re.split(r"[_-]", ...)`).
+  `normalize_name("clean-optimal")` returns `clean-optimal`.
+- `tests/test_recorder_plan.py:473`
+  `test_atlas_plan_names_agree_with_their_rows_and_manifests` exists and
+  passes. `tests/test_recorder_plan.py` + `tests/test_viewer_course_routes.py`:
+  **72 passed in 3.46 s**, exit 0.
+
+**Not re-derivable: "7 of 21 g6 rows disagreed with their own names."**
+`data/course_plan_atlas.json` was untracked until `f7fb7ef`, which is the
+commit that already contains the renames, so git holds no pre-rename state and
+the disk holds only the corrected names. The claim is consistent with what the
+test and the audit check for, and with the docstrings written this round, but
+the count of 7 could not be measured from anything on disk today.
+
+### Direction established from path order, and one brief number is wrong by a factor
+
+`audit_directions.py` over 48 episodes with positions. The method is the second
+one: endpoint comparison assumed a point-to-point course and every course here
+is a loop, so every pair tripped the loop guard. Replacement is arc-length
+resampling to 400 points, nearest-neighbour matching of B onto A, circular
+unwrapping of the matched index steps, mean sign in [-1, 1], with a 120 yd
+median-overlap gate applied first.
+
+**Correction 2 — there are 19 g6 `default`/`reverse` pairs, not 33.** The audit
+makes **39 comparisons** in total (28 OPPOSITE, 11 SAME); 19 of them are
+g6-vs-g6, one per course, and the other 20 involve `dag_*` or `g5_*` episodes.
+33 is not the count of anything the audit produced.
+
+The verdicts hold regardless:
+
+- **All 19 g6 `default`/`reverse` pairs are genuinely opposite.** Scores
+  |0.92|–|1.00|, overlaps 3–11 yd, zero inconclusive.
+- Across all 39 comparisons: scores |0.89|–|1.00|, overlaps 3–29 yd, **zero
+  inconclusive and zero disagreements with a label anyone typed.** Those two
+  extremes are both `dag_*` comparisons (`dag_emerald_gardens` at +0.89,
+  `dag_frostland_flyover` vs the reverse at 29 yd), so the range the brief
+  quotes is the all-pairs range, not the g6 one.
+- The three `g5_*` duplicates are SAME direction as the g6 default they were
+  paired against: `g5_river_opt1` +1.00, `g5_vak_opt1` +1.00, `g5_wild_opt1`
+  +0.98. True duplicates, not one of each mislabelled.
+
+Confounds worth stating: `mode` is typed before the flight and nothing verifies
+it, which is why this method exists; but the method only establishes *relative*
+direction between two paths. Nothing in the data says which of the two the
+game calls `default` — that still rests on the operator's label for one member
+of each pair. And `dag_*` sections were compared whole, not trimmed to the
+race, so their overlaps (8–29 yd) are looser than the g6 pairs' by construction.
+
+**Not re-derivable: "five courses had a `reverse` recording and no `default`."**
+All 19 now have both; the deficit the audit was written for no longer exists on
+disk.
+
+### The three promoted g5 clean-optimals — and the selection rule did not do what it says
+
+`g5_river_opt2` → `g6_river_default_opt1`, `g5_vak_opt2` →
+`g6_vakthros_default_opt1`, `g5_wild_opt2` → `g6_wildStalom_default_opt1`, each
+manifest now carrying `mode: default` and full-resolution `frame_shape
+[1072, 1920, 3]`. Confirmed by reading the three manifests. `archive_ambit` and
+`frostland_flyover` had only `dag_` runs in the default direction — the
+direction audit scores `dag_archive_ambit` +1.00 and `dag_frostland_flyover`
++0.94 against their g6 defaults — and were re-flown rather than reused.
+
+**Correction 3, and it is the one that matters: "the faster run of each pair was
+kept (fewer frames at a fixed 45.7 Hz)" is wrong in both halves.** The capture
+rate is not fixed. 45.7 Hz is the portal *ceiling* (`RECORDER_FREEZE.md:65`);
+measured over these six episodes it ranges 40.40–45.73 Hz. So frame count is
+not a duration proxy, and using it picked wrong. Measured from `game_time`
+span and from the game's own `race_time`:
+
+| course | kept | ticks | race_time | archived | ticks | race_time | kept is |
+|---|---|---:|---:|---|---:|---:|---|
+| river_rapids | `g6_river_default_opt1` | 2221 | **50.5 s** | `g5_river_opt1` | 2441 | 56.0 s | 5.5 s faster |
+| vakthros_ascent | `g6_vakthros_default_opt1` | 3019 | **66.6 s** | `g5_vak_opt1` | 3057 | 66.6 s | a tie |
+| wild_preserve_stalom | `g6_wildStalom_default_opt1` | 1819 | **44.9 s** | `g5_wild_opt1` | 1888 | 43.0 s | **1.9 s slower** |
+
+`wild_preserve_stalom`'s kept run has 69 fewer frames and is 1.9 s slower,
+because it was captured at 40.40 Hz against the other's 43.69 Hz. Reported, not
+acted on: which duplicate belongs in the training set is the owner's call, and
+nothing was renamed or moved on the strength of this.
+
+### The half-resolution archive
+
+Three unchosen duplicates copied to `data/archive/` at 960x536 by
+`scripts/dev/downscale_episode.py`. 960 because it is the largest resolution
+any machine consumer reads — `train_yolo.py --imgsz` defaults to 960
+(`scripts/hybrid/train_yolo.py:72`), DINO 252x448, the policy 144x256
+(`RECORDER_FREEZE.md:136`).
+
+**Correction 4 — 42.48 GiB → 10.62 GiB, not 10.7 GiB, and 4.0x is exact for the
+frames only.** Measured with `du -sb`: 45,611,184,546 → 11,406,324,342 bytes,
+a **3.999x** whole-directory ratio. `frames.bin` alone is exactly 4.000x in all
+three (15,072,491,520 → 3,768,122,880 and so on, to the byte), which is what an
+exact 2x halving in both axes gives; the directory ratio falls short of 4
+because `ticks.jsonl` and the policy files are copied unchanged.
+
+Re-verified here: all three `ticks.jsonl` are **md5-identical** between source
+and archive (`76c3cf52…`, `fff6daad…`, `4936b101…`). The frame verification —
+24 sampled frames per episode re-derived with `INTER_AREA` and compared, 0
+mismatched — could **not** be re-derived without re-reading 42 GiB; what is
+verifiable is the mechanism: `--verify` defaults to 24
+(`downscale_episode.py:142`), the comparison is `np.array_equal` against a
+freshly-resized source frame, and a mismatch returns exit 1. The originals are
+still in `data/episodes/` — nothing was deleted.
+
+### The instruction-layer restructure
+
+`CLAUDE.md` **513 → 64 lines**, confirmed against git: `8e38367:CLAUDE.md` is
+513, `f7fb7ef:CLAUDE.md` is 64.
+
+**Correction 5 — resident instruction totals 212 lines, not ~207.** `wc -l` of
+what actually loads every session: CLAUDE.md 64 + `scope.md` 19 +
+`collaboration.md` 59 + `execution.md` 32 + the `@`-imported
+`docs/ACTIVE_STAGE.md` 38. The three path-scoped files (`python.md` 38,
+`docs.md` 29, `recorder.md` 31, each with `paths:` frontmatter) are not in that
+total and load only when a matching file is opened.
+
+The design constraint recorded this round — a prohibition can never be
+path-scoped, because a `paths:` rule fires when a matching file is *read*, one
+step too late to have prevented the read — is a property of the mechanism, not
+a measurement, and is left as stated.
+
+`scripts/dev/audit_truth_sources.py` run now: **13 findings across 2
+documents**, matching the brief. Broken down, and the real ones are exactly the
+ones claimed:
+
+- `PROJECT.md` L7, L525, L1054 — three stale markers declaring Phase 13 / gen5
+  the current phase.
+- `PROJECT.md` L504, L965, L1138, L1253, L1257 — five citations of `review.txt`,
+  which resolves to nothing in the tree.
+- Four other dangling paths in `PROJECT.md` (`addon/fields.lua`,
+  `scripts/view.py`, `data/labels/ring_bboxes.json`,
+  `data/labels/ring_labels.json`) and one prose match in `docs/README.md` L4.
+
+**Not re-derivable: "230 findings on the first run."** The script has been
+corrected twice since; only the current 13 can be measured.
+
+### Open, flagged, not acted on
+
+- `flowing_forest_flight` has a `dag_` run and no g6 clean-optimal in either
+  mode. Whether it belongs in the 19-course set is the owner's call.
+- `PROJECT.md` still declares Phase 13 / gen5 current, in three places.
+- No trainer reads the atlas plan: `training_gen5.py:83` still resolves
+  `DEFAULT_PLAN_PATH` to `data/course_plan_gen5.json`.
+- The route-store centroid gap from the last entry is unchanged:
+  `route_path` only refuses `NO_SOURCE`, so with no plan entry it accepts a
+  course name derived from an episode name and silently miskeys.
+  `data/courses_routes/` still contains nothing but its `README.md` — no ring
+  has been marked.
+- The `wild_preserve_stalom` duplicate selection above.
+
+### What this round did not establish
+
+- **No ring map exists.** 38 clean recordings, zero marked routes; the
+  `default`/`reverse` pairing check has still never run on data.
+- **One operator, one machine, one session set.** Every integrity figure here
+  describes this apparatus, not recording in general.
+- **Direction is relative, never absolute.** The audit proves the two members
+  of a pair run opposite ways; which one the game calls `default` is still an
+  unverified human label on one member of each pair.
+- **Nothing has been trained on any of it.** 124,313 ticks is a dataset size,
+  not a result.

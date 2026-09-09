@@ -66,3 +66,6 @@ data/vision/
 
 # machine-local record of which instruction files loaded (see .claude/hooks/log_instructions.py)
 .claude/instructions.log
+
+# half-resolution archive copies of duplicate flights (scripts/dev/downscale_episode.py)
+data/archive/
