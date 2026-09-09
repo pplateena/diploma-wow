@@ -50,7 +50,7 @@ detections sidecar `mountnav.policy.training.load_cache` zips against
 `scripts/cache_detections.py <episode>` needs rerunning before any policy
 training/comparison touches this episode again.
 
-Also NOT handled here: `data/courses_routes/<course>/<episode>.json`, the
+Also NOT handled here: `data/courses_routes/<course>/<mode>/<episode>.json`, the
 hand-marked ring positions (`mountnav.viewer.course_routes`). A trim on a
 marked episode is **refused outright**, not remapped. The marks are anchored
 to `game_time`, and a trim can delete the very frames they name - so

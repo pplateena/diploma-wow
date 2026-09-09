@@ -45,13 +45,14 @@ def _reconcile(plan, entry_fields: dict, out_name: str, root: Path,
                recorded=frozenset()):
     return reconcile_form_with_plan(
         plan, entry_fields["course"], entry_fields["mount"],
-        entry_fields["section"], root / out_name, recorded=recorded,
+        entry_fields["section"], entry_fields.get("mode", "default"),
+        root / out_name, recorded=recorded,
     )
 
 
 def _form(entry: PlanEntry, **overrides) -> dict:
     return {"course": entry.course, "mount": entry.mount,
-            "section": entry.section, **overrides}
+            "section": entry.section, "mode": entry.mode, **overrides}
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +71,8 @@ def test_a_run_the_plan_has_never_heard_of_is_not_second_guessed(tmp_path):
     # a hand-typed run: no plan row for `out`, so the form is trivially the
     # truth and `_add_to_plan_if_new` will append it
     v = _reconcile(GEN5, {"course": "river_rapids", "mount": "quilan",
-                          "section": "clean-bad"}, "run99", tmp_path)
+                          "section": "clean-bad", "mode": "default"},
+                   "run99", tmp_path)
 
     assert (v.ok, v.moved, v.out_dir) == (True, False, tmp_path / "run99")
 
@@ -160,6 +162,10 @@ class _StubApp:
 
     _on_start = RecorderApp._on_start
     _on_fill_plan = RecorderApp._on_fill_plan
+    _on_identity_changed = RecorderApp._on_identity_changed
+    _set_suggested_out = RecorderApp._set_suggested_out
+    _warn_on_course_key_collision = RecorderApp._warn_on_course_key_collision
+    _known_courses = RecorderApp._known_courses
     _add_to_plan_if_new = RecorderApp._add_to_plan_if_new
     _refresh_plan_if_changed = RecorderApp._refresh_plan_if_changed
     _load_plan_now = RecorderApp._load_plan_now
@@ -171,6 +177,8 @@ class _StubApp:
         self._plan_mtime = None
         self._plan = []
         self._fill_cursor = None
+        self._suggested_out = None
+        self._warned_course_keys = set()
         self._load_plan_now()
         self.grabber = object()
         self.input_reader = object()
@@ -182,6 +190,7 @@ class _StubApp:
         self.course_var = _Var()
         self.mount_var = _Var()
         self.section_var = _Var()
+        self.mode_var = _Var("default")
         self.out_var = _Var(str(out_dir))
         self.fov_var = _Var("90")
         self.seconds_var = _Var("")
@@ -202,10 +211,17 @@ class _StubApp:
     # -- helpers for the tests -------------------------------------------
     def fill_from_plan(self, entry: PlanEntry, episodes_root: Path):
         """What `_on_fill_plan` does to the form, without the Tk widgets."""
+        self._suggested_out = None
         self.course_var.set(entry.course)
         self.mount_var.set(entry.mount)
         self.section_var.set(entry.section)
+        self.mode_var.set(entry.mode)
         self.out_var.set(str(episodes_root / entry.run_hint))
+
+    #: `_warn_on_course_key_collision` only speaks when there is a log to
+    #: speak into (on the real app that is the Tk text widget, which does not
+    #: exist yet while the form is being built).
+    log = True
 
     @property
     def log_text(self) -> str:
@@ -324,7 +340,7 @@ def test_add_to_plan_if_new_refuses_instead_of_rewriting_a_row(app):
     section from the form, which is how `g5_wild_opt2` came to be described as
     a `clean-bad` run it was never flown as."""
     ok = app._add_to_plan_if_new("wild_preserve_stalom", "sandstone_drake",
-                                 "g5_wild_opt2", "clean-bad")
+                                 "g5_wild_opt2", "clean-bad", "default")
 
     assert ok is False
     assert load_plan(app.plan_path) == list(GEN5)
@@ -334,7 +350,7 @@ def test_add_to_plan_if_new_refuses_instead_of_rewriting_a_row(app):
 
 def test_add_to_plan_if_new_is_a_no_op_when_the_row_agrees(app):
     assert app._add_to_plan_if_new(OPT2.course, OPT2.mount, OPT2.run_hint,
-                                   OPT2.section) is True
+                                   OPT2.section, OPT2.mode) is True
     assert load_plan(app.plan_path) == list(GEN5)
 
 
@@ -436,3 +452,132 @@ def test_a_shrinking_plan_does_not_leave_the_cursor_past_the_end(app):
     assert _press(app) == "g5_wild_opt1"
     assert "filled from plan (1/1):" in app.log_text
     assert _press(app) == "g5_wild_opt1"
+
+
+# ---------------------------------------------------------------------------
+# 4. mode, and the suggested run name (2026-09-08, atlas)
+# ---------------------------------------------------------------------------
+# `mode` has exactly the property `section` has: nothing in a finished
+# recording says which race mode was flown, and `default` / `reverse` are
+# different routes over the same world. So it is an identity field, it is
+# written into the manifest, and it is part of the generated name.
+
+
+def test_mode_is_an_identity_field_like_section(tmp_path):
+    """A form that says `reverse` against a plan row that says `default` is
+    the same disagreement as a wrong section - refused, not recorded."""
+    v = _reconcile(GEN5, _form(OPT2, mode="reverse"), "g5_wild_opt2", tmp_path)
+
+    assert v.ok is False
+    assert "mode: form says 'reverse', plan row 'g5_wild_opt2' says 'default'" \
+        in "\n".join(v.messages)
+
+
+def test_the_fields_can_move_out_to_the_other_mode_of_the_same_course(tmp_path):
+    """The two modes of one course are two planned runs. Changing only `mode`
+    must land in the run the fields name, exactly as changing only `section`
+    does."""
+    rev = PlanEntry(course=OPT2.course, mount=OPT2.mount,
+                    run_hint="g6_wild_reverse_opt1", section=OPT2.section,
+                    mode="reverse")
+
+    v = _reconcile([*GEN5, rev], _form(OPT2, mode="reverse"), "g5_wild_opt2",
+                   tmp_path)
+
+    assert (v.ok, v.moved) == (True, True)
+    assert v.out_dir == tmp_path / "g6_wild_reverse_opt1"
+
+
+def test_the_manifest_records_the_mode(app):
+    app.course_var.set("river_rapids")
+    app.mount_var.set("quilan")
+    app.section_var.set("clean-optimal")
+    app.mode_var.set("reverse")
+    app.out_var.set(str(app.episodes / "g6_river_reverse_opt1"))
+
+    app._on_start()
+    _drain(app)
+
+    _, manifest = app.recorded_calls[0]
+    assert manifest["mode"] == "reverse"
+    assert manifest["section"] == "clean-optimal"
+    # and the plan row it appended says the same
+    row = next(e for e in load_plan(app.plan_path)
+               if e.run_hint == "g6_river_reverse_opt1")
+    assert (row.mode, row.section) == ("reverse", "clean-optimal")
+
+
+def test_an_unknown_mode_is_refused_before_anything_is_recorded(app):
+    app.course_var.set("river_rapids")
+    app.mount_var.set("quilan")
+    app.section_var.set("clean-optimal")
+    app.mode_var.set("backwards")
+    app.out_var.set(str(app.episodes / "run99"))
+
+    app._on_start()
+    _drain(app)
+
+    assert app.recorded_calls == []
+    assert "mode must be one of" in app.log_text
+    assert load_plan(app.plan_path) == list(GEN5)
+
+
+def test_out_is_offered_as_the_generated_name(app):
+    """The operator confirms a name rather than typing one."""
+    app.out_var.set("")
+    app.course_var.set("vakthros_ascent")
+    app.section_var.set("clean-optimal")
+    app.mode_var.set("default")
+    app._on_identity_changed()
+
+    assert app.out_var.get() == str(app.episodes / "g6_vakthros_default_opt1")
+
+    app.mode_var.set("reverse")
+    app._on_identity_changed()
+
+    assert app.out_var.get() == str(app.episodes / "g6_vakthros_reverse_opt1")
+
+
+def test_the_suggestion_never_overwrites_a_name_the_operator_chose(app):
+    app.course_var.set("vakthros_ascent")
+    app.section_var.set("clean-optimal")
+    app.out_var.set(str(app.episodes / "typed_by_hand"))
+
+    app._on_identity_changed()
+
+    assert app.out_var.get() == str(app.episodes / "typed_by_hand")
+
+
+def test_filling_from_plan_keeps_the_plans_own_name(app):
+    """`_on_fill_plan` asserts which run this is; the generator must not
+    then rewrite `out` when the fields it watches change underneath it."""
+    app.fill_from_plan(OPT2, app.episodes)
+    app._on_identity_changed()
+
+    assert app.out_var.get() == str(app.episodes / "g5_wild_opt2")
+
+
+def test_a_historical_section_leaves_out_alone_rather_than_inventing_a_token(app):
+    """`clean-bad` is still selectable (the plan uses it) but has no run-name
+    abbreviation, so there is no name to suggest - and no made-up one."""
+    app.out_var.set("")
+    app.course_var.set("vakthros_ascent")
+    app.section_var.set("clean-bad")
+
+    app._on_identity_changed()
+
+    assert app.out_var.get() == ""
+
+
+def test_the_runN_fallback_is_replaced_by_the_generated_name(app):
+    """`out` starts as the plain `runN` suggestion (no course is typed yet, so
+    no name can be generated). That fallback is still OURS, so the first
+    course typed replaces it rather than leaving a name that says nothing."""
+    app._set_suggested_out(app.episodes / "run42")
+    app.course_var.set("wild_preserve_stalom")
+    app.section_var.set("clean-optimal")
+    app.mode_var.set("default")
+
+    app._on_identity_changed()
+
+    assert app.out_var.get() == str(app.episodes / "g6_wild_default_opt1")

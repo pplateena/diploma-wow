@@ -28,6 +28,9 @@ from mountnav.viewer.trim import trim_episode
 
 EPISODE = "data/episodes/g5_river_opt1"
 COURSE = "river_rapids"
+#: Every route call names its mode: a course has one route PER MODE, and an
+#: implicit default is the shape this format was frozen to avoid.
+MODE = "default"
 
 
 def ring(x, y, gt, frame):
@@ -39,10 +42,10 @@ def ring(x, y, gt, frame):
 # ---------------------------------------------------------------------------
 
 def test_save_writes_schema_1_with_derived_indices(tmp_path):
-    path = course_routes.save(COURSE, EPISODE,
+    path = course_routes.save(COURSE, MODE, EPISODE,
                               [ring(10.0, 0.0, 200.0, 20), ring(0.0, 0.0, 100.0, 10)],
                               root=tmp_path)
-    assert path == tmp_path / COURSE / "g5_river_opt1.json"
+    assert path == tmp_path / COURSE / MODE / "g5_river_opt1.json"
     doc = json.loads(path.read_text())
     assert doc["schema"] == 1
     assert doc["course"] == COURSE
@@ -55,18 +58,18 @@ def test_save_writes_schema_1_with_derived_indices(tmp_path):
 
 
 def test_load_returns_none_for_unmarked_and_for_a_broken_file(tmp_path):
-    assert course_routes.load(COURSE, EPISODE, root=tmp_path) is None
-    assert course_routes.marks(COURSE, EPISODE, root=tmp_path) == []
-    bad = tmp_path / COURSE / "g5_river_opt1.json"
+    assert course_routes.load(COURSE, MODE, EPISODE, root=tmp_path) is None
+    assert course_routes.marks(COURSE, MODE, EPISODE, root=tmp_path) == []
+    bad = tmp_path / COURSE / MODE / "g5_river_opt1.json"
     bad.parent.mkdir(parents=True)
     bad.write_text("{not json")
-    assert course_routes.load(COURSE, EPISODE, root=tmp_path) is None
+    assert course_routes.load(COURSE, MODE, EPISODE, root=tmp_path) is None
 
 
 def test_saving_an_empty_list_removes_the_file(tmp_path):
     """"never marked" and "marked as having zero rings" must not look alike."""
-    course_routes.save(COURSE, EPISODE, [ring(0.0, 0.0, 100.0, 10)], root=tmp_path)
-    path = course_routes.save(COURSE, EPISODE, [], root=tmp_path)
+    course_routes.save(COURSE, MODE, EPISODE, [ring(0.0, 0.0, 100.0, 10)], root=tmp_path)
+    path = course_routes.save(COURSE, MODE, EPISODE, [], root=tmp_path)
     assert not path.exists()
 
 
@@ -76,30 +79,30 @@ def test_saving_an_empty_list_removes_the_file(tmp_path):
 
 def test_marks_are_reindexed_with_no_hole_after_a_removal(tmp_path):
     for i in range(5):
-        course_routes.mark(COURSE, EPISODE, x=float(i * 100), y=0.0,
+        course_routes.mark(COURSE, MODE, EPISODE, x=float(i * 100), y=0.0,
                            game_time=100.0 + i, frame_idx=i * 10, root=tmp_path)
-    left = course_routes.unmark_index(COURSE, EPISODE, 2, root=tmp_path)
+    left = course_routes.unmark_index(COURSE, MODE, EPISODE, 2, root=tmp_path)
     assert [r["i"] for r in left] == [0, 1, 2, 3]
     assert [r["game_time"] for r in left] == [100.0, 101.0, 103.0, 104.0]
 
 
 def test_unmark_nearest_uses_game_time(tmp_path):
     for gt, f in [(100.0, 0), (200.0, 10), (300.0, 20)]:
-        course_routes.mark(COURSE, EPISODE, x=0.0, y=0.0, game_time=gt, frame_idx=f,
+        course_routes.mark(COURSE, MODE, EPISODE, x=0.0, y=0.0, game_time=gt, frame_idx=f,
                            root=tmp_path)
-    left = course_routes.unmark_nearest(COURSE, EPISODE, 190.0, root=tmp_path)
+    left = course_routes.unmark_nearest(COURSE, MODE, EPISODE, 190.0, root=tmp_path)
     assert [r["game_time"] for r in left] == [100.0, 300.0]
     assert [r["i"] for r in left] == [0, 1]
 
 
 def test_unmark_nearest_on_an_unmarked_episode_is_a_noop(tmp_path):
-    assert course_routes.unmark_nearest(COURSE, EPISODE, 1.0, root=tmp_path) == []
+    assert course_routes.unmark_nearest(COURSE, MODE, EPISODE, 1.0, root=tmp_path) == []
 
 
 def test_marking_the_same_frame_twice_replaces_rather_than_stacks(tmp_path):
-    course_routes.mark(COURSE, EPISODE, x=1.0, y=1.0, game_time=100.0, frame_idx=5,
+    course_routes.mark(COURSE, MODE, EPISODE, x=1.0, y=1.0, game_time=100.0, frame_idx=5,
                        root=tmp_path)
-    left = course_routes.mark(COURSE, EPISODE, x=2.0, y=2.0, game_time=100.0, frame_idx=5,
+    left = course_routes.mark(COURSE, MODE, EPISODE, x=2.0, y=2.0, game_time=100.0, frame_idx=5,
                               root=tmp_path)
     assert len(left) == 1
     assert left[0]["x"] == 2.0
@@ -110,7 +113,7 @@ def test_duplicate_marks_are_visible_not_impossible(tmp_path):
     marks = []
     for i, (x, gt) in enumerate([(0.0, 100.0), (300.0, 200.0), (305.0, 201.0),
                                  (600.0, 300.0)]):
-        marks = course_routes.mark(COURSE, EPISODE, x=x, y=0.0, game_time=gt,
+        marks = course_routes.mark(COURSE, MODE, EPISODE, x=x, y=0.0, game_time=gt,
                                    frame_idx=i * 10, root=tmp_path)
     assert len(marks) == 4                      # accepted, not rejected
     gaps = course_routes.spacings(marks)
@@ -126,27 +129,27 @@ def test_duplicate_marks_are_visible_not_impossible(tmp_path):
 def test_refuses_to_write_a_course_it_cannot_identify(tmp_path):
     unnamed = CourseId("?", NO_SOURCE)
     with pytest.raises(ValueError):
-        course_routes.save(unnamed, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+        course_routes.save(unnamed, MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
     with pytest.raises(ValueError):
-        course_routes.mark(unnamed, EPISODE, x=0.0, y=0.0, game_time=1.0, frame_idx=0,
+        course_routes.mark(unnamed, MODE, EPISODE, x=0.0, y=0.0, game_time=1.0, frame_idx=0,
                            root=tmp_path)
     with pytest.raises(ValueError):
-        course_routes.save("?", EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+        course_routes.save("?", MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_a_derived_course_name_is_writable(tmp_path):
     """A centroid-derived name is a guess, but it is a NAME - only `?` is not."""
-    course_routes.save(CourseId(COURSE, CENTROID), EPISODE, [ring(0.0, 0.0, 1.0, 0)],
+    course_routes.save(CourseId(COURSE, CENTROID), MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)],
                        root=tmp_path)
-    assert (tmp_path / COURSE / "g5_river_opt1.json").exists()
-    assert course_routes.marks(CourseId(COURSE, PLAN), EPISODE, root=tmp_path)
+    assert (tmp_path / COURSE / MODE / "g5_river_opt1.json").exists()
+    assert course_routes.marks(CourseId(COURSE, PLAN), MODE, EPISODE, root=tmp_path)
 
 
 def test_refuses_a_course_name_that_is_not_a_directory_segment(tmp_path):
     for bad in ("..", "a/b", ""):
         with pytest.raises(ValueError):
-            course_routes.save(bad, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+            course_routes.save(bad, MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -154,19 +157,19 @@ def test_refuses_a_course_name_that_is_not_a_directory_segment(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_courses_and_sources_list_what_is_on_disk(tmp_path):
-    course_routes.save(COURSE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
-    course_routes.save(COURSE, "data/episodes/g5_river_opt2", [ring(1.0, 0.0, 1.0, 0)],
+    course_routes.save(COURSE, MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+    course_routes.save(COURSE, MODE, "data/episodes/g5_river_opt2", [ring(1.0, 0.0, 1.0, 0)],
                        root=tmp_path)
-    course_routes.save("vakthros_ascent", "data/episodes/g5_vak_opt1",
+    course_routes.save("vakthros_ascent", MODE, "data/episodes/g5_vak_opt1",
                        [ring(2.0, 0.0, 1.0, 0)], root=tmp_path)
     assert course_routes.courses(tmp_path) == [COURSE, "vakthros_ascent"]
-    assert course_routes.sources(COURSE, tmp_path) == ["g5_river_opt1", "g5_river_opt2"]
+    assert course_routes.sources(COURSE, MODE, tmp_path) == ["g5_river_opt1", "g5_river_opt2"]
     assert course_routes.courses(tmp_path / "nope") == []
 
 
 def test_has_marks_finds_an_episode_under_any_course(tmp_path):
     assert not course_routes.has_marks("data/episodes/g5_river_opt1", tmp_path)
-    course_routes.save(COURSE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+    course_routes.save(COURSE, MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
     assert course_routes.has_marks("data/episodes/g5_river_opt1", tmp_path)
     # matched by episode directory NAME, so any path spelling finds it
     assert course_routes.has_marks(tmp_path / "elsewhere" / "g5_river_opt1", tmp_path)
@@ -174,7 +177,7 @@ def test_has_marks_finds_an_episode_under_any_course(tmp_path):
 
 
 def test_a_route_file_with_no_rings_is_not_marks(tmp_path):
-    path = tmp_path / COURSE / "g5_river_opt1.json"
+    path = tmp_path / COURSE / MODE / "g5_river_opt1.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"schema": 1, "course": COURSE, "episode": EPISODE,
                                 "rings": []}))
@@ -212,13 +215,13 @@ def _write_episode(tmp_path, name="g5_river_opt1", n=6):
 def test_trim_refuses_an_episode_that_has_route_marks(tmp_path):
     episodes, routes = tmp_path / "eps", tmp_path / "routes"
     ep = _write_episode(episodes)
-    course_routes.save(COURSE, str(ep), [ring(0.0, 0.0, 100.0, 2)], root=routes)
+    course_routes.save(COURSE, MODE, str(ep), [ring(0.0, 0.0, 100.0, 2)], root=routes)
     before = (ep / "frames.bin").read_bytes()
 
     with pytest.raises(ValueError) as exc:
         trim_episode(ep, 1, 3, labels_path=None, routes_root=routes)
     # the message names the file, so the operator knows what to delete
-    assert str(routes / COURSE / "g5_river_opt1.json") in str(exc.value)
+    assert str(routes / COURSE / MODE / "g5_river_opt1.json") in str(exc.value)
     # refused BEFORE any mutation
     assert (ep / "frames.bin").read_bytes() == before
     assert json.loads((ep / "manifest.json").read_text())["n_frames"] == 6
@@ -294,6 +297,7 @@ def _screen(tmp_path, focused: str | None, episode_dir, marks=()):
         gt_boxes={},
         routes_root=tmp_path / "routes",
         _course_id=CourseId(COURSE, PLAN),
+        _mode=MODE,
         _route_marks=list(marks),
         _route_status=types.SimpleNamespace(configure=lambda **kw: None),
         _refresh_gt_overlay=lambda: None,
@@ -338,11 +342,11 @@ def test_typing_in_an_entry_does_not_mark_a_ring(tmp_path):
     ep = tmp_path / "eps" / "g5_river_opt1"
     scr = _screen(tmp_path, "Spinbox", ep)
     TimelineScreen._on_key_mark_ring(scr)
-    assert course_routes.marks(COURSE, str(ep), root=scr.routes_root) == []
+    assert course_routes.marks(COURSE, MODE, str(ep), root=scr.routes_root) == []
 
     scr = _screen(tmp_path, None, ep)
     TimelineScreen._on_key_mark_ring(scr)
-    stored = course_routes.marks(COURSE, str(ep), root=scr.routes_root)
+    stored = course_routes.marks(COURSE, MODE, str(ep), root=scr.routes_root)
     assert len(stored) == 1
     # the position and the join anchor come from the frame's own telemetry
     assert stored[0]["x"] == 102.0
@@ -353,16 +357,16 @@ def test_typing_in_an_entry_does_not_mark_a_ring(tmp_path):
 def test_typing_in_an_entry_does_not_unmark_a_ring(tmp_path):
     ep = tmp_path / "eps" / "g5_river_opt1"
     routes = tmp_path / "routes"
-    course_routes.save(COURSE, str(ep), [ring(0.0, 0.0, 102.0, 2)], root=routes)
-    marks = course_routes.marks(COURSE, str(ep), root=routes)
+    course_routes.save(COURSE, MODE, str(ep), [ring(0.0, 0.0, 102.0, 2)], root=routes)
+    marks = course_routes.marks(COURSE, MODE, str(ep), root=routes)
 
     scr = _screen(tmp_path, "Entry", ep, marks=marks)
     TimelineScreen._on_key_unmark_ring(scr)
-    assert course_routes.marks(COURSE, str(ep), root=routes) == marks
+    assert course_routes.marks(COURSE, MODE, str(ep), root=routes) == marks
 
     scr = _screen(tmp_path, None, ep, marks=marks)
     TimelineScreen._on_key_unmark_ring(scr)
-    assert course_routes.marks(COURSE, str(ep), root=routes) == []
+    assert course_routes.marks(COURSE, MODE, str(ep), root=routes) == []
 
 
 def test_marking_a_frame_whose_telemetry_did_not_decode_is_refused(tmp_path):
@@ -370,4 +374,153 @@ def test_marking_a_frame_whose_telemetry_did_not_decode_is_refused(tmp_path):
     scr = _screen(tmp_path, None, ep)
     scr.ticks[2] = types.SimpleNamespace(telem=None)
     TimelineScreen._on_key_mark_ring(scr)
-    assert course_routes.marks(COURSE, str(ep), root=scr.routes_root) == []
+    assert course_routes.marks(COURSE, MODE, str(ep), root=scr.routes_root) == []
+
+
+# ---------------------------------------------------------------------------
+# modes (2026-09-08): a course has one route PER MODE
+# ---------------------------------------------------------------------------
+# `default` and `reverse` traverse the same world differently and `advanced`/
+# `challenge` add checkpoints, so a course does not have one ring list. Nothing here
+# derives one mode's route from another's.
+
+
+def test_the_same_episode_name_in_two_modes_is_two_routes(tmp_path):
+    course_routes.save(COURSE, "default", EPISODE, [ring(0.0, 0.0, 100.0, 1)],
+                       root=tmp_path)
+    course_routes.save(COURSE, "reverse", EPISODE,
+                       [ring(9.0, 9.0, 100.0, 1), ring(8.0, 8.0, 200.0, 2)],
+                       root=tmp_path)
+
+    assert len(course_routes.marks(COURSE, "default", EPISODE, root=tmp_path)) == 1
+    assert len(course_routes.marks(COURSE, "reverse", EPISODE, root=tmp_path)) == 2
+    assert (tmp_path / COURSE / "default" / "g5_river_opt1.json").exists()
+    assert (tmp_path / COURSE / "reverse" / "g5_river_opt1.json").exists()
+
+
+def test_the_document_names_its_mode_as_well_as_its_path(tmp_path):
+    """A file that is moved, copied or read on its own must still say which
+    route it is."""
+    path = course_routes.save(COURSE, "reverse", EPISODE,
+                              [ring(0.0, 0.0, 100.0, 1)], root=tmp_path)
+    assert json.loads(path.read_text())["mode"] == "reverse"
+
+
+def test_sources_are_listed_per_mode_never_pooled(tmp_path):
+    course_routes.save(COURSE, "default", EPISODE, [ring(0.0, 0.0, 1.0, 0)],
+                       root=tmp_path)
+    course_routes.save(COURSE, "reverse", "data/episodes/g6_river_reverse_opt1",
+                       [ring(1.0, 0.0, 1.0, 0)], root=tmp_path)
+
+    assert course_routes.sources(COURSE, "default", tmp_path) == ["g5_river_opt1"]
+    assert course_routes.sources(COURSE, "reverse", tmp_path) == \
+        ["g6_river_reverse_opt1"]
+    assert course_routes.sources(COURSE, "advanced", tmp_path) == []
+    # declaration order, so `default` leads rather than sorting alphabetically
+    assert course_routes.modes(COURSE, tmp_path) == ["default", "reverse"]
+    assert course_routes.courses(tmp_path) == [COURSE]
+
+
+def test_an_unknown_mode_is_refused_rather_than_filed(tmp_path):
+    with pytest.raises(ValueError):
+        course_routes.save(COURSE, "backwards", EPISODE,
+                           [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+    with pytest.raises(ValueError):
+        course_routes.marks(COURSE, "", EPISODE, root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_trim_finds_a_marked_episode_in_any_mode(tmp_path):
+    """`viewer.trim` knows the episode, not its course or its mode."""
+    episodes, routes = tmp_path / "eps", tmp_path / "routes"
+    ep = _write_episode(episodes)
+    course_routes.save(COURSE, "reverse", str(ep), [ring(0.0, 0.0, 100.0, 2)],
+                       root=routes)
+
+    assert course_routes.has_marks(ep, routes)
+    assert course_routes.route_files(ep, routes) == [
+        routes / COURSE / "reverse" / "g5_river_opt1.json"]
+    with pytest.raises(ValueError):
+        trim_episode(ep, 1, 3, labels_path=None, routes_root=routes)
+
+
+def test_the_mode_comes_from_the_episodes_own_manifest():
+    """Not asked of the operator in the viewer: the manifest is the only
+    record of which mode was flown, and a mode picked afterwards could
+    disagree with it. A manifest without the field predates it."""
+    assert course_routes.manifest_mode({"mode": "reverse"}) == "reverse"
+    assert course_routes.manifest_mode({"course": COURSE}) == "default"
+    assert course_routes.manifest_mode(None) == "default"
+    with pytest.raises(ValueError):
+        course_routes.manifest_mode({"mode": "sideways"})
+
+
+# ---------------------------------------------------------------------------
+# scripts/ring_map_stats.py - report only, and mode-aware
+# ---------------------------------------------------------------------------
+
+def _ring_map_stats():
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
+    import ring_map_stats
+    return ring_map_stats
+
+
+def test_ring_map_stats_pairs_default_against_reverse_backwards(tmp_path, capsys):
+    """The two modes are believed to share checkpoint locations in reverse
+    order, so ring `i` of one is checked against ring `N-1-i` of the other -
+    NOT `i` against `i`, which would report a real course as wildly
+    inconsistent with itself."""
+    stats = _ring_map_stats()
+    positions = [(0.0, 0.0), (300.0, 0.0), (600.0, 0.0)]
+    course_routes.save(COURSE, "default", EPISODE,
+                       [ring(x, y, 100.0 + i, i) for i, (x, y) in enumerate(positions)],
+                       root=tmp_path)
+    course_routes.save(COURSE, "reverse", "data/episodes/g6_river_reverse_opt1",
+                       [ring(x, y, 100.0 + i, i)
+                        for i, (x, y) in enumerate(reversed(positions))],
+                       root=tmp_path)
+
+    stats.report_course(COURSE, tmp_path)
+    out = capsys.readouterr().out
+
+    assert "--- mode default ---" in out and "--- mode reverse ---" in out
+    assert "default vs reverse" in out
+    # i <-> N-1-i lines up exactly: every pair is 0.0 yd apart
+    assert "     0.0      0.0      0.0" in out
+    assert "COUNT MISMATCH" not in out
+
+
+def test_ring_map_stats_reports_a_cross_mode_count_mismatch_and_stops(tmp_path,
+                                                                      capsys):
+    """"It might not be 1 to 1 on all courses" - so a mismatch is the finding,
+    and the pairing is not attempted rather than silently truncated."""
+    stats = _ring_map_stats()
+    course_routes.save(COURSE, "default", EPISODE,
+                       [ring(0.0, 0.0, 100.0, 0), ring(300.0, 0.0, 101.0, 1)],
+                       root=tmp_path)
+    course_routes.save(COURSE, "reverse", "data/episodes/g6_river_reverse_opt1",
+                       [ring(300.0, 0.0, 100.0, 0)], root=tmp_path)
+
+    stats.report_course(COURSE, tmp_path)
+    out = capsys.readouterr().out
+
+    assert "COUNT MISMATCH - these two modes do not have the same number" in out
+    assert "Not paired" in out
+
+
+def test_ring_map_stats_never_compares_across_modes_as_repeats(tmp_path, capsys):
+    """Within-mode cross-checks stay within their mode: a `default` run and a
+    `reverse` run are not two passes over the same ring list."""
+    stats = _ring_map_stats()
+    course_routes.save(COURSE, "default", EPISODE, [ring(0.0, 0.0, 100.0, 0)],
+                       root=tmp_path)
+    course_routes.save(COURSE, "reverse", "data/episodes/g6_river_reverse_opt1",
+                       [ring(0.0, 0.0, 100.0, 0)], root=tmp_path)
+
+    stats.report_course(COURSE, tmp_path)
+    out = capsys.readouterr().out
+
+    assert out.count("only one source in this mode") == 2
+    assert "per-index distance between sources" not in out

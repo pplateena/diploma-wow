@@ -63,3 +63,6 @@ docs/COMMIT_PLAN.msg
 # came from are gone. It is the only copy of the detector training set.
 # scripts/verify_vision_store.py can no longer re-verify it against sources.
 data/vision/
+
+# machine-local record of which instruction files loaded (see .claude/hooks/log_instructions.py)
+.claude/instructions.log

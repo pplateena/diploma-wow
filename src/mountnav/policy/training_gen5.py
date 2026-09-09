@@ -70,7 +70,7 @@ from mountnav.policy.features_v2 import (
     stack_history,
 )
 from mountnav.policy.frame_cache import load_frame_cache
-from mountnav.recorder.plan import SECTIONS as PLAN_SECTIONS
+from mountnav.recorder.plan import SECTIONS_KNOWN as PLAN_SECTIONS
 from mountnav.recorder.writer import read_episode
 
 #: gen5 keeps its own roots (`scripts/gen5/gen5_common.py`), one directory
@@ -98,7 +98,7 @@ UNKNOWN_SECTION = "unknown"
 #: family: `clean` is the gen5 demonstration pool as recorded, and the two
 #: hyphenated ones are the 2026-08-27 split into "one near-optimal run and
 #: one that deliberately makes mistakes and recovers" (see
-#: `mountnav.recorder.plan.SECTIONS`).
+#: `mountnav.recorder.plan.SECTIONS_KNOWN`).
 #:
 #: Everything else is excluded on purpose: `dirty` was recorded deliberately
 #: weird for detector-label diversity and a BC policy reproduces that

@@ -105,9 +105,11 @@ def record_episode(
     first. `manifest_extra` is merged with `resolution` (only knowable once the
     first frame arrives) to build the written manifest - same fields
     scripts/record.py always passed (course/mount/fov/addon_version/git_sha/
-    backend). `on_tick(n_written, elapsed_s)` fires after every written tick so
-    a UI can show live progress without polling a shared counter from another
-    thread. Returns the closed manifest dict; raises FileExistsError if
+    backend), plus `section` and `mode` from the recorder UI, the two that
+    cannot be recovered from a finished recording. `on_tick(n_written,
+    elapsed_s)` fires after every written tick so a UI can show live progress
+    without polling a shared counter from another thread. Returns the closed
+    manifest dict; raises FileExistsError if
     `out_dir` is already a non-empty directory, or RuntimeError if stopped
     before a single frame was captured.
 
@@ -144,6 +146,17 @@ def record_episode(
     def _log(msg: str) -> None:
         if on_log is not None:
             on_log(msg)
+
+    # `course`, `section` and `mode` all reach the manifest through
+    # `manifest_extra` - this loop does not invent any of them. `mode` (which
+    # race mode of the course was flown: `default`, `reverse`, `advanced`,
+    # `challenge`) is as unrecoverable from a finished recording as `section` is,
+    # and the route store keys on it, so its ABSENCE is said out loud rather
+    # than filled in with a guess: a recording silently stamped `default`
+    # would put a reverse flight in the default mode's ring map.
+    if not manifest_extra.get("mode"):
+        _log("no `mode` in the manifest - this episode will not say which race "
+             "mode it was flown in, and nothing downstream can recover it")
 
     def _should_stop() -> bool:
         if deadline is not None and perf_counter() >= deadline:

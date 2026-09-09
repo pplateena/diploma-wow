@@ -4,16 +4,27 @@ rings, marked by hand in the episode viewer (2026-09-08, `atlas`).
 The operator scrubs a continuous recording and marks the single frame where
 the player passes *through* each ring. The player's world position at that
 frame is the ring's position; frame order is ring order. The result is one
-JSON file per (course, episode):
+JSON file per (course, mode, episode):
 
-    data/courses_routes/<course>/<episode>.json
+    data/courses_routes/<course>/<mode>/<episode>.json
 
     {"schema": 1,
      "course": "river_rapids",
+     "mode": "default",
      "episode": "data/episodes/g5_river_opt1",
      "marked": "2026-09-08T00:41:03",
      "rings": [{"i": 0, "x": 1234.56, "y": -789.01,
                 "game_time": 87654.321, "frame_idx": 143}]}
+
+**Keyed by MODE, not just by course** (2026-09-08). A course has several race
+modes - `default`, `reverse`, and later `advanced`/`challenge` - and they do not
+share a route: `advanced`/`challenge` *add* checkpoints, and while `reverse` is
+believed to reuse the default mode's checkpoint locations in reverse order,
+the owner's own caveat is "it might not be 1 to 1 on all courses". So a mode
+owns its ring list outright and nothing here derives one mode's route from
+another's. `scripts/ring_map_stats.py` cross-checks `default` against
+`reverse` opportunistically (pairing `i` against `N-1-i`) and reports a
+count mismatch plainly rather than assuming the symmetry holds.
 
 **`game_time` is the authority. `frame_idx` is a convenience hint only.**
 `docs/RECORDER_FREEZE.md` sections 1-2 are the contract: a join between a
@@ -49,6 +60,7 @@ import math
 from datetime import datetime
 from pathlib import Path
 
+from mountnav.recorder.plan import DEFAULT_MODE, MODES
 from mountnav.viewer.courses import NO_SOURCE, UNKNOWN_COURSE, CourseId
 
 #: Top level, NOT under `data/<kind>/<stage>/` - see the module docstring.
@@ -86,6 +98,33 @@ def course_name(course: str | CourseId) -> str:
     return name
 
 
+def mode_name(mode: str | None) -> str:
+    """The directory name for a race mode, refusing an unknown one.
+
+    Required everywhere rather than defaulted: a route filed under the wrong
+    mode is a route for a different set of rings, and an implicit default is
+    exactly the convention-that-nothing-enforces shape this format was frozen
+    to avoid. `manifest_mode` is the one place a missing value is resolved,
+    and it says why.
+    """
+    name = str(mode or "").strip().lower()
+    if name not in MODES:
+        raise ValueError(f"unknown race mode {mode!r}; known: {list(MODES)}")
+    return name
+
+
+def manifest_mode(manifest: dict | None) -> str:
+    """Which mode a recorded episode was flown in, from its own manifest.
+
+    A manifest with no `mode` predates the field (2026-09-08) - every such
+    recording was made before `reverse` was recordable at all, so `default`
+    is what it was, not a guess about what it might have been. Anything
+    recorded after the field exists carries it explicitly.
+    """
+    value = (manifest or {}).get("mode")
+    return mode_name(value) if value else DEFAULT_MODE
+
+
 def episode_key(episode: Path | str) -> str:
     """What goes in the file's `episode` field: the same relative-path string
     the label records already store (`str(Path("data/episodes/runN"))`), so
@@ -98,21 +137,22 @@ def episode_file_name(episode: Path | str) -> str:
     return Path(episode).name
 
 
-def route_path(course: str | CourseId, episode: Path | str,
+def route_path(course: str | CourseId, mode: str, episode: Path | str,
                root: Path | None = None) -> Path:
-    return _root(root) / course_name(course) / f"{episode_file_name(episode)}.json"
+    return (_root(root) / course_name(course) / mode_name(mode)
+            / f"{episode_file_name(episode)}.json")
 
 
 # -- reading ----------------------------------------------------------------
 
-def load(course: str | CourseId, episode: Path | str,
+def load(course: str | CourseId, mode: str, episode: Path | str,
          root: Path | None = None) -> dict | None:
     """The stored document, or `None` when this episode has no route file.
 
     A malformed file reads as `None` rather than raising: this is opened by
     a UI on every episode it shows, and one bad file must not stop the
     viewer, same tolerance `episodes.discover_episodes` already has."""
-    path = route_path(course, episode, root)
+    path = route_path(course, mode, episode, root)
     try:
         doc = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -122,26 +162,44 @@ def load(course: str | CourseId, episode: Path | str,
     return doc
 
 
-def marks(course: str | CourseId, episode: Path | str,
+def marks(course: str | CourseId, mode: str, episode: Path | str,
           root: Path | None = None) -> list[dict]:
     """This episode's ring marks in frame order; `[]` when unmarked."""
-    doc = load(course, episode, root)
+    doc = load(course, mode, episode, root)
     return list(doc["rings"]) if doc else []
 
 
 def courses(root: Path | None = None) -> list[str]:
-    """Course names that have at least one route file."""
+    """Course names that have at least one route file, in any mode."""
     base = _root(root)
     if not base.is_dir():
         return []
     return sorted(d.name for d in base.iterdir()
-                  if d.is_dir() and any(d.glob("*.json")))
+                  if d.is_dir() and any(d.glob("*/*.json")))
 
 
-def sources(course: str | CourseId, root: Path | None = None) -> list[str]:
-    """Episode names that carry a route for `course` - the independent runs
-    a cross-check compares (`scripts/ring_map_stats.py`)."""
+def modes(course: str | CourseId, root: Path | None = None) -> list[str]:
+    """Modes of `course` that have at least one route file, in `MODES` order.
+
+    Declaration order, not alphabetical, so `default` leads and a report reads
+    in the order the modes were defined rather than in the order their names
+    happen to sort."""
     d = _root(root) / course_name(course)
+    if not d.is_dir():
+        return []
+    present = {p.name for p in d.iterdir() if p.is_dir() and any(p.glob("*.json"))}
+    return [m for m in MODES if m in present]
+
+
+def sources(course: str | CourseId, mode: str,
+            root: Path | None = None) -> list[str]:
+    """Episode names that carry a route for `course` in `mode` - the
+    independent runs a cross-check compares (`scripts/ring_map_stats.py`).
+
+    Per mode, never pooled across modes: two modes are two different ring
+    lists, so comparing a `default` run against a `reverse` one as if they
+    were repeats of the same thing is a category error, not a disagreement."""
+    d = _root(root) / course_name(course) / mode_name(mode)
     if not d.is_dir():
         return []
     return sorted(p.stem for p in d.glob("*.json"))
@@ -152,12 +210,13 @@ def route_files(episode: Path | str, root: Path | None = None) -> list[Path]:
 
     Searched by file name rather than by course, because the caller that
     needs this (`viewer.trim`) knows only which episode it is about to
-    rewrite."""
+    rewrite - and now across every mode too, since one episode is marked
+    under exactly one (course, mode) but the caller knows neither."""
     base = _root(root)
     if not base.is_dir():
         return []
     name = f"{episode_file_name(episode)}.json"
-    return sorted(p for p in base.glob(f"*/{name}") if p.is_file())
+    return sorted(p for p in base.glob(f"*/*/{name}") if p.is_file())
 
 
 def has_marks(episode: Path | str, root: Path | None = None) -> bool:
@@ -193,21 +252,25 @@ def _ordered(rings: list[dict]) -> list[dict]:
             for i, r in enumerate(ordered)]
 
 
-def save(course: str | CourseId, episode: Path | str, rings: list[dict],
-         root: Path | None = None, marked: str | None = None) -> Path:
+def save(course: str | CourseId, mode: str, episode: Path | str,
+         rings: list[dict], root: Path | None = None,
+         marked: str | None = None) -> Path:
     """Writes this episode's route, `i` re-derived from frame order.
 
     Refuses an unidentifiable course (`course_name`). Writing an empty ring
     list removes the file rather than leaving a route that claims a course
     has no rings - "never marked" and "marked as having zero rings" would
     otherwise be indistinguishable, and only the first is true."""
-    path = route_path(course, episode, root)
+    path = route_path(course, mode, episode, root)
     ordered = _ordered(rings)
     if not ordered:
         path.unlink(missing_ok=True)
         return path
     doc = {"schema": SCHEMA,
            "course": course_name(course),
+           # In the document as well as in the path: a file that is moved,
+           # copied or read on its own must still say which route it is.
+           "mode": mode_name(mode),
            "episode": episode_key(episode),
            "marked": marked or datetime.now().isoformat(timespec="seconds"),
            "rings": ordered}
@@ -216,45 +279,46 @@ def save(course: str | CourseId, episode: Path | str, rings: list[dict],
     return path
 
 
-def mark(course: str | CourseId, episode: Path | str, x: float, y: float,
-         game_time: float, frame_idx: int, root: Path | None = None) -> list[dict]:
+def mark(course: str | CourseId, mode: str, episode: Path | str, x: float,
+         y: float, game_time: float, frame_idx: int,
+         root: Path | None = None) -> list[dict]:
     """Records a ring pass at this frame; returns the whole ring list.
 
     A second mark on the *same frame* replaces the first rather than
     stacking - that is one keypress landing twice, not two rings. It is the
     only de-duplication here, and it needs no threshold: `game_time` is
     exact and has zero duplicates within an episode."""
-    existing = [r for r in marks(course, episode, root)
+    existing = [r for r in marks(course, mode, episode, root)
                 if float(r["game_time"]) != float(game_time)]
     existing.append({"x": x, "y": y, "game_time": game_time, "frame_idx": frame_idx})
-    save(course, episode, existing, root)
-    return marks(course, episode, root)
+    save(course, mode, episode, existing, root)
+    return marks(course, mode, episode, root)
 
 
-def unmark_nearest(course: str | CourseId, episode: Path | str, game_time: float,
-                   root: Path | None = None) -> list[dict]:
+def unmark_nearest(course: str | CourseId, mode: str, episode: Path | str,
+                   game_time: float, root: Path | None = None) -> list[dict]:
     """Removes the mark closest to `game_time`; returns the remaining list.
 
     No-op when there is nothing marked. The removal renumbers - `i` is
     derived on every write, so four marks stay 0..3."""
-    existing = marks(course, episode, root)
+    existing = marks(course, mode, episode, root)
     if not existing:
         return existing
     victim = min(existing, key=lambda r: abs(float(r["game_time"]) - float(game_time)))
-    save(course, episode, [r for r in existing if r is not victim], root)
-    return marks(course, episode, root)
+    save(course, mode, episode, [r for r in existing if r is not victim], root)
+    return marks(course, mode, episode, root)
 
 
-def unmark_index(course: str | CourseId, episode: Path | str, i: int,
+def unmark_index(course: str | CourseId, mode: str, episode: Path | str, i: int,
                  root: Path | None = None) -> list[dict]:
     """Removes the mark currently numbered `i` - what the panel's per-row
     remove control calls."""
-    existing = marks(course, episode, root)
+    existing = marks(course, mode, episode, root)
     keep = [r for r in existing if int(r.get("i", -1)) != int(i)]
     if len(keep) == len(existing):
         return existing
-    save(course, episode, keep, root)
-    return marks(course, episode, root)
+    save(course, mode, episode, keep, root)
+    return marks(course, mode, episode, root)
 
 
 # -- geometry (report only) --------------------------------------------------

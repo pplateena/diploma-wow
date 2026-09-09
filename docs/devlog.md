@@ -12819,3 +12819,290 @@ entries respectively), so nothing broke — the habit is what mattered.
 - **The capture ceiling of 45.7 Hz is the best rate observed**, not a measured
   limit of the portal path. It is the maximum over 13 episodes recorded on one
   machine with one backend; no capture-rate experiment was run.
+
+## 2026-09-09 [00:39] — Recorder and trainer disagreed about `clean-optimal`, mode became a first-class field, and the first g6 recordings landed: five complete, not three, with `seq` wrapping again in two of them
+
+Follows the 2026-09-08 recorder freeze (`9ec74ee`) and the course-route feature
+(`162a743`). This round made `record_ui` able to produce atlas-round episodes,
+and the first ones landed. **The round is not finished: recording was still
+running while this was written.** Every count below carries the wall-clock time
+it was taken, because three of them moved during the writing.
+
+Working tree state: 13 files modified, **1,215 insertions / 180 deletions**
+(`git diff --stat`), plus `data/course_plan_atlas.json` untracked. Nothing
+committed yet.
+
+### The conflict that blocked recording — confirmed at `HEAD`, exactly as briefed
+
+Two `SECTIONS` tuples disagreed. Read out of `HEAD` rather than the brief:
+
+- `src/mountnav/recorder/plan.py:75` — `("clean-optimal", "clean-bad", "clean",
+  "dirty", "optimal", "dagger", "eval")`
+- `scripts/gen5/gen5_common.py:68` — `("clean", "dagger", "eval", "takeover")`,
+  with `raise SystemExit(f"unknown section(s) {bad}")` at line 144.
+
+**`clean-optimal` — the section the entire atlas round is built on — was
+offered by the recorder and rejected by the trainer.** A full dataset could
+have been recorded and then been untrainable. Nothing on the recording path
+consulted the trainer's tuple, so the failure would have surfaced only at
+training time, after the disk was spent.
+
+Now one definition, imported by both: `SECTIONS_ATLAS = ("clean-optimal",
+"dagger", "eval")` for what the UI offers, `SECTIONS_KNOWN = SECTIONS_ATLAS +
+SECTIONS_HISTORICAL` for what a validator accepts. `gen5_common.SECTIONS is
+SECTIONS_KNOWN` — identity, asserted at `tests/test_recorder_plan.py:213`.
+gen5's accepted set was deliberately **widened, not narrowed**; it is the only
+guarded trainer, and narrowing it is how an old plan stops loading.
+
+**Correction 1 — `SECTIONS_HISTORICAL` has six members, not the five the brief
+implies, and one of them is new to both original tuples.** It is `("clean",
+"clean-bad", "takeover", "dirty", "optimal", "manual")`. `manual` appeared in
+neither the recorder's nor the trainer's old list; it was added here from the
+episode record. So the union is not simply "the two old tuples merged" — it is
+that plus one section the code newly declares legitimate.
+
+### Mode became a first-class field
+
+`MODES = ("default", "advanced", "reverse", "challenge", "reverse_challenge")`,
+confirmed at `plan.py:130`, ordered as the in-game menu lists them.
+
+This is not a label. **Different modes can have different checkpoint sets** —
+advanced and challenge add checkpoints — so a course does not have one route,
+it has one per mode. Consequences, all verified in source:
+
+- `PlanEntry.mode` (default `"default"`), written to the manifest. Present and
+  correct in all five finished g6 manifests. `session.py:150-158` logs the
+  *absence* of a mode out loud rather than stamping `default`, on the stated
+  ground that a silently-defaulted reverse flight lands in the default mode's
+  ring map.
+- The route store is re-keyed `data/courses_routes/<course>/<mode>/<episode>.json`.
+  Verified by calling `course_routes.route_path` on all 19 episodes on disk —
+  every one resolves to the three-level layout, e.g.
+  `data/courses_routes/azure_span_sprint/reverse/g6_azure_reverse_opt1.json`.
+  Free to change because **`data/courses_routes/` still does not exist**: no
+  route file has ever been written, and no ring has yet been marked. The
+  apparatus is in place, the data is not — unchanged from 2026-09-08.
+- `scripts/ring_map_stats.py` compares sources only within a mode, and pairs
+  ring `i` against `N-1-i` across `default`/`reverse`. Opportunistic, and the
+  code says so: on a count mismatch it prints `COUNT MISMATCH` and **skips the
+  pairing entirely** rather than truncating to the shorter list, because the
+  owner's caveat is that reverse "might not be 1 to 1 on all courses". The
+  script is now **196 lines** (109 on 2026-09-08); `course_routes.py` is **339**
+  (was 275).
+
+### Naming
+
+`{generation}_{course-first-word}_{mode}_{section-abbrev}{n}`, e.g.
+`g6_vakthros_default_opt1`. `RUN_GENERATION = "g6"` is a single constant
+(`plan.py:145`).
+
+Round-trip re-derived by calling the functions: `g6_vakthros_default_opt1`,
+`g6_azure_reverse_opt1` and `g6_wild_reverse_challenge_opt2` all parse back to
+themselves; `run21`, `g5_wild_opt2` and `g3_h4_rearm_wild` all return `None`
+rather than mis-parsing. `reverse_challenge` contains the field separator, so
+`_MODE_ALT` is built **from `MODES`, longest alternative first** — a bare
+`[a-z]+` group stops at `reverse` and a naive alternation matches `reverse`
+before `reverse_challenge`.
+
+Course-first-word uniqueness re-derived from the plan files, not taken from the
+docstring: `data/course_plan_gen5.json` holds **87 entries over 15 distinct
+courses with 0 first-word collisions**, and the atlas plan's **9 courses** also
+collide 0 times. The key is safe over the set actually being flown.
+
+**Correction 2 — the collision the brief flags is one of six, not one.** Over
+the full historical `data/course_plan.json` (**106 entries, 26 courses**),
+`course_key_collisions` returns:
+
+| key | courses |
+|---|---|
+| `azure` | `azure_span_sprint`, `azure_span_stalom` |
+| `caverns` | `caverns_criss_cross`, `caverns_criss_cross_advanced` |
+| `frostland` | `frostland_flyover`, `frostland_flyover_advanced` |
+| `sundapple` | `sundapple_copse_circuit`, `sundapple_copse_circuit_advanced` |
+| `wild` | `wild_preserve_stalom`, `wild_preserve_stalom_advanced` |
+| `wingrest` | `wingrest_roundabout`, `wingrest_roundabout_advanced` |
+
+Only `azure` is a genuine two-course clash. The other five are a base course
+against its `*_advanced` variant — which under the vocabulary introduced *this
+round* is a **mode**, not a course. Two of the five (`frostland`, `wild`) are
+courses the atlas round is already flying. Recorded as an observation about the
+historical plan; no change made, and no claim here about what the right
+representation is.
+
+### The atlas plan, and the regression it fixed — but not by the mechanism the brief describes
+
+`data/course_plan_atlas.json` is the new `DEFAULT_PLAN_PATH` (`plan.py:58`).
+`training_gen5.py:83` and `gen5_common.py:56` still point at
+`course_plan_gen5.json`, deliberately. `course_plan_gen5.json` is still sitting
+at its original path — "becomes archive" is a status recorded in docstrings,
+not a file that moved.
+
+Pointing the default at an empty file did break ring marking, and seeding it
+fixed that. Re-derived at 00:37, over the 19 episodes then on disk:
+
+| plan | sources | unidentifiable |
+|---|---|---|
+| empty, centroid pass skipped | `none` x19 | 19 |
+| empty, **real centroid pass** | `centroid` x19 | **0** |
+| seeded atlas plan | `plan` x19 | 0 |
+
+**Correction 3, and it matters more than the others: the brief's account of the
+failure is wrong, and the real failure is worse.** The brief says the episodes
+"resolved to course `?` with `source=none`, and `course_routes.route_path`
+refuses to write for an unidentifiable course". That reproduces only if the
+centroid pass is skipped. `TimelineScreen._resolve_course` does **not** skip it
+— it falls back to `group_courses(centroids(...))`, and that code is byte-identical
+between `HEAD` and the working tree, so it was live during the regression too.
+Running it: 19 centroids computed, **9 clusters**, and every episode resolves
+`source=centroid` with a cluster name derived from an *episode directory*
+(`dag_river_rapids`, `g5_wild_opt1`, `g6_azure_default_opt1`), because
+`derived_name` with an empty plan falls back to the cluster's own name.
+
+`route_path` only refuses `NO_SOURCE` (`course_routes.py:85`). Called with a
+centroid-sourced id it returns
+`data/courses_routes/dag_river_rapids/default/g5_river_opt1.json` — it writes.
+So the empty plan's real failure mode was **silent miskeying into
+episode-named course directories**, not a refusal. The guard added the round
+before did not cover it. The `~` prefix on `CourseId.display` is the only
+signal, and it is cosmetic.
+
+This is reported, not acted on. Nothing was changed, and the seeded plan makes
+it unreachable today.
+
+The seeding itself is confirmed: the atlas plan carries the 13 surviving
+episodes' rows from the gen5 plan with `mode: "default"` on every one (all
+predate the mode field and were flown default), and 13/13 → now 19/19 resolve
+`source=plan`, 0 unidentifiable.
+
+### First g6 recordings
+
+**Correction 4 — five episodes are complete, not three. A sixth was being
+recorded while this was written.** The brief's table omits
+`g6_archive_reverse_opt1` and `g6_iskaara_default_opt1` entirely. This is the
+"whole episode missing from a count" failure again, and the reason it happened
+is visible in the numbers: the atlas plan read **18 rows at 00:35 and 19 rows
+at 00:38**, and `g6_iskaara_reverse_opt1` appeared on disk between two of my own
+measurements. The brief was a snapshot of a live process.
+
+Measured at 00:36 (the three briefed rows first, then the two it omitted):
+
+| episode | course | mode | ticks | duration | rate | frames.bin | GiB |
+|---|---|---|---:|---:|---:|---:|---:|
+| `g6_frostland_reverse_opt1` | frostland_flyover | reverse | 5042 | 117.8 s | 42.80 Hz | 31,132,938,240 | 28.99 |
+| `g6_azure_default_opt1` | azure_span_sprint | default | 2963 | 70.7 s | 41.88 Hz | 18,295,695,360 | 17.04 |
+| `g6_azure_reverse_opt1` | azure_span_sprint | reverse | 4092 | 97.9 s | 41.79 Hz | 25,266,954,240 | 23.53 |
+| **`g6_archive_reverse_opt1`** | archive_ambit | reverse | **5345** | 123.3 s | 43.36 Hz | 33,003,878,400 | **30.74** |
+| **`g6_iskaara_default_opt1`** | iskaara_tour | default | **3739** | 87.2 s | 42.88 Hz | 23,087,278,080 | **21.50** |
+| `g6_iskaara_reverse_opt1` | iskaara_tour | reverse | *in progress at 00:38 — no manifest* | | | | |
+
+The briefed tick counts and sizes for the three it did list are all correct
+(29.0 / 17.0 / 23.5 GiB against 28.99 / 17.04 / 23.53 measured). The integrity
+claims hold on **all five**, not just three:
+
+- **100.00% telemetry decode** on every tick of every episode; `decode_failures`
+  0 and `dropped_tick_fraction` 0.0 in all five manifests.
+- **0 ticks with `seq == -1`** anywhere.
+- `game_time` **strictly monotonic with 0 duplicates** in all five.
+- `frames.bin` size is an exact multiple of 1072x1920x3 with **rows == n_frames
+  == tick count** in all five. No remainder, no unused tail.
+- All five recorded at `git_sha` `162a7435`, `addon_version` 0.1.0, resolution
+  1920x1072, backend portal, `in_race_gate` true, `speed_rule` true.
+
+**Correction 5 — `seq` is not monotonic in two of the five, and the brief does
+not mention it.** `g6_azure_default_opt1` runs 64106 → … → 6751 and
+`g6_iskaara_default_opt1` runs 62261 → … → 6792: both crossed the 16-bit
+counter mid-recording. This is the wrap the 2026-09-08 entry measured on
+`g5_river_opt2` and used to demote `seq` to a diagnostic, reproduced in **2 of
+5 brand-new 70–124 s recordings**. The decision it justified is unaffected —
+`game_time` is the anchor and is clean — but it is worth stating that the wrap
+is common, not a curiosity: at the measured 109–119 seq/s it recurs roughly
+every 9–10 minutes of game session, so a recording run of any length will keep
+hitting it.
+
+**Correction 6 — the inter-tick gap bound is 0.177 s, not 0.5 s.** The brief's
+"no gap over 0.5 s" is true but three times looser than the data. Worst
+`game_time` gap across all five is 0.177 s (`g6_frostland_reverse_opt1`); worst
+`t_tick` gap is 0.167 s. Per-episode maxima: 0.137 / 0.140 / 0.143 / 0.177 /
+0.162 s.
+
+The addon's own `addon_seq_gaps` bookkeeping records **5,219–9,109 missed game
+frames per episode** across 2,918–5,293 gap runs. That is the game rendering
+faster than the portal capture, already established on 2026-09-08 as measuring
+capture health rather than data loss; it is recorded here because it is the
+first time it has been read off fresh atlas-format recordings.
+
+**Correction 7 — disk.** `df -B1 /home` reports **1,065,402,728,448 bytes free
+= 992.2 GiB / 1.065 TB** at 00:38, against the brief's "1.1 TB". The brief's
+figure was right when it was written (the two later episodes cost ~52 GiB) and
+is falling in real time as recording continues.
+
+### Suite
+
+**1142 passed, 2 skipped in 29.14 s** (`.venv/bin/python -m pytest -q`,
+measured here, exit 0). The +29 against the 2026-09-08 baseline of 1113 is
+re-derived independently: the three modified test files went 20 + 21 + 24 = 65
+at `HEAD` to 31 + 30 + 33 = 94 now, and `git status` shows no new test file. The
+two skips are the same structural pair as before.
+
+### Three bugs made during the mode rename, all caught by the suite
+
+The mode vocabulary was first implemented from a guess (`default, reversed,
+medium, hard`); the owner supplied the real in-game names and the rename went
+across the tree. Three faults were introduced doing it. The first two are
+verifiable in the current tree; the third is verifiable only in its fixed form.
+
+1. **A blanket `\breversed\b -> reverse` rewrote Python's builtin**, turning
+   `enumerate(reversed(positions))` into `enumerate(reverse(positions))`. The
+   site is `tests/test_viewer_course_routes.py:482` and it is correct now; it is
+   also the **only** occurrence of `reversed(` anywhere in `src/`, `scripts/` or
+   `tests/`, so a single careless substitution was enough to break it.
+2. **String literals like `"g6_wild_reversed_opt1"` were not renamed, because
+   `\b` does not fire next to `_`** — underscore is a word character, so there
+   is no boundary there to match. **This is the same defect as the
+   `\b--dry-run\b` bug fixed in `.claude/hooks/guard_git_add.py` on
+   2026-09-02, made a second time.** That file still carries the note at lines
+   17–22 explaining precisely this, directly above the `(?<![\w-])--dry-run\b`
+   that replaced it. The lesson was written down and then not applied.
+3. A test asserted `MODES[:2]` positionally; reordering `MODES` to match the
+   in-game menu broke it. It now asserts `{"default", "reverse"} <= set(MODES)`
+   (`test_recorder_plan.py:384`) — membership, which is what it meant.
+
+### Open, flagged and not acted on
+
+- **`RUN_GENERATION`'s own docstring says the token is not decided.** It reads
+  "**FLAGGED, not decided** … `g6` is a placeholder pending the driver
+  conversation's confirmation **before the first recording**". Six recordings
+  named `g6_*` now exist. The constant is still a single edit, and every name
+  parses, so a rename is mechanical — but the condition the docstring set was
+  passed rather than met.
+- **Mode coverage is uneven.** Of the four courses recorded, `azure_span_sprint`
+  and `iskaara_tour` have both `default` and `reverse`; `frostland_flyover` and
+  `archive_ambit` have `reverse` only. A mode without its pair cannot use the
+  `i` ↔ `N-1-i` cross-check at all.
+- **`kind` is absent from all five g6 manifests** and the corresponding plan
+  rows carry `unknown` by dataclass default (the `g5_*`/`dag_*` rows carry
+  `human`/`dagger`). Nothing reads it for atlas yet.
+- **`azure_span_sprint` is not in the 15-course gen5 set** the first-word key
+  was verified against; it collides with the archived `azure_span_stalom`, and
+  five further `*_advanced` collisions exist as tabulated above. No collision
+  exists among the 9 courses in the atlas plan today.
+- **The empty-plan silent-miskeying path described above.** Unreachable while
+  the plan is seeded; the guard does not cover it.
+- No trainer reads the atlas plan.
+
+### What this round did not establish
+
+- **No route has been marked and no ring map exists.** `data/courses_routes/`
+  is absent; every route-path figure above is a resolution, not a file. The
+  mode-keyed layout is therefore untested against real marking, and the
+  `default`/`reverse` pairing has never been run on data.
+- **The recording set is incomplete and was moving during measurement.** Five
+  episodes over four courses in two modes, one operator, one session, one
+  machine. Nothing here is a sample of anything.
+- **The manifest-vs-plan `mode` agreement is only checkable because both were
+  written by the same UI in the same act.** There is no independent record of
+  which mode was actually clicked in-game, and by the round's own argument
+  there cannot be one.
+- **Whether `reverse` shares checkpoint locations with `default`** is assumed
+  by nothing and tested by nothing; the code is written to report a mismatch
+  rather than survive one, and that path has never executed.

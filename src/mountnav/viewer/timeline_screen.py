@@ -34,7 +34,8 @@ from mountnav.perception.coherence import CoherenceConfig
 from mountnav.perception.boxes import DEFAULT_IOS_THRESHOLD
 from mountnav.perception.fallback import FallbackDetector
 from mountnav.recorder.plan import (
-    DEFAULT_PLAN_PATH, EDITABLE_FIELDS, KINDS, SECTIONS, PlanEntry, distinct_values,
+    DEFAULT_PLAN_PATH, EDITABLE_FIELDS, KINDS, MODES, SECTIONS_KNOWN, PlanEntry,
+    distinct_values,
     entry_for,
     load_plan,
     upsert_entry,
@@ -249,6 +250,12 @@ class TimelineScreen:
         # keypress: the course is a property of the episode and cannot change
         # while it is open.
         self._course_id = self._resolve_course()
+        # Which race MODE this episode was flown in, from its own manifest.
+        # A route is keyed by (course, mode) because different modes can have
+        # different checkpoint sets - see `course_routes`. Read here, not
+        # asked of the operator: the manifest is the only record of it, and a
+        # mode picked in the viewer could disagree with what was flown.
+        self._mode = course_routes.manifest_mode(self.manifest)
         self._route_marks: list[dict] = self._load_route_marks()
         self._route_rows: list[tk.Frame] = []
 
@@ -1513,8 +1520,8 @@ class TimelineScreen:
     def _load_route_marks(self) -> list[dict]:
         if self._course_id.source == NO_SOURCE:
             return []
-        return course_routes.marks(self._course_id, str(self.episode_dir),
-                                   root=self.routes_root)
+        return course_routes.marks(self._course_id, self._mode,
+                                   str(self.episode_dir), root=self.routes_root)
 
     def _route_marked_idxs(self) -> list[int]:
         return [int(r["frame_idx"]) for r in self._route_marks]
@@ -1531,8 +1538,9 @@ class TimelineScreen:
             return
         try:
             self._route_marks = course_routes.mark(
-                self._course_id, str(self.episode_dir), x=float(telem.x),
-                y=float(telem.y), game_time=float(telem.game_time),
+                self._course_id, self._mode, str(self.episode_dir),
+                x=float(telem.x), y=float(telem.y),
+                game_time=float(telem.game_time),
                 frame_idx=self.idx, root=self.routes_root)
         except (ValueError, OSError) as exc:
             self._route_status.configure(text=f"not marked: {exc}", fg=_FAIL)
@@ -1558,8 +1566,8 @@ class TimelineScreen:
             return
         try:
             self._route_marks = course_routes.unmark_nearest(
-                self._course_id, str(self.episode_dir), float(telem.game_time),
-                root=self.routes_root)
+                self._course_id, self._mode, str(self.episode_dir),
+                float(telem.game_time), root=self.routes_root)
         except (ValueError, OSError) as exc:
             self._route_status.configure(text=f"not removed: {exc}", fg=_FAIL)
             return
@@ -1568,7 +1576,8 @@ class TimelineScreen:
     def _remove_route_mark(self, i: int) -> None:
         try:
             self._route_marks = course_routes.unmark_index(
-                self._course_id, str(self.episode_dir), i, root=self.routes_root)
+                self._course_id, self._mode, str(self.episode_dir), i,
+                root=self.routes_root)
         except (ValueError, OSError) as exc:
             self._route_status.configure(text=f"not removed: {exc}", fg=_FAIL)
             return
@@ -1598,7 +1607,8 @@ class TimelineScreen:
                      "with 'Edit plan' first.", fg=_FAIL)
         else:
             self._route_header.configure(
-                text=f"course {self._course_id.display}  |  {len(self._route_marks)} ring"
+                text=f"course {self._course_id.display} ({self._mode})  |  "
+                     f"{len(self._route_marks)} ring"
                      f"{'' if len(self._route_marks) == 1 else 's'} marked in this episode\n"
                      f"'r' = mark a ring pass on this frame, 'R' = remove the nearest mark",
                 fg=_FG_DIM)
@@ -1652,6 +1662,7 @@ class TimelineScreen:
             course=self.manifest.get("course") or "unknown",
             mount=self.manifest.get("mount") or "unknown",
             run_hint=name,
+            mode=self._mode,
             n_frames=int(self.manifest.get("n_frames", self.n)),
             compacted="compacted_from" in self.manifest)
 
@@ -1670,8 +1681,13 @@ class TimelineScreen:
         choices["kind"] = sorted(set(choices["kind"]) | set(KINDS))
         # canonical sections first, then anything already in use - so the
         # right answer is the easy one but a hand-set value is not destroyed
-        choices["section"] = list(SECTIONS) + [c for c in choices["section"]
-                                               if c not in SECTIONS]
+        choices["section"] = list(SECTIONS_KNOWN) + [c for c in choices["section"]
+                                                     if c not in SECTIONS_KNOWN]
+        # `mode` is offered the same way, and seeded from the episode's own
+        # manifest when the plan has never heard of this run - the manifest is
+        # where a finished recording says which mode it was.
+        choices["mode"] = list(MODES) + [c for c in choices["mode"]
+                                         if c not in MODES]
         choices["compacted"] = ["True", "False"]
         vars_ = {}
         for i, f in enumerate(EDITABLE_FIELDS, start=1):
@@ -1692,11 +1708,15 @@ class TimelineScreen:
                 status.configure(text=f"kind must be one of {', '.join(KINDS)}")
                 return
             if vals["section"] not in choices["section"]:
-                status.configure(text=f"section: pick one of {', '.join(SECTIONS)}")
+                status.configure(text=f"section: pick one of {', '.join(SECTIONS_KNOWN)}")
+                return
+            if vals["mode"] not in choices["mode"]:
+                status.configure(text=f"mode: pick one of {', '.join(MODES)}")
                 return
             entry = PlanEntry(
                 course=vals["course"] or "unknown", mount=vals["mount"] or "unknown",
-                run_hint=name, section=vals["section"] or "manual", kind=vals["kind"],
+                run_hint=name, section=vals["section"] or "manual",
+            mode=vals["mode"] or self._mode, kind=vals["kind"],
                 compacted=vals["compacted"].strip().lower() in ("true", "1", "yes"),
                 policy=vals["policy"], n_frames=int(self.manifest.get("n_frames", self.n)),
                 note=vals["note"])

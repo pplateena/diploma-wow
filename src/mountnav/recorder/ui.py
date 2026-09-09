@@ -34,17 +34,25 @@ from mountnav.actuation.uinput_actuator import COUNTS_PER_DEGREE, UInputActuator
 from mountnav.capture.factory import make_grabber
 from mountnav.recorder.input_capture import InputReader
 from mountnav.recorder.plan import (
-    DEFAULT_EPISODES_ROOT, DEFAULT_PLAN_PATH, SECTIONS, PlanEntry, distinct_values,
-    load_plan, next_run_out_dir,
+    DEFAULT_EPISODES_ROOT, DEFAULT_MODE, DEFAULT_PLAN_PATH, MODES,
+    SECTIONS_ATLAS, PlanEntry, course_key, course_key_collisions, distinct_values,
+    load_plan, next_run_hint, next_run_out_dir,
     normalize_name, recorded_runs, save_plan, unrecorded_entries,
 )
 from mountnav.recorder.session import addon_version, git_sha, record_episode
 
-#: The three form fields that, together with `out`, ARE the run's identity.
-#: `section` is the one that cannot be recovered from a finished recording, and
-#: the one the gen5 training guard admits or refuses on - but a wrong `course`
-#: or `mount` in a manifest is just as unrecoverable a lie about what was flown.
-IDENTITY_FIELDS = ("course", "mount", "section")
+#: The four form fields that, together with `out`, ARE the run's identity.
+#: `section` is one of the two that cannot be recovered from a finished
+#: recording, and the one the training guard admits or refuses on - but a wrong
+#: `course` or `mount` in a manifest is just as unrecoverable a lie about what
+#: was flown.
+#:
+#: `mode` (2026-09-08) has EXACTLY the same unrecoverable property as `section`:
+#: nothing in the frames or the telemetry says whether the race was flown
+#: `default` or `reverse`, and the two are different routes over the same
+#: world - a mislabelled one puts a reverse flight in the default mode's ring
+#: map. It is therefore an identity field, not a note.
+IDENTITY_FIELDS = ("course", "mount", "section", "mode")
 
 
 @dataclass(frozen=True)
@@ -65,6 +73,7 @@ def reconcile_form_with_plan(
     course: str,
     mount: str,
     section: str,
+    mode: str,
     out_dir: Path,
     recorded: frozenset[str] | set[str] = frozenset(),
 ) -> PlanReconciliation:
@@ -92,7 +101,7 @@ def reconcile_form_with_plan(
         # by definition whatever was entered. `_add_to_plan_if_new` appends it.
         return PlanReconciliation(True, out_dir, False)
 
-    form = {"course": course, "mount": mount, "section": section}
+    form = {"course": course, "mount": mount, "section": section, "mode": mode}
     # An empty field is not an assertion, so it cannot disagree with anything;
     # `course`/`mount` are required earlier in `_on_start` regardless.
     disagreements = [(f, form[f], getattr(row, f))
@@ -159,6 +168,12 @@ class RecorderApp:
         self._plan: list[PlanEntry] = []
         #: `run_hint` last offered by "Fill next from plan" - see `_on_fill_plan`.
         self._fill_cursor: str | None = None
+        #: The last value THIS app put in `out`. Anything else there was typed
+        #: by the operator or filled from the plan, and is never overwritten.
+        self._suggested_out: str | None = None
+        #: Course-key collisions already reported, so the warning is not
+        #: re-logged on every keystroke.
+        self._warned_course_keys: set[str] = set()
         self._load_plan_now()
 
         self.root = tk.Tk()
@@ -207,8 +222,18 @@ class RecorderApp:
         # chance to set it: nothing about a finished episode says whether the
         # pilot was flying the line or deliberately making mistakes to recover
         # from, so an untagged run cannot be sorted into a pool afterwards.
-        self.section_var = tk.StringVar(value=SECTIONS[0])
-        self.out_var = tk.StringVar(value=str(next_run_out_dir(self._plan)))
+        self.section_var = tk.StringVar(value=SECTIONS_ATLAS[0])
+        # `mode` is as unrecoverable as `section` and is set the same way:
+        # chosen from a fixed list, never typed. A course has one route PER
+        # MODE (`default` and `reverse` traverse the same world differently,
+        # `advanced`/`challenge` add checkpoints), so an unmarked or wrongly marked
+        # mode files a flight under the wrong ring map.
+        self.mode_var = tk.StringVar(value=DEFAULT_MODE)
+        # The plain `runN` fallback counts as OURS, so the first course typed
+        # replaces it with the generated name. Anything the operator types
+        # over it stops being ours and is never overwritten.
+        self._suggested_out = str(next_run_out_dir(self._plan))
+        self.out_var = tk.StringVar(value=self._suggested_out)
         self.seconds_var = tk.StringVar(value="")
 
         self.course_combo = ttk.Combobox(form, textvariable=self.course_var, width=40)
@@ -221,16 +246,28 @@ class RecorderApp:
         # section is chosen rather than respelled, and a hand-set value from an
         # older run is still offered instead of being quietly unavailable.
         self.section_combo = ttk.Combobox(form, textvariable=self.section_var, width=16)
+        # `readonly`: the mode vocabulary is fixed and a free-typed one would
+        # be a new mode nothing else in the project knows about.
+        self.mode_combo = ttk.Combobox(form, textvariable=self.mode_var, width=16,
+                                       values=list(MODES), state="readonly")
         self._refresh_combobox_values()
+
+        # Regenerating the suggested name whenever the fields that feed it
+        # change is what makes the operator CONFIRM a name rather than type
+        # one - the run hint is derived from course+mode+section, so a name
+        # left over from the previous flight is a name that lies.
+        for var in (self.course_var, self.mode_var, self.section_var):
+            var.trace_add("write", self._on_identity_changed)
 
         self._row(form, 0, "course", self.course_combo)
         self._row(form, 1, "mount", self.mount_combo)
         self._row(form, 2, "section", self.section_combo)
-        self._row(form, 3, "fov", tk.Entry(form, textvariable=self.fov_var, width=10,
+        self._row(form, 3, "mode", self.mode_combo)
+        self._row(form, 4, "fov", tk.Entry(form, textvariable=self.fov_var, width=10,
                                             bg="#1a1a22", fg=_FG, insertbackground=_FG))
-        self._row(form, 4, "out", tk.Entry(form, textvariable=self.out_var,
+        self._row(form, 5, "out", tk.Entry(form, textvariable=self.out_var,
                                             bg="#1a1a22", fg=_FG, insertbackground=_FG))
-        self._row(form, 5, "seconds (blank = until Stop)",
+        self._row(form, 6, "seconds (blank = until Stop)",
                   tk.Entry(form, textvariable=self.seconds_var, width=10,
                            bg="#1a1a22", fg=_FG, insertbackground=_FG))
 
@@ -241,7 +278,7 @@ class RecorderApp:
         self.speed_rule_var = tk.BooleanVar(value=True)
         self.in_race_var = tk.BooleanVar(value=True)
         toggles = tk.Frame(form, bg=_BG)
-        toggles.grid(row=6, column=1, sticky="w", pady=(4, 0))
+        toggles.grid(row=7, column=1, sticky="w", pady=(4, 0))
         tk.Checkbutton(toggles, text="speed rule", variable=self.speed_rule_var,
                        bg=_BG, fg=_FG, selectcolor="#1a1a22", activebackground=_BG,
                        activeforeground=_FG, font=("monospace", 10)).pack(side="left")
@@ -252,7 +289,7 @@ class RecorderApp:
 
         self.fill_btn = tk.Button(form, text="Fill next from plan", command=self._on_fill_plan,
                                    bg="#2a2a34", fg=_FG, activebackground="#3a3a48")
-        self.fill_btn.grid(row=7, column=1, sticky="w", pady=(4, 0))
+        self.fill_btn.grid(row=8, column=1, sticky="w", pady=(4, 0))
 
         controls = tk.Frame(self.root, bg=_BG)
         controls.pack(fill="x", **pad)
@@ -352,8 +389,72 @@ class RecorderApp:
     def _refresh_combobox_values(self) -> None:
         self.course_combo["values"] = sorted({e.course for e in self._plan})
         self.mount_combo["values"] = sorted({e.mount for e in self._plan})
-        self.section_combo["values"] = list(SECTIONS) + [
-            s for s in distinct_values(self._plan, "section") if s not in SECTIONS]
+        self.section_combo["values"] = list(SECTIONS_ATLAS) + [
+            s for s in distinct_values(self._plan, "section")
+            if s not in SECTIONS_ATLAS]
+
+    # -- the suggested run name ------------------------------------------
+    # `{generation}_{course-first-word}_{mode}_{section-abbrev}{n}`
+    # (`mountnav.recorder.plan.run_hint`). Offered as `out`'s default so the
+    # operator CONFIRMS a name instead of typing one - a hand-typed name is
+    # where `g5_wild_opt2` came to hold a `clean-bad` flight.
+
+    def _set_suggested_out(self, value) -> None:
+        """Put a suggestion in `out` and remember that it was ours."""
+        self._suggested_out = str(value)
+        self.out_var.set(self._suggested_out)
+
+    def _on_identity_changed(self, *_args) -> None:
+        """Regenerate the suggested `out` when course/mode/section change.
+
+        **Only ever overwrites a suggestion this method made**, never a name
+        the operator typed and never one "Fill next from plan" put there -
+        those are assertions about which run this is, and silently rewriting
+        one is the same class of bug as the 22 GiB flight that landed under
+        the wrong identity."""
+        if self.out_var.get().strip() not in ("", self._suggested_out):
+            return
+        course = self.course_var.get().strip()
+        if not course:
+            return
+        try:
+            hint = next_run_hint(course, self.mode_var.get(),
+                                 self.section_var.get(), self._plan,
+                                 recorded_runs(self._episodes_root),
+                                 among=self._known_courses(course))
+        except ValueError:
+            # a section with no run-name abbreviation (a historical pool still
+            # offered because the plan uses it) - leave `out` alone rather
+            # than invent a token
+            return
+        self._warn_on_course_key_collision(course)
+        self._set_suggested_out(self._episodes_root / hint)
+
+    def _known_courses(self, course: str) -> set[str]:
+        """Every course name in play, so `course_key` can see a collision.
+        The typed one is included: it may be the course that collides, and it
+        is not in the plan until its first row lands."""
+        return {e.course for e in self._plan if e.course} | {course}
+
+    def _warn_on_course_key_collision(self, course: str) -> None:
+        """The run name keys a course by its FIRST WORD, which is unique across
+        the 15 courses of the gen5 plan but not across the 26 of the archived
+        one (`azure_span_sprint` / `azure_span_stalom`, and every `*_advanced`
+        variant against its base).
+
+        As of 2026-09-09 `course_key` RESOLVES the collision - the two become
+        `azureSprint` and `azureStalom` - so this is no longer an error. It
+        still says so once, because a name that grew a second word is worth
+        seeing before it is recorded rather than after."""
+        if not hasattr(self, "log"):
+            return
+        names = self._known_courses(course)
+        for key, courses in course_key_collisions(names).items():
+            if course in courses and key not in self._warned_course_keys:
+                self._warned_course_keys.add(key)
+                resolved = course_key(course, names)
+                self._log(f"note: {', '.join(courses)} share the first word "
+                          f"{key!r}; this course keys as {resolved!r}")
 
     def _on_course_focus_out(self, _event=None) -> None:
         self.course_var.set(normalize_name(self.course_var.get()))
@@ -398,9 +499,14 @@ class RecorderApp:
             if self._fill_cursor in hints else 0
         entry = pending[idx]
         self._fill_cursor = entry.run_hint
+        # The plan row's own `run_hint` is the name, not a generated one:
+        # dropping the suggestion first stops `_on_identity_changed` from
+        # overwriting `out` as the fields below are set.
+        self._suggested_out = None
         self.course_var.set(entry.course)
         self.mount_var.set(entry.mount)
         self.section_var.set(entry.section)
+        self.mode_var.set(entry.mode)
         self.out_var.set(str(self._episodes_root / entry.run_hint))
         # Name the plan file, not just the row. `section` is what the gen5
         # training guard admits or refuses on, so "which plan said that" is
@@ -411,10 +517,11 @@ class RecorderApp:
         # rather than as a button that does nothing.
         self._log(f"filled from plan ({idx + 1}/{len(pending)}): {self._plan_path}")
         self._log(f"  {entry.course} / {entry.mount} "
-                  f"({entry.section}) -> {entry.run_hint}")
+                  f"({entry.section}, {entry.mode}) -> {entry.run_hint}")
 
     def _add_to_plan_if_new(self, course: str, mount: str, run_hint: str,
-                            section: str = "manual") -> bool:
+                            section: str = "manual",
+                            mode: str = DEFAULT_MODE) -> bool:
         """Any course/mount pair typed straight into the form (not pulled
         from "Fill next from plan") that isn't already in the plan gets
         appended to it, tagged section="manual" so it's distinguishable
@@ -444,7 +551,8 @@ class RecorderApp:
         # one course are several entries, not one
         existing = next((e for e in self._plan if e.run_hint == run_hint), None)
         if existing is not None:
-            form = {"course": course, "mount": mount, "section": section}
+            form = {"course": course, "mount": mount, "section": section,
+                    "mode": mode}
             clashes = [(f, form[f], getattr(existing, f)) for f in IDENTITY_FIELDS
                        if form[f] and form[f] != getattr(existing, f)]
             if clashes:
@@ -457,7 +565,8 @@ class RecorderApp:
                 return False
             return True
         new_entry = PlanEntry(course=course, mount=mount, run_hint=run_hint,
-                              section=section or "manual")
+                              section=section or "manual",
+                              mode=mode or DEFAULT_MODE)
         self._plan = [*self._plan, new_entry]
         save_plan(self._plan, self._plan_path)
         self._plan_mtime = self._plan_path.stat().st_mtime
@@ -493,6 +602,13 @@ class RecorderApp:
         out_dir = Path(out)
         section = normalize_name(self.section_var.get())
         self.section_var.set(section)
+        # Chosen, never typed: an unknown mode would file the flight under a
+        # ring map that does not exist, and unlike a typo in `course` there is
+        # nothing in a finished episode to catch it against.
+        mode = self.mode_var.get().strip().lower()
+        if mode not in MODES:
+            self._log(f"mode must be one of {', '.join(MODES)}", error=True)
+            return
 
         # The entered fields decide, not whatever "Fill next from plan" left in
         # `out`. Either they agree with the plan row for `out`, or they name a
@@ -501,7 +617,7 @@ class RecorderApp:
         # something the operator finds out about until training refuses the run.
         self._refresh_plan_if_changed()
         verdict = reconcile_form_with_plan(
-            self._plan, course, mount, section, out_dir,
+            self._plan, course, mount, section, mode, out_dir,
             recorded=recorded_runs(out_dir.parent),
         )
         for msg in verdict.messages:
@@ -512,13 +628,18 @@ class RecorderApp:
             out_dir = verdict.out_dir
             self.out_var.set(str(out_dir))
 
-        if not self._add_to_plan_if_new(course, mount, out_dir.name, section):
+        if not self._add_to_plan_if_new(course, mount, out_dir.name, section, mode):
             return
         manifest_extra = {
             "course": course, "mount": mount, "fov": fov,
             # so an episode says which section it belongs to without a
             # course_plan.json lookup by run_hint
             "section": section,
+            # and which race mode it was flown in - `default` and `reverse`
+            # are different routes over the same world, `advanced`/`challenge` add
+            # checkpoints, and no finished recording says which it was. The
+            # route store keys on this (`viewer.course_routes`).
+            "mode": mode,
             "addon_version": addon_version(), "git_sha": git_sha(),
             "backend": self.backend_var.get(),
         }
@@ -533,10 +654,12 @@ class RecorderApp:
         self.session_status.configure(
             text="waiting for in_race ..." if in_race_gate else f"recording -> {out_dir}",
             fg=_ACCENT)
-        # `section` is in the line because it is the one field that cannot be
-        # recovered after the flight - it must be wrong VISIBLY, not silently.
+        # `section` and `mode` are in the line because they are the two fields
+        # that cannot be recovered after the flight - they must be wrong
+        # VISIBLY, not silently.
         self._log(f"recording -> {out_dir} (course={course}, mount={mount}, "
-                  f"section={manifest_extra['section']}, speed_rule={speed_rule}, "
+                  f"section={manifest_extra['section']}, "
+                  f"mode={manifest_extra['mode']}, speed_rule={speed_rule}, "
                   f"in_race_gate={in_race_gate})")
         if in_race_gate:
             self._log("waiting for the in_race edge - start the race when ready")
@@ -637,7 +760,12 @@ class RecorderApp:
             self._log(f"decode failures: {manifest['decode_failures']}  "
                        f"dropped fraction: {manifest['dropped_tick_fraction']:.2%}")
             self.session_status.configure(text="idle", fg=_FG_DIM)
-            self.out_var.set(str(next_run_out_dir(self._plan)))
+            # A fresh suggestion for the next flight: the run just recorded now
+            # owns its name, so `_on_identity_changed` hands back the same
+            # course+mode+section with the counter advanced. The plain runN
+            # path is only what is left if the form cannot produce a name.
+            self._set_suggested_out(next_run_out_dir(self._plan))
+            self._on_identity_changed()
             self._finish_session()
 
     def _finish_session(self) -> None:

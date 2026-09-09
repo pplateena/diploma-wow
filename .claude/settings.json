@@ -56,6 +56,18 @@
           }
         ]
       }
+    ],
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/log_instructions.py\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "attribution": {

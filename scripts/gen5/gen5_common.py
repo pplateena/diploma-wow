@@ -48,7 +48,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-#: Read-only here. Another process owns this file; gen5 never writes it.
+from mountnav.recorder.plan import SECTIONS_KNOWN
+
+#: Read-only here. Another process owns this file; gen5 never writes it. It is
+#: the ARCHIVED plan as of 2026-09-08 - the recorder writes
+#: `data/course_plan_atlas.json` now (`mountnav.recorder.plan`).
 PLAN_PATH = Path("data/course_plan_gen5.json")
 EPISODES_ROOT = Path("data/episodes")
 
@@ -65,7 +69,17 @@ SEQ_SENTINEL = -1
 #: long enough episode, which `seq_index` refuses rather than silently drops.
 SEQ_WRAP = 65536
 
-SECTIONS = ("clean", "dagger", "eval", "takeover")
+#: **Imported, not redeclared** (2026-09-08). This module used to carry its own
+#: `("clean", "dagger", "eval", "takeover")` while the recorder offered
+#: `clean-optimal`, `clean-bad`, `dirty` and `optimal` - so `--section
+#: clean-optimal`, the section the atlas round is built on, was a `SystemExit`
+#: here. A dataset could have been recorded that this could not select.
+#:
+#: `SECTIONS_KNOWN` is deliberately the WIDE list (every section any plan row or
+#: episode may carry), not the narrow atlas list: this is a *validator* for
+#: `--section`, and gen5 reads the archived gen5 plan whose rows are historical.
+#: Narrowing it would un-select data that already exists.
+SECTIONS = SECTIONS_KNOWN
 
 
 # --------------------------------------------------------------------------

@@ -1,8 +1,16 @@
 # docs/
 
-Thirteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
+Fifteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
 source of truth for scope, architecture and current phase; nothing here
 overrides it.
+
+Two of them are addressed to Claude Code as much as to a reader, and are listed
+first because they are load-bearing for that:
+
+| doc | covers |
+|---|---|
+| `ACTIVE_STAGE.md` | **What stage and generation are active now.** Imported by `.claude/rules/scope.md`, so it is resident in every Claude session. Keep it to what changes at *decision* speed — no episode counts, nothing that goes stale between two commits. Written by the devlog agent on the devlog trigger |
+| `TRIVIA.md` | Commands, the script inventory, where artifacts live, why the environment is Wayland/portal-based. Reference, not instruction — it exists so `CLAUDE.md` does not carry any of it |
 
 Anything retired is under **`deprecated/`** — its README is a lifecycle index
 (what each document was, when it was last touched, whether it was used, when it
@@ -20,7 +28,7 @@ What a component *is* and what its data *contains*. Read before changing one.
 | `VECTOR_BRANCH.md` | The vector branch — inputs, path, and the measured weighing behind the 18 columns |
 | `SPEED_RULE_CHEATSHEET.md` | **Source of truth for the speed-control mechanic**, across both recording and live control. Verified against `speed_control.py` |
 | `LIVE_CONTROL_UI.md` | Every field, checkbox and button of `live_control_ui`, with defaults |
-| `RECORDER_FREEZE.md` | **The frozen episode format for the `atlas` stage.** The join anchor (`game_time`, never `seq`, never row position), sparse takeover episodes, raw frames this round, and the raw-as-staging tier rule. Changing anything in it invalidates every atlas episode |
+| `RECORDER_FREEZE.md` | **The frozen episode format for the `atlas` stage.** Also enforced by `.claude/rules/recorder.md`, which loads when the recorder or route code is opened. The join anchor (`game_time`, never `seq`, never row position), sparse takeover episodes, raw frames this round, and the raw-as-staging tier rule. Changing anything in it invalidates every atlas episode |
 | `TAKEOVER_DATA.md` | What a policy recording stores — the two definitions of "takeover", the invariants, and the deg/s vs raw-counts unit trap |
 
 ## How to produce data — procedures
@@ -82,5 +90,23 @@ rather than a thing. Prefer a devlog entry.
 
 These live flat rather than in per-group directories. The grouping above is the
 boundary; promote it to real folders when `docs/` next passes ~20 files. At
-thirteen, an index costs nothing and a move costs another reference-repair pass
+fifteen, an index costs nothing and a move costs another reference-repair pass
 — of which this cleanup already needed four.
+
+## Instructions to Claude are not documents
+
+`CLAUDE.md` holds rules and pointers only; facts live here, where they can be
+verified. The split, if you are editing either side:
+
+| tier | loads | holds |
+|---|---|---|
+| `CLAUDE.md` | every session | pointers, standing prohibitions, agent triggers |
+| `.claude/rules/{scope,collaboration,execution}.md` | every session | anything that must apply *before* an action |
+| `.claude/rules/{python,recorder,docs}.md` | on reading a matching file | conventions that apply *while* editing |
+| `.claude/agents/*.md` | at spawn | one agent's whole procedure |
+| `.claude/hooks/*.py` | at the tool call | what must be enforced, not remembered |
+
+A prohibition can never be path-scoped: a `paths:` rule fires when Claude
+*reads* a matching file, which is one step too late to have prevented the read.
+`.claude/instructions.log` records what actually loaded, so a rule with a
+broken glob shows up as absent rather than as obeyed.
