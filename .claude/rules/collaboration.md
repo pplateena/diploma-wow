@@ -57,3 +57,24 @@ The point of a round is a question — "is the sliding gate better", "does the
 vector matter", "is this offline number predictive". Delegation, flights and UI
 repairs are all in service of that question, and it is the driver's job to
 still know what the question was when the results come back.
+
+## Answering
+
+- **A question gets a direct answer first**: one line on what is true now.
+  Then stop, or offer a next step in one sentence.
+- **Size the work to the ask.** A small deliverable stays small. No
+  rediscovery through old reports, no research rounds, no code prototyping
+  unless asked.
+- **In an evaluation stage** (flights, reading results), **or while a
+  codebase-upgrade or analysis goal is active, start no new development or
+  investigation.** Note a finding in one line and move on.
+
+## Reporting after a multi-step round
+
+Extremely concise, in three parts:
+
+- **What was wrong**
+- **What was done**
+- **What we have now**
+
+Detail only on request.

@@ -1333,3 +1333,118 @@ opposite_steering :
 unattended_finish : 
 notes             : best in current session recorded with obs as well
 ```
+
+## g6_wildStalom_default_eval1  (2026-09-10 20:17:36)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : very reactive on rings, several good sectors when space is tight and turn needs to be aggresive.
+
+Honestly some checkpoints felt like course memory, double-check that this course didn't leak into training data
+
+good perfo,amce on detection.
+
+Doesn't recover pretty much at all, just goes in straigh line
+```
+
+## g6_wildStalom_default_eval2  (2026-09-10 20:21:01)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : very reactive, good current-next ring transitions cases, commits to correct ring.
+
+recovery - missing
+
+very interesting patterns on some cps, where it felt like course-memory again, maybe it's just that good with bigger data
+```
+
+## g6_wildStalom_default_eval3  (2026-09-10 22:13:27)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : i would say it flew bit worse then full.
+
+marginally close, same course memo feeling for same cps
+
+no recovery
+
+slightly hesitant on 2 rings
+```
+
+## g6_wildStalom_default_eval4  (2026-09-10 22:17:37)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : generally felt better than default worse then combined.
+
+Reactive, similar to combined, bit hesitant on multi detections, made close missses, therefore takeovers required more time to recover, because often had to recover trajectory via 2 takeovers not single
+
+felt better than default
+```
+
+## g6_wildStalom_default_eval5  (2026-09-10 22:20:57)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : generally same issues, this felt like better run than first.
+
+not that reactive but took some good decisions on real optimal line which resulted to near-misses.
+
+good performace generally if had recovery behaviour would be 0% takeover -- i  think this is same for all gen6 no dagger models
+```
+
+## g6_wildStalom_default_eval6  (2026-09-10 22:27:39)
+
+```
+gates_cleared     : 
+gates_missed      : 
+yaw_aggression    : 
+close_range       : 
+no_detection      : 
+two_rings         : 
+opposite_steering : 
+unattended_finish : 
+notes             : worse run than first run. 
+
+generally not bad, same issue with close-misses.
+
+seems like reverse is tendant to beeline into some obstacles(terrain pillar)
+
+i think both models have biases towards turning right when losing detection
+reverse seem to have tendancy to raise yaw(move camera upwards) when wall that has to be passed via raising altitude.
+```

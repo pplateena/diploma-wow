@@ -210,11 +210,15 @@ def _shown(scr) -> set[str]:
             if ep.path.name not in scr._episode_filter_excluded(scr._labels_cache)}
 
 
-def test_the_unplanned_episode_is_grouped_with_the_course_it_was_flown_on(screen):
+def test_an_unplanned_episode_is_unknown_not_clustered(screen):
+    # Since 2026-09-10 the view reads the plan alone: an unplanned, non-eval
+    # episode is `?`, not guessed from trajectory (which filed Stalom under
+    # Circuit).
     assert screen._course_of["run1"] == CourseId("river_rapids", PLAN)
-    assert screen._course_of["ev4_x"] == CourseId("wild_preserve_stalom", CENTROID)
-    # and the coverage listing leads with the least-labelled course
-    assert [r.name for r in screen._course_rows][0] == "river_rapids"
+    assert screen._course_of["ev4_x"] == CourseId("?", NO_SOURCE)
+    # the coverage listing leads with the least-labelled course, which is now
+    # the `?` row: an unplaced episode is surfaced, never hidden
+    assert [r.name for r in screen._course_rows][0] == "?"
 
 
 def test_selecting_a_course_filters_the_list_the_batch_and_the_review(screen):
@@ -227,16 +231,17 @@ def test_selecting_a_course_filters_the_list_the_batch_and_the_review(screen):
     screen._ef_course["wild_preserve_stalom"].set(True)
     screen._on_episode_filter_change()
 
-    # the episode list: the unplanned flight comes along with its course
-    assert _shown(screen) == {"run2", "ev4_x"}
-    # the review: only frames from those two episodes
-    assert {p.name for p, _i in screen._review_matches()} == {"run2", "ev4_x"}
+    # the episode list: only the planned Stalom episode - the unplanned
+    # flight is `?` now, not pulled in by trajectory
+    assert _shown(screen) == {"run2"}
+    # the review: only frames from that episode
+    assert {p.name for p, _i in screen._review_matches()} == {"run2"}
     # the random batch: same, and drawn without touching the other course
     screen.n_var.set("6")
     screen.section_mix_var.set(False)
     screen._start_random_batch()
     sampled = screen._started[-1][0]
-    assert sampled and {p.name for p, _i in sampled} <= {"run2", "ev4_x"}
+    assert sampled and {p.name for p, _i in sampled} <= {"run2"}
 
 
 def test_the_selection_survives_the_screen_being_destroyed(screen, root, world,
@@ -305,7 +310,37 @@ def test_no_course_selected_is_no_constraint(screen):
 def test_the_course_filter_composes_with_the_section_filter(screen):
     """Course is a different axis from section (`sampling.episode_sections`),
     and both constrain at once rather than one replacing the other."""
-    screen._ef_course["wild_preserve_stalom"].set(True)
+    screen._ef_course["?"].set(True)       # course unknown: not in the plan
     screen._ef_section["?"].set(True)      # only episodes with no plan section
     screen._on_episode_filter_change()
     assert _shown(screen) == {"ev4_x"}
+
+
+# --- the label view reads the plan alone (2026-09-10) ----------------------
+# Trajectory clustering filed wild_preserve_stalom under wild_preserve_circuit
+# (138 yd apart, one cluster). The view now names a course from the plan, and
+# infers only for eval flights, from their atlas name.
+
+from mountnav.viewer.courses import EVAL_NAME, UNKNOWN_COURSE, resolve_from_plan
+
+_PLAN = {"g6_wildStalom_default_opt1": "wild_preserve_stalom",
+         "g6_wildCircuit_default_opt1": "wild_preserve_circuit",
+         "g6_river_default_opt1": "river_rapids"}
+
+
+def test_plan_rows_resolve_from_the_plan():
+    r = resolve_from_plan(["g6_wildStalom_default_opt1"], _PLAN)
+    assert r["g6_wildStalom_default_opt1"] == CourseId("wild_preserve_stalom", PLAN)
+
+
+def test_an_unplanned_eval_flight_is_read_off_its_name():
+    # The exact case clustering got wrong: Stalom, not Circuit.
+    r = resolve_from_plan(["g6_wildStalom_default_eval9"], _PLAN)
+    assert r["g6_wildStalom_default_eval9"] == CourseId("wild_preserve_stalom", EVAL_NAME)
+
+
+def test_anything_else_unplanned_is_unknown_never_guessed():
+    for name in ("g6_wildStalom_default_opt7",   # an unregistered clean run
+                 "g6_nowhere_default_eval1",      # eval, but an unknown course
+                 "live_policy_g6_baseline_1"):    # no atlas name at all
+        assert resolve_from_plan([name], _PLAN)[name] == CourseId(UNKNOWN_COURSE, NO_SOURCE)

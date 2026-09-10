@@ -1441,24 +1441,29 @@ class LiveControlApp:
     #: flight that does not fit the options is still recordable rather than
     #: being forced into the nearest label.
     _FREE = "enter your judgement"
-    REVIEW_FIELDS = (
-        # Two counts, not one: "gates passed" read equally as "flown through"
-        # and "gone past" (2026-08-24), and a column that means the opposite
-        # thing on different flights is worse than no column.
-        ("gates_cleared", ("0", "1", "2", "3", "4", "5", "6+", "whole course")),
-        ("gates_missed", ("0", "1", "2", "3", "4", "5", "6+")),
-        ("yaw_aggression", ("too little", "about right", "too much")),
-        ("close_range", ("worse than reference", "same", "better than reference")),
-        ("no_detection", ("froze", "drifted straight", "turned to reacquire",
-                          "spun / lost control")),
-        # 2026-08-24: the multi-ring case is the one the coherence pass and the
-        # two-class split exist for, and no earlier review axis captured it
-        ("two_rings", ("decisive - commits to the right one",
-                       "hesitates briefly then commits",
-                       "oscillates between them",
-                       "commits to the WRONG one")),
-        ("opposite_steering", ("none", "occasional", "frequent")),
-        ("unattended_finish", ("no", "close", "yes")),
+    # Only the free-text `notes` box is used (owner, 2026-09-10): the rubric
+    # dropdowns were left at "enter your judgement" and wrote eight empty
+    # lines into every review.txt. They are kept here, commented out, so the
+    # axes can come back without being reinvented. With the tuple empty the
+    # dialog shows the notes box alone; when and how it appears is unchanged.
+    REVIEW_FIELDS: tuple = (
+    #     # Two counts, not one: "gates passed" read equally as "flown through"
+    #     # and "gone past" (2026-08-24), and a column that means the opposite
+    #     # thing on different flights is worse than no column.
+    #     ("gates_cleared", ("0", "1", "2", "3", "4", "5", "6+", "whole course")),
+    #     ("gates_missed", ("0", "1", "2", "3", "4", "5", "6+")),
+    #     ("yaw_aggression", ("too little", "about right", "too much")),
+    #     ("close_range", ("worse than reference", "same", "better than reference")),
+    #     ("no_detection", ("froze", "drifted straight", "turned to reacquire",
+    #                       "spun / lost control")),
+    #     # 2026-08-24: the multi-ring case is the one the coherence pass and the
+    #     # two-class split exist for, and no earlier review axis captured it
+    #     ("two_rings", ("decisive - commits to the right one",
+    #                    "hesitates briefly then commits",
+    #                    "oscillates between them",
+    #                    "commits to the WRONG one")),
+    #     ("opposite_steering", ("none", "occasional", "frequent")),
+    #     ("unattended_finish", ("no", "close", "yes")),
     )
 
     def _prompt_review(self, manifest) -> None:

@@ -183,6 +183,7 @@ class Selection:
     requested_sections: tuple[str, ...]
     skipped: tuple[tuple[str, str], ...] = ()   # (name, section) not selected
     course_overlap: tuple[str, ...] = ()        # courses in BOTH train + holdout
+    modes: tuple[str, ...] = ()                 # training-set mode filter; () = all
 
     @property
     def all(self) -> tuple[EpisodeRef, ...]:
@@ -208,6 +209,7 @@ def select_episodes(
     add_episodes: tuple[str, ...] | list[str] | None = None,
     holdout: tuple[str, ...] | list[str] = (),
     allowed_sections: tuple[str, ...] | list[str] = DEFAULT_ALLOWED_SECTIONS,
+    modes: tuple[str, ...] | list[str] | None = None,
 ) -> Selection:
     """Every episode that will be trained or scored on, section-checked.
 
@@ -312,11 +314,19 @@ def select_episodes(
 
     train = tuple(r for r in refs if r.role == "train")
     hold = tuple(r for r in refs if r.role == "holdout")
+    # Race-mode filter on the TRAINING set only (2026-09-10), for mode-exclusive
+    # models: the holdout is left whole so every model is scored on the same
+    # episodes. Applied after the section guard, which has already seen all.
+    if modes:
+        want = {str(m).strip().lower() for m in modes}
+        train = tuple(r for r in train
+                      if str(plan.get(r.name, {}).get("mode", "")).lower() in want)
     train_courses = {r.course for r in train if r.course}
     overlap = tuple(sorted(train_courses & {r.course for r in hold if r.course}))
     return Selection(train=train, holdout=hold, allowed_sections=allowed,
                      requested_sections=sections, skipped=tuple(skipped),
-                     course_overlap=overlap)
+                     course_overlap=overlap,
+                     modes=tuple(sorted(modes)) if modes else ())
 
 
 # ---------------------------------------------------------------------------

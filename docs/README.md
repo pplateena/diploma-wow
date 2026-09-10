@@ -50,8 +50,9 @@ behaviour by design; that is the whole reason both documents exist.
 |---|---|
 | `METRICS.md` | The consolidated metric record: definitions, validation, and what each one decided. **Read before quoting any takeover number** — compaction rewrites `policy.jsonl`, and a rate read from it was wrong by 14x |
 | `FLIGHT_CARD_FORMAT.md` | The mandated card shape — a table of flights, predictions written *before* flying, never edited afterwards. Also the index of current and retired cards |
-| `G5_FLIGHT_CARD.md` | The only current flight card: the gen5 models on the rebuilt dataset |
-| `flight_reviews.md` | **Written by the live UI, not by hand** (`REVIEW_LOG` in `actuation/ui.py`). 90 flight reviews. Deleting it would make the UI silently recreate an empty one |
+| `FLIGHT_CARDS.md` | Current flight cards, append-only (from G6), with Results under each |
+| `G5_FLIGHT_CARD.md` | The gen5 round, complete; to be retired after the G6 round |
+| `flight_reviews.md` | **Written by the live UI, not by hand** (`REVIEW_LOG` in `actuation/ui.py`). 96 flight reviews. Deleting it would make the UI silently recreate an empty one |
 
 ## The record
 

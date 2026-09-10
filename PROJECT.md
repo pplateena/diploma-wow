@@ -1193,6 +1193,11 @@ a new column, tested as an A/B.
 
 ### Later (sketch only — do not build yet)
 
+- **Next YOLO / DINO generation, if there is one: sample labels for location
+  coverage, not only for bad detections** (owner, 2026-09-10). Pick frames to
+  label so the training set spans the in-game areas the courses fly through,
+  not just the frames where the current detector failed.
+
 - **Robustness sweeps and ablations** — noise, blur, lighting; the input and
   horizon ablations the novelty defence rests on. Partially begun (input
   ablations, the α/τ square), never run as a systematic pass.

@@ -189,6 +189,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "Omitted (and no --holdout-fraction): the active stage's "
                          "declared holdout in data/stages.json. Pass it with no "
                          "names to hold nothing out by episode")
+    ap.add_argument("--modes", nargs="+", default=None,
+                    help="train only on these race modes (default, reverse, ...); "
+                         "the holdout is not filtered, so mode-exclusive models "
+                         "are scored on the same episodes. Recorded in the checkpoint")
     ap.add_argument("--holdout-fraction", type=float, default=None,
                     metavar="F",
                     help="carve a CONTIGUOUS F-share of each eligible "
@@ -389,7 +393,8 @@ def main(argv: list[str] | None = None) -> None:
         sel = select_episodes(
             episodes_root=args.episodes_root, plan_path=args.course_plan,
             sections=tuple(args.sections), add_episodes=args.add_episodes,
-            holdout=tuple(args.holdout), allowed_sections=allowed)
+            holdout=tuple(args.holdout), allowed_sections=allowed,
+            modes=args.modes)
     except ContaminatedSelection as exc:
         raise SystemExit(f"\nREFUSING TO TRAIN — contaminated selection\n{exc}")
     # Which plan file every section decision came from. The whole gen5 guard
@@ -580,6 +585,7 @@ def main(argv: list[str] | None = None) -> None:
         # never on this. It was a literal "gen5", so an atlas policy trained on
         # g6 episodes would have said gen5 in its own checkpoint. It now names
         # the generation(s) of the episodes the chunks actually came from.
+        "modes": list(sel.modes) or "all",
         "model": "hybrid", "perception": "v2",
         "generation": "+".join(sorted({generation_of(ec.ref.name)
                                        for ec in trained_chunks})) or "none",

@@ -42,9 +42,8 @@ import json
 from mountnav.recorder.plan import DEFAULT_PLAN_PATH
 from mountnav.stages import default_model, default_stage, load_stages
 from mountnav.viewer.courses import (
-    NO_SOURCE, PLAN, UNKNOWN_COURSE, CourseId, CourseRow, centroids,
-    course_rows, group_courses, near_duplicate_names, plan_courses,
-    resolve_courses,
+    NO_SOURCE, PLAN, UNKNOWN_COURSE, CourseId, CourseRow,
+    course_rows, near_duplicate_names, plan_courses, resolve_from_plan,
 )
 from mountnav.viewer.episodes import (
     DEFAULT_EPISODES_ROOT, default_labels_path, discover_episodes, label_count,
@@ -582,10 +581,9 @@ class PickerScreen:
         corpus has nothing to infer."""
         names = [ep.path.name for ep in self._episodes]
         plan = self._plan_courses = plan_courses(self.plan_path)
-        needs_centroids = any(name not in plan for name in names)
-        courses = (group_courses(centroids(self.episodes_root))
-                   if names and needs_centroids else [])
-        self._course_of = resolve_courses(names, plan, courses)
+        # The plan alone, plus eval flights read off their name (2026-09-10).
+        # No trajectory clustering: it filed Stalom under Circuit.
+        self._course_of = resolve_from_plan(names, plan)
         self._course_rows = course_rows(self._course_of, labels)
         self._render_course_filter()
 

@@ -1,59 +1,49 @@
 ---
 name: flight-card
-description: Write or update a flight card / cheatsheet for live flights, and register it correctly. Use whenever the user asks for a cheatsheet, a flight card, or a plan for a set of flights, and when a flown card needs its results recorded.
+description: Write a flight card / cheatsheet for live flights, and fill in its Results after the flights. Use whenever the user asks for a cheatsheet, a flight card or a plan for a set of flights - AND automatically whenever flight results are being discussed (review notes, scores, "how did it go") for a test that has a card.
 ---
 
 # Flight card
 
-A flight card is a keyboard-side document: the user reads it mid-session with
-the game running. Its job is to make the live read a **judgement** rather than
-a description.
+A card has two moments: **before** the flights (the table and expectations)
+and **after** them (the results). Both are appended to one file.
 
-**This skill is procedure only.** The format itself — what a card must contain
-and in what order — lives in one place and this skill does not restate it.
-Restating it created two sources of truth once already.
+Read `.claude/paths.json` for `flight_cards` (the append-only file) and
+`flight_card_format` (the shape). If either is missing, stop and ask.
 
-## 1. Resolve paths, then read the format
+## Before the flights
 
-Read `.claude/paths.json`. Take `flight_card_format` (the authoritative spec)
-and `flight_card_dir` (where cards live).
+**Work only from data already present.** One small read of the latest results
+for a prior is enough. Never start a research round to sharpen a prediction.
+"Unexpected performance is an acceptable result" is a valid note.
 
-**Read the format document before writing anything, every time.** Do not write
-a card from memory of the rules, and do not summarise them back to the user
-from this file — quote the format document. If either path key is missing or
-its target does not exist, stop and ask; the docs may have been reorganised.
+1. **Append** a new dated section to `flight_cards` in the format's shape: the
+   table, with one line of expectation-and-reasoning per flight. Nothing else
+   is stored.
+   - **Several models on one card: fly each model's flights back to back**,
+     e.g. default, default, reverse, reverse. Never interleave them (owner,
+     2026-09-10).
+   - **The policy column holds the bare model name** (`g6_baseline`), not
+     `stage/policies/…`: the UI's active stage resolves it. Put the stage in
+     the section heading instead (`— stage: atlas`), so the card records which
+     stage was in use.
+2. **In chat, send the same table** so it can be copied, followed by at most
+   half of the reasoning, weighted toward *what to look for*.
 
-## 2. Write the card to `flight_card_dir`
+## After the flights: fill in Results
 
-Follow the format document exactly. It is fixed by the user's own spec and
-neither you nor this skill overrides it.
+Triggered by the user reporting results or starting to think about them. No
+separate request is needed.
 
-## 3. Register it
-
-Add the card to the **Existing cards** list in the format document, under
-**Current**, in the style of the entries already there.
-
-When a card is superseded, move it to `docs/deprecated/cards/`, move its line
-to the **Retired** group, and add a row to `docs/deprecated/README.md` with its
-lifecycle — last touched, whether it was used, why it stopped. A card nobody
-can find gets rewritten from scratch.
-
-## 4. After the flight
-
-Add an **Actual results** section *under* the predictions.
-
-- **Never edit the predictions.** A card whose predictions were quietly
-  corrected to match the outcome is worthless, and worse, it looks reliable.
-- Say plainly which predictions were wrong. That is the signal, and the reason
-  the card was written before flying.
-- If the round produced decision data — scores, takeover rates, holdout metrics
-  — that is a devlog trigger too: hand the numbers to the `devlog-writer`
-  agent. The card records the flights; the devlog records what they
-  established.
+1. Append a **Results** block under that test's section:
+   - the live review note, processed into short points;
+   - metrics, **only when they are handed to you** — fill them in, never run
+     the scoring yourself;
+   - one line per expectation: held or wrong. Never edit the expectations.
+2. If the results carry decision data, that's a devlog trigger: hand the
+   numbers to `devlog-writer`.
 
 ## What this skill does not do
 
-It writes, registers and updates cards. It does not decide what to fly, which
-policy is the baseline, or what a result means. If a card's results look like
-they settle a question, say so and stop — that call belongs to the driver
-conversation.
+It does not decide what to fly, rank policies, or conclude what a result
+means. It does not research or build anything.

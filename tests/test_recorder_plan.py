@@ -531,3 +531,17 @@ def test_generation_of_reads_the_leading_token_only():
     # names that carry no generation are "unknown", never a guess
     for name in ("dag_river_rapids", "run21", "clean_a", ""):
         assert plan.generation_of(name) == "unknown"
+
+
+def test_atlas_mode_filter_splits_training_and_keeps_the_holdout_whole():
+    from mountnav.policy.training_gen5 import select_episodes
+    plan_path = Path("data/course_plan_atlas.json")
+    if not plan_path.exists() or not Path("data/episodes").exists():
+        pytest.skip("no atlas plan or episodes tree")
+    rows = {r["run_hint"]: r for r in json.loads(plan_path.read_text())}
+    hold = ("g6_wildStalom_default_opt1", "g6_wildStalom_reverse_opt1")
+    for mode in ("default", "reverse"):
+        sel = select_episodes(plan_path=plan_path, sections=("clean-optimal",),
+                              holdout=hold, modes=(mode,))
+        assert sel.train and all(rows[r.name]["mode"] == mode for r in sel.train)
+        assert sorted(r.name for r in sel.holdout) == sorted(hold)

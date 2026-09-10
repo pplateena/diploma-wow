@@ -3,8 +3,8 @@
   "devlog": "docs/devlog.md",
   "project": "PROJECT.md",
   "flight_card_format": "docs/FLIGHT_CARD_FORMAT.md",
-  "flight_card_dir": "docs",
   "metrics": "docs/METRICS.md",
   "stages": "data/stages.json",
-  "ledger": ".claude/round-ledger.md"
+  "ledger": ".claude/round-ledger.md",
+  "flight_cards": "docs/FLIGHT_CARDS.md"
 }

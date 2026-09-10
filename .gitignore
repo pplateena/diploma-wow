@@ -69,3 +69,7 @@ data/vision/
 
 # half-resolution archive copies of duplicate flights (scripts/dev/downscale_episode.py)
 data/archive/
+
+# The user's registration paperwork, kept at the repo root. Never staged,
+# never opened by an agent.
+/*.docx

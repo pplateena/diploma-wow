@@ -13630,3 +13630,261 @@ Sample size: one course, two episodes, 2,529 chunks, one seed, one training run.
 - **Variance.** One seed, one run; the 0.023 gap between the smoke run's and the
   full run's policy RMSE is the only spread measured, and it is across epochs,
   not seeds.
+
+## 2026-09-10 [17:38] — Addendum to [17:06]: `g6_baseline` retrained from the clean commit `4671d15` is bit-identical to the dirty-tree one (126 of 126 state-dict tensors, max difference 0), and the atlas caches moved to `data/{observations,detections}/atlas/`, the only place the labeller looks
+
+A correction to the [17:06] entry, which is out of date in three places: the
+cache paths it names, the provenance of `g6_baseline`, and the `seq` reader it
+listed as open. Everything below was re-derived between 17:30 and 17:38 from the
+code at `HEAD` (`4671d15`, tree clean), the two checkpoints, the detection cache
+and the run logs. Where the brief and the data differ, the data is used and the
+difference is stated.
+
+### The caches moved
+
+[17:06] names `data/observations_atlas/` (850,334,020 B) and a detection variant
+under `data/detections_atlas/`. Neither directory exists any more. They are now
+`data/observations/atlas/` and `data/detections/atlas/`, with 38 episode
+directories each. The `_atlas` siblings copied the gen5 pattern
+(`observations_gen5/`), but `viewer.suggestions` resolves
+`data/detections/<stage>/`, so the labeller could not see any atlas detection and
+would have shown no suggestions on every atlas frame. The variant was re-emitted
+into the new root: its `meta.json` has `written_at 2026-09-10 17:12:34`,
+`obs_root data/observations/atlas`, and 124,313 rows over the 38 files.
+`SuggestionSource.for_stage("atlas")` is `available`, opens
+`density_lb050_p098_pk050_cur020_nex040`, and serves `g6_river_default_opt1`
+frame 1200 one `current` suggestion at confidence **0.949**. No reference to either
+old path survives outside this devlog (searched `src/`, `scripts/`, `tests/`,
+`docs/`, `PROJECT.md`, `data/stages.json`, `.claude/`). The gen5 scripts' default
+roots are still `data/observations_gen5` / `data/detections_gen5`
+(`gen5_common.py:62-63`). The atlas roots are passed explicitly, as
+`docs/TRIVIA.md` now says.
+
+### `features_v2.read_detection_rows` hardened, not migrated
+
+It used to build `{seq: row}` naively. Every `seq = -1` row collapsed onto key -1
+and was handed to every sentinel tick, and a repeated `seq` let the later row win
+without a sound. Now sentinels are dropped and a repeated real `seq` raises
+`ValueError`. It is the labeller's reader, and also the reader of `training_v2.py`
+(the older trainer). The brief named only the labeller. The gen5 trainer has its
+own `training_gen5.read_detection_rows`, keyed on `game_time`, and does not import
+this one. The catch in `SuggestionSource._rows_for` (`except (OSError, ValueError)`)
+already existed (2026-08-27). A raise shows an empty list with the note
+`v2 cache unreadable: …`.
+
+Over today's 38 atlas detection files: **0 sentinel rows, 0 episodes with a
+repeated `seq`, 0 rows without `game_time`**, and the hardened reader raises on
+none of them. So nothing changes on atlas data. The [17:06] open item still stands
+in narrower form: `viewer/suggestions.py` and `training_v2.py` still join on `seq`.
+They are guarded now, not moved to `game_time`.
+
+### Provenance: `+dirty`, and the retrain
+
+`recorder.session.git_sha()` now appends `+dirty` when
+`git status --porcelain --untracked-files=no` is non-empty. It fixes the defect
+[17:06] found in its own verification: the first `g6_baseline` recorded
+`c5814acc…`, a commit that contains neither the trainer defaults nor the
+`game_time` join it was trained with. The same function stamps every recorder,
+actuation and live-control manifest as well as all three trainers. Nothing in
+`src/`/`scripts/`/`tests/` parses the field back, and `RECORDER_FREEZE.md` does
+not mention it.
+
+`4671d15` was committed at 17:29:24. The retrained
+`data/models/atlas/policies/g6_baseline.pt` records `trained_at 17:32:47`,
+`git_sha 4671d1536b93…` with no suffix (so the tracked tree was clean at training
+time), and `det_dir data/detections/atlas/density_lb050_p098_pk050_cur020_nex040`,
+which exists. It was compared against the first checkpoint, which is still on disk
+where it was set aside (`trained_at 16:57:16`):
+
+- **126 of 126 state-dict entries identical under `torch.equal`**: 106
+  floating-point tensors, max abs difference **0.0** (the brief's "106 of 106"),
+  plus 20 BatchNorm `num_batches_tracked` counters, 11,339,172 elements in all.
+  Every architecture key is identical.
+- The meta differs in exactly five keys: `det_dir`, `det_root`, `stage_source`
+  (the path move), `git_sha` and `trained_at`. `holdout_metrics` is identical, so
+  the [17:06] table stands unchanged: policy rmse 0.726, repeat_prev 0.688, zero
+  0.903, amp_yaw 0.62, amp_pit 0.38.
+- The loss curves come from the two run logs, since the checkpoint does not store
+  them. They are identical at every epoch, 0.1436 → 0.1150. Wall time was 186.0 s
+  and 185.7 s.
+
+What this measures: two seed-0 runs on this machine gave the same weights, so the
+path move and the other code changes between 16:57 and 17:32 did not change the
+model. **It does not test the `seq` → `game_time` join, which the brief credits
+it with.** Per the [17:06] timeline, the first run (16:57) came after the 16:53
+re-emit that put `game_time` on every row, and the trainer joins on `game_time`
+whenever it is present. So both runs used `game_time`. Neither log prints the join
+key. The evidence that the join changed nothing is still what [17:06] gave:
+124,313 of 124,313 ticks got the same row, and the smoke run on `seq`-keyed
+detections had the same epoch-1 loss. The reader hardening could not have shown up
+here either, because the gen5 trainer does not call that reader. Determinism rests
+on n = 2 runs.
+
+### Corrections to [17:06]'s open items
+
+The corrections were made before `4671d15` and are in it. The `FacingRate`
+docstring now carries 23.5% (with 39.6% named as a wrong first estimate) and
+0.0055 deg. `PROJECT.md` Phase 14 carries 23.5%, 138 yd (Circuit) and 925 yd
+(next-nearest). The `stages.json` atlas description carries 138 / 925 yd, and it
+now says both the detector and policy trainers default to its holdout.
+"3,176–4,724 yd" is gone.
+
+### The suite, and the runs that died
+
+The suite was re-run here: **1171 passed, 2 skipped in 22.06 s**, exit 0.
+
+Three earlier full-suite outputs end in `[killed]` at 61–67% (17:14:40, 17:15:16,
+17:17:20). A fourth killed output, at 17:16:14 after 40 tests, does not record
+what it ran. The logs do not record why they were killed, and the system journal
+for that window was not readable from here, so **"killed for low memory" could not
+be confirmed**. A per-test RSS monitor (a pytest hook) then ran the full suite at
+1171 passed, 2 skipped. It printed exactly one line: 1,597 MB after a +706 MB step
+at `test_training_gen5.py::test_end_to_end_training_records_its_own_composition`.
+That test alone peaks at 1,616,540 KB MAXRSS. The hook prints only on a step over
+150 MB or on RSS over 4,000 MB, so it shows that the suite never passed 4 GB and
+took one large step. It does not give an exact peak, and a slow climb under 4 GB
+would not have printed. The two hypotheses the brief records as wrong along the
+way, page cache and accumulation across tests, could not be re-derived. The
+monitor's output agrees with the second being wrong. The outside source of the
+pressure was not attributed.
+
+## 2026-09-11 [01:13] — `g6_baseline`'s first two flights on the Stalom holdout: takeover 14.8% / 12.6%, 0 policy losses, and no recovery once off the line; mode-exclusive models trained (holdout RMSE 0.738 / 0.747 against 0.726) and flown, not scored; the label view names courses from the plan alone
+
+Follows the [17:38] addendum. Re-derived up to 01:13 from the code
+(`HEAD` `4671d15`, with 18 tracked files modified and nothing committed), the
+checkpoints, the episode manifests, the trainer's run log and
+`scripts/score_eval.py`, re-run here. Where the brief and the data differ, the
+data is used and the difference is stated.
+
+### `g6_baseline` flown: `g6_wildStalom_default_eval1`, `_eval2`
+
+`score_eval.py`, re-run. Both episodes are uncompacted and have no
+`policy_full.jsonl`, so `policy.jsonl` is the right source for takeover here.
+Both manifests name `g6_baseline.pt` and the hybrid detectors `yolo_2class.pt` +
+`dino_head_{current,next}.pt`. Their md5s match the detection cache's lineage,
+so the detectors in flight are the ones the policy trained on.
+
+| flight | race_s | tko% | commit | loss P/H | yawrev/s | slow% | hz |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| eval1 | 73.5 | 14.8 | 26.3 | 0/1 | 0.75 | 3.1 | 44.2 |
+| eval2 | 89.1 | 12.6 | 29.4 | 0/1 | 0.65 | 11.8 | 44.6 |
+
+All match the brief. Card expectations (`docs/FLIGHT_CARDS.md`): takeover
+12–25% **held**; policy losses 0–3 **held**; commit ≥ 28 **wrong on eval1**;
+no unattended finish **held**. The finish result comes from the card. Gates are
+not machine-measurable, and the review's `unattended_finish` field is blank.
+Owner's notes (`docs/flight_reviews.md`, 20:17 and 20:21): very reactive on
+rings, good in tight sectors, good current→next transitions, commits to the
+correct ring, good detection. **No recovery**: once off, it flies straight.
+Some checkpoints "felt like course memory", on both flights, and the owner asked
+for a leak check.
+
+Leak check:
+
+- **Policy:** 0 `wild_preserve_stalom` episodes among its 36 training episodes
+  (checkpoint meta). "0 Stalom" is loose wording: `g6_azureStalom_{default,reverse}_opt1`,
+  a different course, are in it.
+- **Detectors:** `data/vision/index.jsonl` has **64** rows with course
+  `wild_preserve_stalom` (`ev2_facbase_wild` 22, `ev2_facing_wild` 17, `run22`
+  25), and 35 of the 64 carry boxes. **The brief omits another 35 rows under
+  `wild_preserve_stalom_advanced`** (`run2`), so the store holds 99 frames from
+  this course in some mode. The store is a copy made 2026-09-02/05 of labels
+  lifted before the episodes were retired, and the detector weights date from
+  2026-08-23/24. So which of those rows the weights actually saw **could not be
+  re-derived**. Also, 23 orphan labels on three retired live-policy episodes
+  record no course.
+- **Terrain:** `wild_preserve_circuit`, a training course, is 138 yd away
+  (course means, [17:06]).
+
+The first flight was recorded as `g6_wildStalom_default_eval`, with no number,
+and renamed. `actuation/ui.py:_record_dir_for` passes the name through without
+validating it.
+
+Limits: two flights, one course, default mode only, one seed. Takeover% measures
+the operator's choice to intervene. "Course memory" is an impression and was not
+tested.
+
+### Mode-exclusive models
+
+`train_policy_gen5 --modes` filters the **training set only**
+(`training_gen5.select_episodes`, after the section guard). The holdout stays
+both Stalom episodes. Both checkpoints record `modes`; `g6_baseline` predates
+the key.
+
+| model | train eps | chunks | final train loss | holdout rmse | yaw | pitch | amp_yaw |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `g6_baseline` | 36 (18 def + 18 rev) | 58,534 | 0.1150 | 0.726 | 0.809 | 0.632 | 0.62 |
+| `g6_default_only` | 18, all `default` | 25,970 | 0.1410 | 0.738 | 0.823 | 0.642 | 0.60 |
+| `g6_reverse_only` | 18, all `reverse` | 32,564 | 0.0900 | 0.747 | 0.842 | 0.637 | 0.53 |
+| `repeat_prev` | — | — | — | 0.688 | 0.801 | 0.552 | 0.99 |
+
+All match the brief. 25,970 + 32,564 = 58,534, exactly the baseline's training
+set. The final losses come from the run log (21:05–21:09). They are over
+different training sets, so they are not comparable with each other. Both
+checkpoints record `git_sha 4671d15…+dirty`: `--modes` is in no commit yet.
+
+Flights `g6_wildStalom_default_eval3`..`6` (22:13–22:27) are on disk, and their
+manifests name default_only, reverse_only, default_only, reverse_only, **flown
+interleaved in that order**. **Not scored.** Correcting the brief's "not yet
+reviewed": **the owner's notes for all four are already in
+`docs/flight_reviews.md`**. They are not summarised here, and the card has no
+Results block for them.
+
+### The label view names courses from the plan alone
+
+Reproduced over the 54 episode directories: the old resolver
+(`resolve_courses` + `group_courses(centroids)`), run against the `HEAD` plan,
+files **7** Stalom episodes, `g5_wild_opt1` and `eval1`..`6`, under
+`wild_preserve_circuit` by centroid. `resolve_from_plan` on the current plan
+puts all 7 on `wild_preserve_stalom` from their plan rows. The picker and
+timeline now call only `resolve_from_plan`. An eval flight with no plan row is
+read off its atlas name (`EVAL_NAME`); anything else is `?`.
+
+Training was not affected. `select_episodes` takes course and section from plan
+rows only (`course_of` reads `plan[name]["course"]`), and nothing imports the
+clustering.
+
+Plan: 45 → **54** rows. The 9 new ones are the six eval flights (`eval`, mount
+blank) and `g5_{river,vak,wild}_opt1` under the new section `archived`
+(`plan.SECTIONS_ARCHIVE`, added to `SECTIONS_KNOWN`, never requested). Section
+counts: clean-optimal 38, dagger 6, eval 6, archived 3, takeover 1. The atlas
+selection re-run against the current plan gives **36 train / 2 holdout, 0
+non-g6, 0 course overlap**, and 18 / 2 under `--modes default` and under
+`--modes reverse`. `archived` and `eval` both land in the skipped list.
+
+### Also this round
+
+- **Live UI review window is notes-only.** `REVIEW_FIELDS` is now an empty
+  tuple, with the eight axes commented out, not deleted. Verified in code only,
+  not live. All six reviews above predate the change and still carry the eight
+  empty rubric lines.
+- **Claude Code rules.** `.claude/rules/collaboration.md` gains *Answering*
+  (direct answer first, work sized to the ask, no new development during
+  evaluation) and *Reporting after a multi-step round* (what was wrong / done /
+  now). The flight-card skill appends to the one file `docs/FLIGHT_CARDS.md`
+  (`paths.json` key `flight_cards`, replacing `flight_card_dir`). It keeps a
+  table with one expectation line per flight, fills Results only from
+  handed-over metrics, flies each model's flights back to back, and uses bare
+  model names with the stage in the heading. **Both existing cards predate
+  these rules**: they name `atlas/policies/…` paths, and the mode card
+  interleaves models.
+- **`PROJECT.md` "Later"** adds the owner's note: a next YOLO/DINO generation
+  should sample labels for in-game location coverage, not only bad detections.
+- **Suite: 1175 passed, 2 skipped in 22.39 s**, exit 0, run here. That matches
+  the brief and is +4 on [17:38]'s 1171.
+
+### Open, flagged, not acted on
+
+- The detector-exposure count: the 35 `wild_preserve_stalom_advanced` frames,
+  and a store that post-dates the weights.
+- `docs/README.md` says `flight_reviews.md` holds 90 reviews; it holds 96.
+- `g6_default_only` / `g6_reverse_only` were trained from uncommitted code.
+- eval3..6 are unscored, and the mode card has no Results block.
+
+### What this round did not establish
+
+- Whether `g6_baseline` generalises. The held-out course shares terrain with a
+  training course, and the detectors may have seen up to 99 of its frames.
+- Any live ranking of the three atlas models. The mode models' flights are
+  unscored, and the order was interleaved.
+- Whether offline RMSE predicts any of it.

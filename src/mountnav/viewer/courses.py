@@ -231,9 +231,11 @@ def labels_per_episode(labels: list[dict]) -> dict[str, int]:
 # act performed elsewhere - it was performed elsewhere, for all 45, at 14:38
 # on 2026-08-26 - and never a side effect of opening the labeller.
 
-#: `CourseId.source` values. `PLAN` is curated; `CENTROID` is inferred.
+#: `CourseId.source` values. `PLAN` is curated; `CENTROID` is inferred from
+#: trajectory; `EVAL_NAME` is read off an eval flight's atlas name.
 PLAN = "plan"
 CENTROID = "centroid"
+EVAL_NAME = "eval-name"
 NO_SOURCE = "none"
 
 #: Course name for an episode neither source can place (no plan entry and no
@@ -252,6 +254,35 @@ class CourseId:
         """`~` marks a guess. One character, in the same column as the
         curated names, because the distinction has to survive being skimmed."""
         return self.name if self.source == PLAN else f"~{self.name}"
+
+
+def resolve_from_plan(episodes: Iterable[str],
+                      plan: dict[str, str]) -> dict[str, CourseId]:
+    """`episode name -> CourseId` from the course plan ALONE - what the label
+    view uses (owner, 2026-09-10).
+
+    Trajectory clustering is not consulted: it filed `wild_preserve_stalom`
+    under `wild_preserve_circuit`, since the two sit 138 yd apart and cluster
+    together. The one exception is an **eval flight** with no plan row. Live
+    control records those without registering them, and their atlas name
+    carries the course key exactly (`g6_wildStalom_default_eval3` ->
+    `wildStalom`), so the course is read off the name and matched against
+    the plan's courses. Anything else not in the plan is `?`.
+    """
+    from mountnav.recorder.plan import course_key, parse_run_hint
+    known = sorted(set(plan.values()))
+    by_key = {course_key(c, known): c for c in known}
+    out: dict[str, CourseId] = {}
+    for name in episodes:
+        if plan.get(name):
+            out[name] = CourseId(plan[name], PLAN)
+            continue
+        parsed = parse_run_hint(name)
+        if parsed is not None and parsed.section == "eval" and parsed.course_key in by_key:
+            out[name] = CourseId(by_key[parsed.course_key], EVAL_NAME)
+        else:
+            out[name] = CourseId(UNKNOWN_COURSE, NO_SOURCE)
+    return out
 
 
 def plan_courses(plan_path: Path) -> dict[str, str]:

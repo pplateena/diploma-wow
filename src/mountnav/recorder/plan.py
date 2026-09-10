@@ -107,10 +107,18 @@ SECTIONS_ATLAS = ("clean-optimal", "dagger", "eval")
 #: flying in the set; `manual` is what a hand-typed run used to be tagged.
 SECTIONS_HISTORICAL = ("clean", "clean-bad", "takeover", "dirty", "optimal", "manual")
 
+#: Kept on disk and registered, but never a training pool (2026-09-10). The
+#: three unchosen g5 duplicates need a plan row so the label view names their
+#: course from the plan rather than guessing it from trajectory clustering
+#: (which files Stalom under Circuit - the two are 138 yd apart). A
+#: `clean-optimal` row, their true content, would let the trainer admit them;
+#: one did, and leaked the held-out course. `archived` is never requested.
+SECTIONS_ARCHIVE = ("archived",)
+
 #: Every section any plan row or episode may legitimately carry - what a
 #: validator checks against. Atlas first, so "the easy pick" is also the first
 #: offered. **Never narrow this**: it is what keeps historical plans loading.
-SECTIONS_KNOWN = SECTIONS_ATLAS + SECTIONS_HISTORICAL
+SECTIONS_KNOWN = SECTIONS_ATLAS + SECTIONS_HISTORICAL + SECTIONS_ARCHIVE
 
 #: A course's race MODES. Not a label: different modes can have different
 #: checkpoint sets, so a course does not have one route - it has one per mode.

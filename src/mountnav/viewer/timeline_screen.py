@@ -52,7 +52,7 @@ from mountnav.viewer.detector_config import (
 from mountnav.viewer.class_prompt import ClassPrompt
 from mountnav.viewer import course_routes
 from mountnav.viewer.courses import (
-    NO_SOURCE, PLAN, CourseId, centroids, group_courses, plan_courses, resolve_courses,
+    NO_SOURCE, PLAN, CourseId, plan_courses, resolve_from_plan,
 )
 from mountnav.viewer.label_colors import (
     CLASS_COLORS, DETECTOR_CLASS_ALIASES, box_overlay, detector_class_color,
@@ -1499,23 +1499,15 @@ class TimelineScreen:
     # that frame's world position; frame order gives ring order.
 
     def _resolve_course(self) -> CourseId:
-        """Which course this episode is on, through the one shared resolver
-        (`courses.resolve_courses`): curated plan first, trajectory centroid
-        second, `?` last. The centroid pass is skipped when the plan already
-        names this episode - same shortcut `PickerScreen._resolve_courses`
-        takes, for the same reason."""
+        """Which course this episode is on: the course plan alone, plus an
+        eval flight read off its name (`courses.resolve_from_plan`, the same
+        resolver the picker uses). No trajectory clustering (2026-09-10)."""
         name = Path(self.episode_dir).name
         try:
             plan = plan_courses(self.plan_path)
         except Exception:                       # a broken plan must not stop the viewer
             plan = {}
-        if plan.get(name):
-            return CourseId(plan[name], PLAN)
-        try:
-            groups = group_courses(centroids(Path(self.episode_dir).parent))
-        except Exception:
-            groups = []
-        return resolve_courses([name], plan, groups)[name]
+        return resolve_from_plan([name], plan)[name]
 
     def _load_route_marks(self) -> list[dict]:
         # Only a PLAN-sourced course can key a route file (course_routes,

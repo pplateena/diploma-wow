@@ -538,5 +538,68 @@
     "policy": "",
     "n_frames": 0,
     "note": ""
+  },
+  {
+    "course": "river_rapids",
+    "mount": "onyx_netherwing_drake",
+    "run_hint": "g5_river_opt1",
+    "section": "archived",
+    "mode": "default"
+  },
+  {
+    "course": "vakthros_ascent",
+    "mount": "firework_rocket",
+    "run_hint": "g5_vak_opt1",
+    "section": "archived",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "quilan",
+    "run_hint": "g5_wild_opt1",
+    "section": "archived",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval1",
+    "section": "eval",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval2",
+    "section": "eval",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval3",
+    "section": "eval",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval4",
+    "section": "eval",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval5",
+    "section": "eval",
+    "mode": "default"
+  },
+  {
+    "course": "wild_preserve_stalom",
+    "mount": "",
+    "run_hint": "g6_wildStalom_default_eval6",
+    "section": "eval",
+    "mode": "default"
   }
 ]
