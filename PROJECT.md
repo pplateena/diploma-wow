@@ -4,8 +4,10 @@ Master's thesis project. Vision-based AI navigation in a dynamic 3D environment,
 evaluated on World of Warcraft skyriding.
 
 This document is the source of truth for scope, architecture, and the current build
-phase. **The current phase is Phase 13 — the dataset rebuild and gen5 (§6). Do not
-build ahead of it**; everything past it is deliberately sketched, not specified.
+phase. **The current phase is Phase 14 — atlas: a frozen recorder and the g6
+recording set (§6). Do not build ahead of it**; everything past it is deliberately
+sketched, not specified. What stage and generation are active *right now* is kept
+in `docs/ACTIVE_STAGE.md`.
 
 This file says what the project *is* and where it stands. What happened, in what
 order, with real numbers and the bugs behind them, is `docs/devlog.md` — read the
@@ -276,7 +278,7 @@ is the correct behavior.
 - `CHECKSUM` — one block, sum of payload nibbles mod 4096. Decoder discards the frame's
   telemetry on mismatch rather than emitting corrupt values.
 
-**Field table** — defined once in `addon/fields.lua`, and `src/mountnav/fields.py` is
+**Field table** — defined once in `addon/MountNavTelemetry/fields.lua`, and `src/mountnav/fields.py` is
 generated from it. Never let the two drift by hand.
 
 | Field | Bits | Encoding |
@@ -522,7 +524,7 @@ wrong."
 
 ## 6. Build plan
 
-**Phases 0–12 are complete. Phase 13 is the current phase — do not build ahead of it**,
+**Phases 0–13 are complete. Phase 14 is the current phase — do not build ahead of it**,
 and do not reopen a completed phase's artifacts as material (older policy generations
 and the frozen `mvp` perception pipeline are history; their numbers are in
 `docs/devlog.md` if a question needs them).
@@ -1051,7 +1053,7 @@ worst flight. It also inherited gen3's training set, which the next phase then
 found was contaminated — so the α/τ square is recorded **unresolved**, not
 settled.
 
-### Phase 13 — The dataset rebuild and gen5 — **CURRENT PHASE, 2026-08-27**
+### Phase 13 — The dataset rebuild and gen5 — **done; superseded 2026-09-08 by Phase 14**
 
 Started from a hunch with nothing behind it ("i feel corruption error in
 current dataset"). There was one, and it was semantic rather than structural:
@@ -1144,6 +1146,50 @@ build in this phase.
 - **Data volume is an unseparated confound on every gen5 row**, and
   `g5_optonly` beating `g5_pass` on 5,627 chunks against 11,023 is evidence
   that *more* is not the axis.
+
+### Phase 14 — Atlas: a frozen recorder, the g6 set, and a matched baseline — **CURRENT PHASE, from 2026-09-08**
+
+The pivot: the apparatus stops being a variable. Every earlier generation changed
+the recorder, the labels, the detector and the policy inputs between rounds, so no
+result could be attributed to any one of them. Atlas freezes the episode format and
+the feature set, and varies only data.
+
+- [x] **Recorder freeze** (`docs/RECORDER_FREEZE.md`). `game_time` is the join
+  anchor, never `seq` (16-bit; it wrapped mid-recording in 5 of 38 episodes) and
+  never row position. Its §2 `frames_index` and §3 sparse takeover storage are
+  specified but **not built** — see the freeze's status table. Raw frames are
+  retained by owner decision, not deleted.
+- [x] **The g6 clean-optimal set.** 38 episodes, 124,313 ticks, 19 courses, each
+  flown in `default` and `reverse`. Registry `data/course_plan_atlas.json`. Three
+  g5 flights were promoted after their direction was established from the
+  trajectory (path-order matching), not the operator-typed `mode`; their
+  unchosen duplicates are kept at full resolution and archived at 960 px.
+- [x] **Naming** — `{generation}_{course}_{mode}_{section}{n}`; a course whose
+  first word collides gets a camelCase disambiguator (`azureSprint`).
+- [x] **Holdout: the course `wild_preserve_stalom`, both modes** — with a stated
+  limitation: `wild_preserve_circuit`, a training course, sits 138 yd away
+  (course-mean centroids) and shares its terrain. The next-nearest course is
+  925 yd away.
+- [x] **Detector caches** for all 38 with the hybrid stage's detectors (atlas has
+  none of its own), emitted under the exact variant the baselines used.
+- [x] **The trainer's defaults are the baseline architecture** (`LIVE_BASELINE`,
+  18 columns, sliding gate). They were a 14-column, `any`-gate configuration older
+  than every surviving model.
+- [x] **Matched baseline `g6_baseline`** — identical architecture and
+  hyperparameters to `g3_pass_split` / `g5_bigdata` / `g5_gen3clean`; only the
+  data differs.
+- [ ] **Ring maps** — hand-marked in `label_view`, stored under
+  `data/courses_routes/`. Only a plan-sourced course may key a route file.
+- [ ] **Atlas labels and an atlas detector.**
+- [ ] **Sparse takeover recording + `frames_index`** (freeze §2-§3), before any
+  DAgger round.
+
+Known, measured, and deliberately not changed for the baseline: `@facing_rate`
+holds the last turn rate across an unchanged heading, because its design assumed
+~20 Hz telemetry. Heading has no such cap, so on 23.5% of in-race ticks the column
+reports a turn > 10 deg/s while flying straight. Every surviving checkpoint was
+trained on and flies with this behaviour, so it is kept; a corrected rate would be
+a new column, tested as an A/B.
 
 ### Later (sketch only — do not build yet)
 

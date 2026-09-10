@@ -145,6 +145,23 @@ DEFAULT_MODE = "default"
 #: single edit.
 RUN_GENERATION = "g6"
 
+_GENERATION_RE = re.compile(r"^(g\d+)_")
+
+
+def generation_of(name: str) -> str:
+    """The generation token an episode name starts with (`g6`, `g5`, ...), or
+    `"unknown"` for a name that carries none (`run21`, `dag_river_rapids`,
+    synthetic test episodes).
+
+    Provenance, not routing: observation stores, detection variants and
+    checkpoints record it so a cache or a policy says which generation's
+    recordings it was built from. It replaced a literal `"gen5"` stamped by all
+    three, which made every atlas artifact claim gen5.
+    """
+    m = _GENERATION_RE.match(str(name))
+    return m.group(1) if m else "unknown"
+
+
 #: Section -> the token that stands for it in a run name. Only the sections the
 #: round actually records have one; `run_hint` refuses anything else rather than
 #: inventing an abbreviation nobody agreed on.

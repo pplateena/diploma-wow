@@ -138,9 +138,27 @@ def test_refuses_to_write_a_course_it_cannot_identify(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_derived_course_name_is_writable(tmp_path):
-    """A centroid-derived name is a guess, but it is a NAME - only `?` is not."""
-    course_routes.save(CourseId(COURSE, CENTROID), MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)],
+def test_a_centroid_derived_course_name_is_refused(tmp_path):
+    """Reversed 2026-09-10. A centroid name is a guess, and with no planned
+    episode in the cluster it is an EPISODE name standing in for a course - the
+    route would be silently keyed by it. Only the plan names a course."""
+    with pytest.raises(ValueError, match="inferred"):
+        course_routes.save(CourseId(COURSE, CENTROID), MODE, EPISODE,
+                           [ring(0.0, 0.0, 1.0, 0)], root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_episode_name_placeholder_case_is_refused(tmp_path):
+    # The exact shape that would have miskeyed: a cluster none of whose
+    # episodes is planned, named after its alphabetically-first episode.
+    with pytest.raises(ValueError, match="inferred"):
+        course_routes.route_path(CourseId("g6_azure_default_opt1", CENTROID),
+                                 MODE, "data/episodes/g6_azure_reverse_opt1",
+                                 root=tmp_path)
+
+
+def test_a_plan_sourced_course_name_is_writable(tmp_path):
+    course_routes.save(CourseId(COURSE, PLAN), MODE, EPISODE, [ring(0.0, 0.0, 1.0, 0)],
                        root=tmp_path)
     assert (tmp_path / COURSE / MODE / "g5_river_opt1.json").exists()
     assert course_routes.marks(CourseId(COURSE, PLAN), MODE, EPISODE, root=tmp_path)
@@ -524,3 +542,16 @@ def test_ring_map_stats_never_compares_across_modes_as_repeats(tmp_path, capsys)
 
     assert out.count("only one source in this mode") == 2
     assert "per-index distance between sources" not in out
+
+
+def test_the_viewer_opens_an_unplanned_episode_without_crashing(tmp_path):
+    """`course_routes` refuses an inferred course, and `_load_route_marks` runs
+    when an episode is OPENED - so it must read an unplanned episode as "no
+    marks" rather than let that refusal crash the timeline."""
+    from types import SimpleNamespace
+    from mountnav.viewer.timeline_screen import TimelineScreen
+    for source in (CENTROID, NO_SOURCE):
+        fake = SimpleNamespace(_course_id=CourseId("g6_azure_default_opt1", source),
+                               _mode=MODE, episode_dir=EPISODE, routes_root=tmp_path)
+        assert TimelineScreen._load_route_marks(fake) == []
+    assert list(tmp_path.iterdir()) == []

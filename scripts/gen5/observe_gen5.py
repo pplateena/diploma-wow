@@ -84,6 +84,7 @@ from gen5_common import (  # noqa: E402
     load_plan, obs_state, select_rows, status_report, write_index,
 )
 
+from mountnav.recorder.plan import generation_of  # noqa: E402
 from mountnav.perception.dino_head import default_device  # noqa: E402
 from mountnav.perception.trained_head import (  # noqa: E402
     TrainedHeadDetector, load_head,
@@ -198,6 +199,7 @@ def observe_episode(obs: Observer, ep_dir: Path, out: Path, fp,
     writer = ObservationWriter(out, gh=gh, gw=gw)
     rows_frame: list[int] = []
     rows_seq: list[int] = []
+    rows_gt: list[float | None] = []
     n_boxes = 0
     t0 = time.perf_counter()
     src = Prefetcher(frames, idx, prefetch) if prefetch else None
@@ -211,6 +213,8 @@ def observe_episode(obs: Observer, ep_dir: Path, out: Path, fp,
             writer.write(o)
             rows_frame.append(i)
             rows_seq.append(int(tick.seq))
+            rows_gt.append(getattr(tick.telem, "game_time", None)
+                           if tick.telem is not None else None)
             if k and k % 500 == 0:
                 el = time.perf_counter() - t0
                 print(f"  {ep_dir.name}: {k}/{len(idx)}  "
@@ -223,12 +227,15 @@ def observe_episode(obs: Observer, ep_dir: Path, out: Path, fp,
 
     # index BEFORE meta: meta.json is the done-marker and must be the last
     # thing that lands, so a kill between the two reads back as `partial`
-    write_index(out, rows_frame, rows_seq)
+    write_index(out, rows_frame, rows_seq, rows_gt)
     n = len(rows_frame)
     n_sent = sum(1 for s in rows_seq if s == -1)
     (out / "meta.json").write_text(json.dumps({
         **provenance,
         "episode": ep_dir.name,
+        # The generation of the RECORDING, read off its own name - `g6` for an
+        # atlas episode, whatever the detectors were trained on.
+        "episode_generation": generation_of(ep_dir.name),
         "frames": n,
         "n_rows": grid_meta["n_rows"],
         "n_sentinel_seq": n_sent,
@@ -261,7 +268,12 @@ def build_observer(stage: str, yolo_weights: str, head_template: str,
     observer = Observer(yolo, heads, cfg)
     provenance = {
         "written_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "generation": "gen5",
+        # WHICH GENERATION'S DETECTORS: this is store-level provenance and must
+        # not vary inside one store. It used to be a literal "gen5", which read
+        # as the generation of the DATA -- so every atlas (g6) observation store
+        # claimed gen5. The episode's own generation is recorded per episode
+        # below as `episode_generation`.
+        "detector_stage": stage,
         "weights_stage": stage,
         "format": "perception_v2 stage-2 observations (raw boxes + full grids)",
         "yolo": weights_id(yolo_w),

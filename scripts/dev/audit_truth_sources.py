@@ -22,8 +22,12 @@ It checks what can be checked without opinion:
   lines      every `file.py:123` reference points at a line that exists
   stage      no live document claims a stage other than the one
              data/stages.json declares active
-  markers    phase/status markers that go stale silently ("CURRENT PHASE",
-             "current phase is")
+  markers    phase markers ("CURRENT PHASE", "is the current phase") that
+             DISAGREE with each other. **Limit: it cannot see markers that are
+             consistently stale.** On 2026-09-09 all three said Phase 13 while
+             the project was in Phase 14 - consistent, so this check would have
+             passed them. Staleness needs an outside reference; a human reads
+             docs/ACTIVE_STAGE.md against them.
 
 It does NOT check whether a number is right. A count can only be re-derived by
 re-measuring, which is the reader's job, not a linter's. It also does not check
@@ -48,8 +52,29 @@ from pathlib import Path
 PATH_RE = re.compile(r"`([A-Za-z0-9_./<>{}*-]+\.(?:py|md|json|lua|jsonl|bin|txt|toml|sh))`")
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#][^)]*)\)")
 LINE_RE = re.compile(r"`?([A-Za-z0-9_./-]+\.py):(\d+)`?")
-MARKER_RE = re.compile(r"(CURRENT PHASE|current phase is|currently the active|for now,? the active)",
+MARKER_RE = re.compile(r"(CURRENT PHASE|current phase is|is the current phase|currently the active)",
                        re.IGNORECASE)
+PHASE_NUM_RE = re.compile(r"Phase (\d+)")
+
+#: References that resolve to nothing ON PURPOSE: they describe history, inside
+#: completed phase narratives, and rewriting them would falsify the record.
+#: Each entry carries its reason, so the list can be challenged rather than
+#: trusted. An audit that re-reports accepted findings every run teaches its
+#: reader to stop reading it - which is the failure this list exists to stop.
+HISTORICAL: dict[tuple[str, str], str] = {
+    ("PROJECT.md", "review.txt"):
+        "a per-episode review template described in phases 10-13; the text "
+        "itself records that none was ever produced (reviews live in "
+        "docs/flight_reviews.md, written by the UI)",
+    ("PROJECT.md", "scripts/view.py"):
+        "described as PLANNED, then merged into label_view.py - the sentence "
+        "says so",
+    ("PROJECT.md", "data/labels/ring_bboxes.json"):
+        "the pre-2026-08-23 layout, before labels were stage-scoped; the "
+        "passage is about the schema change of that time",
+    ("PROJECT.md", "data/labels/ring_labels.json"):
+        "explicitly 'the old ... point-format file'",
+}
 
 #: Placeholders and globs that are not meant to resolve to a real file.
 UNRESOLVABLE = ("<", ">", "{", "}", "*")
@@ -131,6 +156,7 @@ def main() -> int:
         findings.setdefault(str(doc.relative_to(root)), []).append(
             f"    L{line_no:<5} [{kind}] {msg}")
 
+    markers: list[tuple[Path, int, int | None, str]] = []
     for doc in docs:
         text = doc.read_text(encoding="utf-8", errors="replace")
         in_fence = False
@@ -162,6 +188,8 @@ def main() -> int:
                     continue
                 if rel in suffixes or (doc.parent / rel).exists():
                     continue
+                if (doc.name, rel) in HISTORICAL:
+                    continue
                 add(doc, "path", i, f"{rel} resolves to nothing in the tree")
 
             # `current` is also a perception CLASS NAME here, so only an
@@ -172,8 +200,21 @@ def main() -> int:
                     add(doc, "stage", i,
                         f"reads as though '{st}' were current; active is '{active}'")
 
-            if MARKER_RE.search(line) and doc.name != "audit_truth_sources.py":
-                add(doc, "marker", i, line.strip()[:100])
+            if MARKER_RE.search(line):
+                m = PHASE_NUM_RE.search(line)
+                markers.append((doc, i, int(m.group(1)) if m else None, line.strip()))
+
+    # A phase marker is only a finding when the markers DISAGREE: three places
+    # saying "Phase 14 is current" is consistency, not a defect. Unnumbered
+    # markers (a document describing another's role) carry no claim.
+    nums = {n for _d, _i, n, _l in markers if n is not None}
+    if len(nums) > 1:
+        for d, i, n, line in markers:
+            if n is not None:
+                add(d, "marker", i, f"says Phase {n} is current; markers name "
+                                    f"{sorted(nums)} - they disagree")
+    log(f"  phase markers: {len([m for m in markers if m[2] is not None])} "
+        f"numbered, naming {sorted(nums) or 'none'}")
 
     total = sum(len(v) for v in findings.values())
     print()

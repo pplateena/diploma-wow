@@ -441,3 +441,43 @@ def test_gen5_paths_are_aliased_and_keep_the_per_episode_layout():
     assert g5.OBS_ROOT == Path("data/observations_gen5")
     assert g5.DET_ROOT == Path("data/detections_gen5")
     assert g5.PLAN_PATH == Path("data/course_plan_gen5.json")
+
+
+# --- emit stamps game_time on every detection row (2026-09-10) --------------
+
+def _dense_episode(d: Path, game_times):
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"n_frames": len(game_times)}))
+    (d / "ticks.jsonl").write_text("\n".join(
+        json.dumps({"seq": i, "telem": {"game_time": g}}) for i, g in enumerate(game_times)))
+
+
+def test_emit_prefers_the_game_time_observe_recorded(tmp_path):
+    import emit_gen5
+    idx = {"frame_idx": [0, 1], "game_time": [5.0, 5.025]}
+    assert emit_gen5.row_game_times(idx, None) == [5.0, 5.025]
+
+
+def test_emit_derives_game_time_from_a_dense_episodes_ticks(tmp_path):
+    # Stores written before observe recorded game_time: derived through
+    # frame_idx, which in a dense episode IS the tick row.
+    import emit_gen5
+    ep = tmp_path / "ep"; _dense_episode(ep, [1.0, 1.022, 1.045])
+    idx = {"frame_idx": [2, 0, 1]}                 # rows need not be in order
+    assert emit_gen5.row_game_times(idx, ep) == [1.045, 1.0, 1.022]
+
+
+def test_emit_refuses_to_guess_for_a_non_dense_episode(tmp_path):
+    # Fewer ticks than frames: frame_idx no longer identifies a tick, and only
+    # an explicit frames_index (RECORDER_FREEZE section 2) could bind them.
+    import emit_gen5
+    ep = tmp_path / "ep"; _dense_episode(ep, [1.0, 1.022])
+    (ep / "manifest.json").write_text(json.dumps({"n_frames": 3}))
+    with pytest.raises(ValueError, match="not a dense episode"):
+        emit_gen5.row_game_times({"frame_idx": [0, 1, 2]}, ep)
+
+
+def test_write_index_records_game_time(tmp_path):
+    g5.write_index(tmp_path, [0, 1], [10, 11], [3.0, 3.02])
+    idx = g5.read_index(tmp_path)
+    assert idx["game_time"] == [3.0, 3.02] and idx["seq"] == [10, 11]

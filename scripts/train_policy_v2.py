@@ -60,7 +60,7 @@ from mountnav.recorder.session import git_sha
 
 #: Named specs from `features_v2`. `--columns` overrides.
 SPECS = {name: getattr(features_v2, name)
-         for name in ("MINIMAL", "WITH_PASSAGE", "LIKE_V1")}
+         for name in ("MINIMAL", "WITH_PASSAGE", "LIKE_V1", "LIVE_BASELINE")}
 
 
 def main() -> None:

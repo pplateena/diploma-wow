@@ -656,6 +656,26 @@ class DetectionRows:
     by_seq: dict[int, dict]
     n_lines: int
     n_sentinel: int
+    #: `{game_time in integer ms: row}` when EVERY non-sentinel row carries
+    #: `game_time` (detection sets emitted from 2026-09-10), else None. The
+    #: frozen join key (docs/RECORDER_FREEZE.md section 1); `seq` is kept only
+    #: for sets emitted before it existed.
+    by_game_time: dict[int, dict] | None = None
+
+    @property
+    def join(self) -> str:
+        return "game_time" if self.by_game_time is not None else "seq"
+
+
+def game_time_key(game_time: float) -> int:
+    """`game_time` as an integer millisecond key.
+
+    Never a raw float as a dict key: the value is 1 ms resolution with an 8 ms
+    minimum gap between captures, so rounding to the millisecond is exact for
+    the data and immune to a float that took a different path to the same
+    number.
+    """
+    return int(round(float(game_time) * 1000.0))
 
 
 def read_detection_rows(path: str | Path) -> DetectionRows:
@@ -698,22 +718,53 @@ def read_detection_rows(path: str | Path) -> DetectionRows:
         if seq in rows:
             dupes.append(seq)
         rows[seq] = r
-    if dupes:
+    by_gt: dict[int, dict] | None = None
+    live = list(rows.values())
+    if live and all(r.get("game_time") is not None for r in live):
+        by_gt = {}
+        gt_dupes = []
+        for r in live:
+            k = game_time_key(r["game_time"])
+            if k in by_gt:
+                gt_dupes.append(k)
+            by_gt[k] = r
+        if gt_dupes:
+            raise ValueError(f"{path}: duplicate detection game_time "
+                             f"{sorted(set(gt_dupes))[:8]} ms - a game_time join "
+                             f"cannot be trusted on this file")
+    elif dupes:
+        # Only a seq-keyed file is sunk by a repeated seq. With game_time
+        # present the counter wrapping is harmless - that is the point of it.
         raise ValueError(f"{path}: duplicate detection seq {sorted(set(dupes))[:8]} "
                          f"({len(dupes)} rows) — a seq-keyed join cannot be "
                          f"trusted on this file")
-    return DetectionRows(by_seq=rows, n_lines=n_lines, n_sentinel=n_sentinel)
+    return DetectionRows(by_seq=rows, n_lines=n_lines, n_sentinel=n_sentinel,
+                         by_game_time=by_gt)
 
 
-def align_detections(ticks, rows: dict[int, dict]) -> list[dict | None]:
-    """One detection row per tick, joined on `seq`, never on position.
+def align_detections(ticks, rows) -> list[dict | None]:
+    """One detection row per tick, never joined on position.
 
-    Sentinel-seq ticks get `None` explicitly rather than looking up -1.
+    `rows` is a `DetectionRows` or, for older callers, a plain `{seq: row}`.
+    With a `game_time` map the join is on `tick.telem.game_time` - the frozen
+    key (docs/RECORDER_FREEZE.md section 1), immune to the 16-bit `seq`
+    wrapping (it wrapped in 5 of 38 atlas episodes). Otherwise it is on `seq`,
+    as every set emitted before 2026-09-10 requires.
+
+    A tick with no telemetry, or a sentinel seq, gets `None` explicitly.
     """
-    out: list[dict | None] = []
+    by_gt = getattr(rows, "by_game_time", None)
+    if by_gt is not None:
+        out: list[dict | None] = []
+        for t in ticks:
+            gt = getattr(getattr(t, "telem", None), "game_time", None)
+            out.append(None if gt is None else by_gt.get(game_time_key(gt)))
+        return out
+    by_seq = rows.by_seq if isinstance(rows, DetectionRows) else rows
+    out = []
     for t in ticks:
         seq = int(getattr(t, "seq", SENTINEL_SEQ))
-        out.append(None if seq < 0 else rows.get(seq))
+        out.append(None if seq < 0 else by_seq.get(seq))
     return out
 
 
@@ -761,12 +812,12 @@ def episode_matrix(ref: EpisodeRef, spec: FeatureSpec, det_dir: Path,
         raise ValueError(
             f"{ref.name}: {path} has {det_rows.n_lines} rows, "
             f"{marker.name} says {expected} — truncated detection set")
-    dets = align_detections(ticks, det_rows.by_seq)
+    dets = align_detections(ticks, det_rows)
     n_sentinel = sum(1 for t in ticks if int(getattr(t, "seq", -1)) < 0)
     n_matched = sum(1 for d in dets if d is not None)
     if ticks and n_matched == 0:
         raise ValueError(
-            f"{ref.name}: {len(ticks)} ticks, 0 matched by seq against "
+            f"{ref.name}: {len(ticks)} ticks, 0 matched by {det_rows.join} against "
             f"{path} — the detection set does not belong to this episode")
     mat = build_matrix([t.t_tick for t in ticks], dets,
                        [t.telem for t in ticks], spec)

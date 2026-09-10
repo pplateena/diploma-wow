@@ -439,3 +439,22 @@ def test_the_speed_rule_keeps_running_while_lmb_is_held(tmp_path, monkeypatch):
     assert [(t.action.source, t.action.mouse_left) for t in ticks] == [
         ("human", True), ("speed_rule", True), ("speed_rule", True), ("human", True)]
     assert all(t.action.state == "TAKEOVER" for t in ticks)
+
+
+def test_git_sha_marks_a_dirty_tree(monkeypatch):
+    # A bare sha from a dirty tree names a commit that does not contain the
+    # code that ran - g6_baseline recorded one (2026-09-10).
+    import subprocess
+    from mountnav.recorder import session
+
+    def fake_output(cmd, **kw):
+        return b"abc123\n"
+
+    class _R:
+        def __init__(self, out): self.stdout = out
+
+    monkeypatch.setattr(session.subprocess, "check_output", fake_output)
+    monkeypatch.setattr(session.subprocess, "run", lambda *a, **k: _R(" M src/x.py\n"))
+    assert session.git_sha() == "abc123+dirty"
+    monkeypatch.setattr(session.subprocess, "run", lambda *a, **k: _R(""))
+    assert session.git_sha() == "abc123"

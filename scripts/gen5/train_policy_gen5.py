@@ -116,6 +116,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from mountnav.recorder.plan import generation_of  # noqa: E402
 from mountnav.policy import features_v2
 from mountnav.policy.dataset import DEFAULT_INPUT_HW, HybridChunkDataset
 from mountnav.policy.eval import (
@@ -138,10 +139,31 @@ from mountnav.policy.training_gen5 import (
 # directly and needs [0, 1]).
 from mountnav.policy.training_v2 import GATES, gate_columns
 from mountnav.recorder.session import git_sha
-from mountnav.stages import default_stage
+from mountnav.stages import active_stage, default_stage, get_stage
 
 SPECS = {name: getattr(features_v2, name)
-         for name in ("MINIMAL", "WITH_PASSAGE", "LIKE_V1")}
+         for name in ("MINIMAL", "WITH_PASSAGE", "LIKE_V1", "LIVE_BASELINE")}
+
+
+def resolve_holdout(holdout, fraction, stage_of=None) -> list[str]:
+    """The episodes to hold out, with the active stage as the default.
+
+    `holdout is None` means the flag was not given at all; an explicit empty
+    `--holdout` is respected as "hold nothing out by episode". The stage is
+    consulted only when neither `--holdout` nor `--holdout-fraction` is given,
+    so a fraction-only run is never silently widened.
+
+    `stage_of` is injectable so tests never read the real data/stages.json.
+    """
+    if holdout is not None:
+        return list(holdout)
+    if fraction is not None:
+        return []
+    stage = (stage_of or (lambda: get_stage(active_stage())))()
+    names = list(stage.holdout)
+    print(f"holdout from data/stages.json (stage {stage.name!r}): "
+          f"{names or '(none declared)'}")
+    return names
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -160,12 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="extra episodes by name. SECTION-CHECKED like every "
                          "other door — this is the door that let 83 unfiltered "
                          "episodes into the g3/g4 training set")
-    ap.add_argument("--holdout", nargs="*", default=[],
+    ap.add_argument("--holdout", nargs="*", default=None,
                     help="whole episodes to score on, never trained on. ALSO "
                          "section-checked — this is the door that put run5 in "
                          "the holdout every offline number was scored against. "
-                         "Required unless --holdout-fraction is given; the two "
-                         "coexist")
+                         "Omitted (and no --holdout-fraction): the active stage's "
+                         "declared holdout in data/stages.json. Pass it with no "
+                         "names to hold nothing out by episode")
     ap.add_argument("--holdout-fraction", type=float, default=None,
                     metavar="F",
                     help="carve a CONTIGUOUS F-share of each eligible "
@@ -237,11 +260,13 @@ def build_parser() -> argparse.ArgumentParser:
                          "truncated set is an error")
     ap.add_argument("--det-root", type=Path, default=DETECTIONS_ROOT,
                     help="gen5 detection root (data/detections_gen5)")
-    ap.add_argument("--spec", default="WITH_PASSAGE", choices=sorted(SPECS))
+    ap.add_argument("--spec", default="LIVE_BASELINE", choices=sorted(SPECS),
+                    help="named column list (features_v2). Default LIVE_BASELINE: the exact 18 columns g3_pass_split / g5_bigdata / g5_gen3clean were trained on. Was WITH_PASSAGE (14) until 2026-09-10, older than every baseline")
     ap.add_argument("--columns", nargs="+", default=None)
     ap.add_argument("--add-columns", nargs="*", default=[])
     ap.add_argument("--history", type=int, default=1)
-    ap.add_argument("--gate", default="any", choices=sorted(GATES))
+    ap.add_argument("--gate", default="sliding", choices=sorted(GATES),
+                    help="how pixels are gated. Default sliding, as every surviving policy; needs the recency columns LIVE_BASELINE carries. Was \"any\" until 2026-09-10")
     ap.add_argument("--gate-alpha", type=float, default=0.1)
     ap.add_argument("--tau", type=float, default=0.30)
     # ---- model / optimisation
@@ -297,6 +322,11 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.out is None and not args.dry_run:
         raise SystemExit("--out is required unless --dry-run")
+    # The stage's holdout is the default, so the detector trainers (which have
+    # always read it) and this one cannot disagree about which course is
+    # unseen. Before 2026-09-10 this script ignored data/stages.json entirely
+    # and the holdout had to be retyped on every command line.
+    args.holdout = resolve_holdout(args.holdout, args.holdout_fraction)
     if not args.holdout and args.holdout_fraction is None:
         raise SystemExit("nothing is held out: pass --holdout (whole "
                          "episodes), --holdout-fraction (a contiguous segment "
@@ -545,7 +575,14 @@ def main(argv: list[str] | None = None) -> None:
 
     trained_chunks = train_chunks      # already post-mix, if a mix was applied
     meta = {
-        "model": "hybrid", "perception": "v2", "generation": "gen5",
+        # `generation` is provenance only - the live loader routes on
+        # `perception` / `feature_spec` (`live_v2.perception_generation`),
+        # never on this. It was a literal "gen5", so an atlas policy trained on
+        # g6 episodes would have said gen5 in its own checkpoint. It now names
+        # the generation(s) of the episodes the chunks actually came from.
+        "model": "hybrid", "perception": "v2",
+        "generation": "+".join(sorted({generation_of(ec.ref.name)
+                                       for ec in trained_chunks})) or "none",
         "detections": args.detections, "det_dir": str(det_dir),
         # ---- which sensor, and which tree it came out of. `stage` is what
         # the live loop resolves weights and SelectParams with; the rest say

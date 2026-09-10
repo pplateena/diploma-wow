@@ -503,3 +503,31 @@ def test_atlas_plan_names_agree_with_their_rows_and_manifests():
                 problems.append(f"{hint}: manifest course {m['course']!r} != "
                                 f"row {r['course']!r}")
     assert problems == []
+
+
+# --- what the atlas trainer would actually train on (2026-09-10) -----------
+# The three unchosen g5 duplicates were stored rather than deleted, and their
+# plan rows still said `clean-optimal` -- so `select_episodes` admitted all
+# three to TRAIN. One of them, `g5_wild_opt1`, is a `wild_preserve_stalom`
+# flight: the held-out course was being trained on, and the selector reported
+# it (`course_overlap`) without refusing. The plan row is the only thing that
+# makes an episode trainable, so the guard belongs on the plan.
+
+def test_atlas_training_selection_is_exactly_the_g6_set():
+    from mountnav.policy.training_gen5 import select_episodes
+    plan_path = Path("data/course_plan_atlas.json")
+    if not plan_path.exists() or not Path("data/episodes").exists():
+        pytest.skip("no atlas plan or episodes tree")
+    sel = select_episodes(plan_path=plan_path, sections=("clean-optimal",))
+    names = [r.name for r in sel.train]
+    # Only the current generation is atlas training data. Anything else that
+    # reaches TRAIN is a duplicate, a retired run, or a leak.
+    assert [n for n in names if not n.startswith(f"{plan.RUN_GENERATION}_")] == []
+
+
+def test_generation_of_reads_the_leading_token_only():
+    assert plan.generation_of("g6_wildCircuit_default_opt1") == "g6"
+    assert plan.generation_of("g5_river_opt1") == "g5"
+    # names that carry no generation are "unknown", never a guess
+    for name in ("dag_river_rapids", "run21", "clean_a", ""):
+        assert plan.generation_of(name) == "unknown"

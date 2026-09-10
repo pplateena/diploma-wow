@@ -75,6 +75,7 @@ from gen5_common import (  # noqa: E402
 
 from emit import variant_name  # noqa: E402  (scripts/perception/emit.py)
 
+from mountnav.recorder.plan import generation_of  # noqa: E402
 from mountnav.perception_v2.emit import emit  # noqa: E402
 from mountnav.perception_v2.record import (  # noqa: E402
     read_observations, write_detections,
@@ -84,7 +85,36 @@ from mountnav.perception_v2.select import SelectParams, select  # noqa: E402
 CLASSES = ("current", "next")
 
 
-def emit_episode(obs_dir: Path, out: Path, params: SelectParams) -> dict:
+def row_game_times(index: dict, episode_dir: Path | None) -> list[float | None] | None:
+    """`game_time` for every observation row - the join key the frozen format
+    specifies (docs/RECORDER_FREEZE.md section 1), instead of `seq`.
+
+    From `index.json` when observe recorded it (from 2026-09-10). Otherwise
+    derived from the episode's ticks through each row's `frame_idx`, which is
+    sound for a DENSE episode - `EpisodeWriter.write` stores exactly one frame
+    per tick, so frame row N IS tick N by construction. A sparse episode (none
+    exist yet; RECORDER_FREEZE section 3) would need an explicit frames_index,
+    so this refuses rather than guess if the episode is not dense.
+    """
+    if index.get("game_time") is not None:
+        return list(index["game_time"])
+    if episode_dir is None or not (Path(episode_dir) / "ticks.jsonl").exists():
+        return None
+    gts = []
+    for line in (Path(episode_dir) / "ticks.jsonl").read_text().splitlines():
+        if line.strip():
+            gts.append((json.loads(line).get("telem") or {}).get("game_time"))
+    man = json.loads((Path(episode_dir) / "manifest.json").read_text())
+    if len(gts) != man["n_frames"]:
+        raise ValueError(
+            f"{Path(episode_dir).name}: {len(gts)} ticks for {man['n_frames']} "
+            f"frames - not a dense episode, so frame_idx does not identify a "
+            f"tick and game_time cannot be derived without a frames_index")
+    return [gts[int(f)] for f in index["frame_idx"]]
+
+
+def emit_episode(obs_dir: Path, out: Path, params: SelectParams,
+                 episode_dir: Path | None = None) -> dict:
     """One episode's detections. Pure over recorded evidence; no frames read.
 
     Runs in a worker process, so it takes and returns only plain data.
@@ -92,10 +122,11 @@ def emit_episode(obs_dir: Path, out: Path, params: SelectParams) -> dict:
     obs_dir, out = Path(obs_dir), Path(out)
     observations = read_observations(obs_dir)
     dets = [emit(o, select(o, params)) for o in observations]
-    out.mkdir(parents=True, exist_ok=True)
-    write_detections(out, dets)
-
     index = read_index(obs_dir)
+    game_times = row_game_times(index, episode_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    write_detections(out, dets, game_times)
+
     (out / "index.json").write_text(json.dumps(index))
     rate = {c: sum(1 for d in dets if (d.of(c) and d.of(c).present))
             for c in CLASSES}
@@ -111,8 +142,9 @@ def emit_episode(obs_dir: Path, out: Path, params: SelectParams) -> dict:
 
 
 def _worker(job: tuple) -> dict:
-    obs_dir, out, params = job
-    return emit_episode(Path(obs_dir), Path(out), params)
+    obs_dir, out, params, episode_dir = job
+    return emit_episode(Path(obs_dir), Path(out), params,
+                        Path(episode_dir) if episode_dir else None)
 
 
 def lineage(obs_root: Path, episodes: list[str]) -> dict:
@@ -220,7 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if blocked else 0
 
     out_root.mkdir(parents=True, exist_ok=True)
-    jobs = [(str(o), str(out), params) for _r, o, out, _s in todo]
+    jobs = [(str(o), str(out), params, str(Path(args.episodes_root) / r.run_hint))
+            for r, o, out, _s in todo]
     t0 = time.perf_counter()
     n_frames = 0
     totals = {c: [0, 0] for c in CLASSES}
@@ -249,7 +282,9 @@ def main(argv: list[str] | None = None) -> int:
         [r.run_hint for r, _o, _out, _s in todo] + skipped))
     (out_root / "meta.json").write_text(json.dumps({
         "written_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "generation": "gen5",
+        # The generation(s) of the episodes actually emitted, read off their
+        # names. Was a literal "gen5", so every atlas variant claimed gen5.
+        "episode_generations": sorted({generation_of(n) for n in written}),
         "variant": variant,
         "select_params": {k: (list(map(list, v)) if k == "min_mass" else v)
                           for k, v in vars(params).items()},

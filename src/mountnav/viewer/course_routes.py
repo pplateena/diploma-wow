@@ -61,7 +61,7 @@ from datetime import datetime
 from pathlib import Path
 
 from mountnav.recorder.plan import DEFAULT_MODE, MODES
-from mountnav.viewer.courses import NO_SOURCE, UNKNOWN_COURSE, CourseId
+from mountnav.viewer.courses import NO_SOURCE, PLAN, UNKNOWN_COURSE, CourseId
 
 #: Top level, NOT under `data/<kind>/<stage>/` - see the module docstring.
 ROUTES_ROOT = Path("data/courses_routes")
@@ -87,6 +87,20 @@ def course_name(course: str | CourseId) -> str:
                 "this episode's course could not be identified (no course_plan "
                 "entry and no centroid cluster) - a route file is keyed by "
                 "course name, so there is nothing to write it under")
+        # Only the PLAN names a course. A centroid-derived name is a guess, and
+        # when no episode in the cluster is planned it is not even a course
+        # name: `derived_name` falls back to the cluster's alphabetically-first
+        # EPISODE, so a route would land at
+        # `g6_azure_default_opt1/default/g6_azure_reverse_opt1.json` - keyed by
+        # an episode, silently, and never found again under the real course.
+        # A route is a durable, hand-marked, git-tracked artifact; it is not
+        # keyed by a guess. (Accepted until 2026-09-10; see the devlog.)
+        if course.source != PLAN:
+            raise ValueError(
+                f"course {course.name!r} was inferred ({course.source}), not "
+                f"read from the course plan - add this episode to the plan "
+                f"before marking its route, so the file is keyed by the real "
+                f"course name")
         name = course.name
     else:
         name = str(course)

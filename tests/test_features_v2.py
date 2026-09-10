@@ -479,3 +479,27 @@ def test_a_glide_state_transition_is_masked_not_measured():
     b = FeatureBuilder(FeatureSpec(columns=("@glide_decel",)))
     b.step(0.0, None, _Sp(80.0, gliding=True))
     assert b.step(0.02, None, _Sp(0.0, gliding=False))[0] == 0.0
+
+
+# --- the viewer's reader, hardened to match the trainer's (2026-09-10) -------
+
+def test_read_detection_rows_drops_sentinel_rows(tmp_path):
+    from mountnav.policy.features_v2 import read_detection_rows
+    p = tmp_path / "detections.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in [
+        {"seq": 5, "tag": "five"}, {"seq": -1, "tag": "junk_a"},
+        {"seq": -1, "tag": "junk_b"}]))
+    rows = read_detection_rows(p)
+    assert set(rows) == {5}
+    # a sentinel tick must read nothing, not the last junk row
+    from types import SimpleNamespace
+    assert align_to_ticks([SimpleNamespace(seq=-1)], rows) == [None]
+
+
+def test_read_detection_rows_refuses_a_repeated_seq(tmp_path):
+    from mountnav.policy.features_v2 import read_detection_rows
+    p = tmp_path / "detections.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in [
+        {"seq": 7, "tag": "first"}, {"seq": 7, "tag": "after a wrap"}]))
+    with pytest.raises(ValueError, match="repeats"):
+        read_detection_rows(p)

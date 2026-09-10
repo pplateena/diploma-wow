@@ -22,17 +22,26 @@ course set to see the collision. Modes are the in-game names: `default`,
 `advanced`, `reverse`, `challenge`, `reverse_challenge`. Registry is
 `data/course_plan_atlas.json`.
 
-**Baselines**: atlas has no trained detector or policy yet. The hybrid stage's
-survivors — `g3_pass_split`, `g5_bigdata`, `g5_gen3clean` — are the only thing a
-first atlas result can be measured against, and they load **by explicit path**;
-there is no cross-stage fallback.
+**Holdout** (owner, 2026-09-10): the course `wild_preserve_stalom`, both modes
+— its two episodes in `data/stages.json`, which the detector and policy
+trainers both default to; it shares terrain with the training course
+`wild_preserve_circuit`, so it is not an unseen-terrain test.
+
+**Policies**: `g6_baseline` (`data/models/atlas/policies/`) is the first atlas
+policy — hybrid-stage detectors, the survivors' exact architecture and
+hyperparameters, atlas data. It is **not yet comparable** to the hybrid
+survivors — `g3_pass_split`, `g5_bigdata`, `g5_gen3clean` — on this holdout:
+the two g5 policies trained on `wild_preserve_stalom`, and `g3_pass_split`'s
+exposure cannot be verified. Those three load **by explicit path**; there is no
+cross-stage fallback. Atlas has no detector of its own.
 
 **Frozen**: `docs/RECORDER_FREEZE.md` is binding. The join anchor is
-`game_time`; never `seq`, never row position.
+`game_time`; never `seq`, never row position. Its §2 `frames_index` and §3
+sparse storage are **not built** — every episode is dense. **Raw frames are
+retained** (owner, 2026-09-10, overruling §5); compression waits on a test of
+labelling at 960 px.
 
-**Deliberately open**: the holdout (the intended unit is held-out *courses*,
-which `stages.json` cannot express); frame encoding, revisited past 30–50
-sections.
+**Deliberately open**: frame encoding, revisited past 30–50 sections.
 
 Everything before g6 — v1, gen2, ev4, mvp, `archive_*`, `retired_*` — is
 history. Its numbers are in `docs/devlog.md`.

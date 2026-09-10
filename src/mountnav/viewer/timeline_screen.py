@@ -1518,7 +1518,11 @@ class TimelineScreen:
         return resolve_courses([name], plan, groups)[name]
 
     def _load_route_marks(self) -> list[dict]:
-        if self._course_id.source == NO_SOURCE:
+        # Only a PLAN-sourced course can key a route file (course_routes,
+        # 2026-09-10). An inferred one would raise inside `marks`, and this
+        # runs on OPEN - so an unplanned episode must read as "no marks", not
+        # crash the viewer.
+        if self._course_id.source != PLAN:
             return []
         return course_routes.marks(self._course_id, self._mode,
                                    str(self.episode_dir), root=self.routes_root)
@@ -1605,6 +1609,12 @@ class TimelineScreen:
                 text="this episode's course could not be identified - a route file is "
                      "keyed by course name, so nothing can be marked here. Register it "
                      "with 'Edit plan' first.", fg=_FAIL)
+        elif self._course_id.source != PLAN:
+            self._route_header.configure(
+                text=f"course {self._course_id.display} is inferred from its trajectory, "
+                     f"not read from the plan - a route is keyed by the real course "
+                     f"name, so nothing can be marked here. Register it with 'Edit "
+                     f"plan' first.", fg=_FAIL)
         else:
             self._route_header.configure(
                 text=f"course {self._course_id.display} ({self._mode})  |  "

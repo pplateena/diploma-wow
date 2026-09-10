@@ -237,8 +237,14 @@ def fingerprint(ep_dir: Path) -> Fingerprint | None:
 # --------------------------------------------------------------------------
 # the seq index
 # --------------------------------------------------------------------------
-def write_index(out_dir: Path, frame_idx: list[int], seqs: list[int]) -> Path:
-    """Row order -> (`frame_idx`, `seq`) for one episode.
+def write_index(out_dir: Path, frame_idx: list[int], seqs: list[int],
+                game_times: list[float | None] | None = None) -> Path:
+    """Row order -> (`frame_idx`, `seq`, `game_time`) for one episode.
+
+    `game_time` is the join key (docs/RECORDER_FREEZE.md section 1); `seq` stays
+    as the diagnostic it is. Optional so an index written before 2026-09-10,
+    which lacks it, is still read - `emit_gen5` derives it from the episode's
+    ticks in that case.
 
     Written as a sidecar rather than as extra keys on `observations.jsonl` so
     that `read_observations` keeps reading these directories unchanged.
@@ -251,6 +257,7 @@ def write_index(out_dir: Path, frame_idx: list[int], seqs: list[int]) -> Path:
         "seq": list(map(int, seqs)),
         "sentinel_frames": sentinel,
         "n_sentinel": len(sentinel),
+        **({"game_time": list(game_times)} if game_times is not None else {}),
     }))
     return p
 

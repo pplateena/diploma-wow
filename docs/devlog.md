@@ -13337,3 +13337,296 @@ corrected twice since; only the current 13 can be measured.
   unverified human label on one member of each pair.
 - **Nothing has been trained on any of it.** 124,313 ticks is a dataset size,
   not a result.
+
+## 2026-09-10 [17:06] — The atlas trainer would have trained on the held-out course, with a non-baseline architecture, and called it gen5; all fixed, the join moved to `game_time` with 124,313 of 124,313 ticks unchanged, and the first atlas policy `g6_baseline` scores holdout RMSE 0.726 against repeat-previous's 0.688
+
+Follows the 2026-09-10 [00:13] entry, which closed the recording set with
+"nothing has been trained on any of it". This round took the path from those
+38 episodes to a checkpoint, and found five faults on the way, each of which
+would have trained without an error. Every number below was re-derived between
+16:59 and 17:06 from the code, the caches and the checkpoints, or read off the
+run logs where only a log holds it; where the brief and the measurement
+disagree, the measured figure is used and the disagreement is said.
+
+Working tree: **23 files modified, 652 insertions / 114 deletions**
+(`git diff --stat`), nothing committed; `HEAD` is still `c5814ac`. That matters
+for provenance: `g6_baseline.pt` records `git_sha: c5814acc…`, but it was
+trained from the uncommitted tree, and the two changes that shaped it (the
+`LIVE_BASELINE` default and the `game_time` join) exist in no commit yet.
+
+### Owner decisions taken this round
+
+- **Holdout = the course `wild_preserve_stalom`, both modes** —
+  `g6_wildStalom_default_opt1` and `g6_wildStalom_reverse_opt1`, in
+  `data/stages.json` `atlas.holdout` (confirmed there). Chosen knowing that
+  `wild_preserve_circuit`, a training course, flies the same terrain.
+- **Raw frames are retained, not deleted.** Overrules `RECORDER_FREEZE.md` §5's
+  staging-tier rule; the freeze and `.claude/rules/recorder.md` now say so.
+  Compression is considered only after labelling at 960 px has been tested.
+- **Speed does not decide between duplicate flights.** The kept
+  `wild_preserve_stalom` default stays, although the archived one is 1.9 s
+  faster by `race_time` (measured in the previous entry).
+
+**Correction 1 — the terrain-overlap distances.** Episode centroids
+(`viewer.courses.episode_centroid`, default stride 10) put Circuit **123.6 yd**
+from Stalom in `default` and **151.9 yd** in `reverse`, and the two course means
+**137.8 yd** apart. The brief's 124 yd is the default-mode pair only. Its second
+half — "every other course 3,176–4,724 yd away" — **does not reproduce under any
+definition tried**: the next-nearest course to Stalom is
+`sundapple_copse_circuit` at 921–929 yd (per-mode) / 925 yd (course mean), and
+the farthest is `archive_ambit` at 5,943–5,991 yd. That range is quoted
+verbatim in the `stages.json` description. Two confounds on every such figure:
+the telemetry carries `x`/`y` and **no map identifier**, so a distance between
+courses on different game maps is not a physical distance; and Stalom–Circuit is
+not the only close pair — `flashfrost_flyover` and `ruby_lifeshrine_loop`, both
+training courses, sit 224.6 yd apart.
+
+### Five faults, each of which would have trained silently
+
+**1. The held-out course was in the training set.** Reproduced by calling
+`select_episodes(sections=("clean-optimal",), holdout=<the two Stalom episodes>)`
+against `HEAD:data/course_plan_atlas.json` and against the working copy:
+
+| plan | train | holdout | non-g6 in TRAIN | `course_overlap` |
+|---|---:|---:|---|---|
+| `HEAD` (48 rows) | **39** | 2 | `g5_river_opt1`, `g5_vak_opt1`, `g5_wild_opt1` | `('wild_preserve_stalom',)` |
+| fixed (45 rows) | **36** | 2 | none | `()` |
+
+The three archived g5 duplicates kept `clean-optimal` plan rows; the plan row is
+the only thing that makes an episode trainable, so all three walked in.
+`g5_wild_opt1` is a Stalom flight. The selector *reported* the overlap and
+returned the selection anyway — a report is not a refusal. Fix: the three rows
+dropped (clean-optimal rows 41 → 38). The guard is
+`tests/test_recorder_plan.py:516`
+`test_atlas_training_selection_is_exactly_the_g6_set`, which reads the real plan
+and skips when there is none; its failing half was not run against the `HEAD`
+file, but the table above is the same computation and yields three non-g6 names.
+
+**2. Every atlas artifact claimed to be gen5.** Confirmed in the diff:
+`observe_gen5`, `emit_gen5` and `train_policy_gen5` each wrote a literal
+`"gen5"`. Now `plan.generation_of(name)`, which returns the leading `g\d+`
+token or `"unknown"`. On disk: the detection variant's `meta.json` says
+`episode_generations: ["g6"]`, every observation meta carries
+`episode_generation` plus a separate `detector_stage: "hybrid"`, and the
+checkpoint says `generation: "g6"`. Nothing routes on the field — confirmed:
+`live_v2.perception_generation` decides on `perception` / `feature_spec`, and no
+other reader of a checkpoint's `generation` exists in `src/` or `scripts/`.
+
+**3. The trainer's defaults were not the baseline architecture.** At `HEAD`,
+`--spec WITH_PASSAGE` (14 columns) and `--gate any`. All three surviving
+policies carry 18 columns and `gate: sliding` in their meta. Added
+`features_v2.LIVE_BASELINE = WITH_PASSAGE + ("@cur.recency:0.30",
+"@nxt.recency:0.30", "@glide_decel", "@boost")`, now the default, with
+`--gate sliding`. Verified by loading all four checkpoints: `feature_spec.columns
+== list(LIVE_BASELINE)` is **True for `g3_pass_split`, `g5_bigdata`,
+`g5_gen3clean` and `g6_baseline`**, and `gate_cols` is `[14, 15]` in all four —
+the two recency columns, which is why their position in the tuple matters.
+
+**Correction 2 — "of 17 hyperparameters compared, only these two differed".**
+The comparison log compared 17 and flagged **three**; the third, `history`
+(default 1, baseline `None`), is an artefact of where it is stored — the
+baselines keep it inside `feature_spec`, where it is 1 in all four checkpoints.
+So two real differences, as briefed, but not what the tool printed. Independently,
+loading the four checkpoints: every architecture key (`kind`, `horizon`,
+`hidden`, `input_hw`, `input_dim`, `vec_embed`, `img_embed`, `gate_col`,
+`gate_cols`, `gate_alpha`, `freeze_backbone`, `vec_drop`, `vec_scale`) and every
+optimisation key (`epochs` 8, `lr` 3e-4, `weight_decay` 1e-4, `batch_size` 64,
+`loss` smooth_l1, `seed` 0, `stride` 2, `target_shift` 1, `gate_tau` 0.3,
+`detections` variant) is identical. The meta differences are `purge_ticks` (null
+for `g6_baseline`, 9 for the g5 pair — they used a segment holdout, where purging
+applies; an episode holdout has nothing to purge) and a set of keys
+`g3_pass_split` predates.
+
+**4. The policy trainer ignored `stages.json`'s holdout** while the detector
+trainers read it. `resolve_holdout` now falls back to the active stage's holdout
+when neither `--holdout` nor `--holdout-fraction` is given; an explicit empty
+`--holdout` still means "none by episode". Seen working in the run log (`holdout
+from data/stages.json (stage 'atlas'): [...]`). A missing name refuses with
+`--{door}: no episode at {p}` (`training_gen5.py:200`). **The `stages.json`
+description written this same round still says "the POLICY trainer does not,
+and must be given --holdout explicitly"** — stale on arrival; not edited here.
+
+**5. The route-store centroid miskey** — the path the last two entries reported
+and left open. `course_routes.course_name` now raises for any `CourseId` whose
+source is not `PLAN`. This **reverses a documented choice**: at `HEAD` the test
+`test_a_derived_course_name_is_writable` carried the docstring "A
+centroid-derived name is a guess, but it is a NAME"; it is replaced by
+`test_a_centroid_derived_course_name_is_refused` and a test of the exact
+episode-named shape. `TimelineScreen._load_route_marks` had to widen in the same
+change (`!= PLAN` rather than `== NO_SOURCE`) because it runs on open and the new
+refusal would otherwise crash the viewer on any unplanned episode; there is a
+test for that too.
+
+### The join moved from `seq` to `game_time`
+
+Detection rows now carry `game_time`; the trainer keys it in integer
+milliseconds (`game_time_key`), raises on a duplicate, and falls back to `seq`
+only for a set with no `game_time`. Re-derived over all 38 episodes by aligning
+each tick both ways against the current detection set:
+
+- `game_time` present on every row in **38 of 38** detection files.
+- **124,313 of 124,313 ticks receive the identical row object under both joins;
+  0 ticks unmatched.** The five `seq`-wrapping episodes join identically because
+  none is long enough for the counter to repeat a value — wrap there made `seq`
+  non-monotonic, not ambiguous.
+- Independent confirmation from the logs: the one-epoch smoke run (16:49, before
+  the re-emit at 16:53, so on the older `seq`-keyed detections) and the full run
+  (16:57) both print **epoch-1 `train_loss=0.1436`** at seed 0. Both emits
+  report the same detection rates to the frame.
+
+The migration covers the gen5 training path only. `training_v2.py` (the older
+trainer) and `viewer/suggestions.py` still join through
+`features_v2.read_detection_rows` / `align_to_ticks`, keyed on `seq`.
+
+### Found, measured, not fixed
+
+**The freeze's §2 (`frames_index`) and §3 (sparse takeover storage) were never
+implemented.** `frames_index` appears in `src/`/`scripts/`/`tests/` only in
+`emit_gen5.py`'s docstring and refusal message and in one test; no writer
+exists, and none of the 48 episode directories has one. Harmless so far: **38 of
+38 atlas episodes are dense** (`n_frames == len(ticks)`, re-checked), and
+`EpisodeWriter.write` writes one frame per tick. `emit_gen5.row_game_times`
+refuses a non-dense episode rather than guess. The freeze now carries a dated
+implementation-status table.
+
+**`@facing_rate` holds the last turn rate across an unchanged heading.** Its
+design assumed ~20 Hz telemetry. Re-measured on the same **124,161 in-race
+ticks** (of 124,313; 152 are out of race), with the column's own code:
+
+- **40.5%** of the 39,780 intervals between successive in-race heading changes
+  are one tick long (26.7% two ticks). A 20 Hz cap at 40+ Hz capture would make that ~0%.
+  Reproduces the brief's 40%.
+- Equal-heading runs of ≥ 10 ticks: **35.3%** of in-race ticks (43,889) counting
+  every tick of the run, or **31.8%** (39,497) counting only ticks that repeat
+  the previous heading. The brief's figure is the first definition.
+- **Correction 3 — the held-turn figure is 23.5%, not 39.6%.** Ticks where the
+  heading equals the previous tick's *and* `|@facing_rate| > 10 deg/s`:
+  **29,209 of 124,161 in-race ticks = 23.5%** (34.6% of the 84,305 in-race ticks
+  whose heading is unchanged). Using `game_time` instead of `t_tick` as the
+  clock gives 23.3%. No definition tried reproduces 39.6%: thresholds of
+  1–10 deg/s over in-race ticks give 55.6%–23.5%, and over unchanged ticks
+  81.9%–34.6%. The phenomenon is real and large; the number is not the one
+  briefed. **39.6% is already written into `features_v2.FacingRate`'s docstring
+  and `PROJECT.md`'s Phase 14 section.** Neither was edited here.
+- Kept as-is deliberately: every surviving checkpoint was trained on and flies
+  with this behaviour, so changing it in place would silently change their live
+  inputs. Four docstrings were rewritten to say so.
+- `@glide_decel` shares the premise, not the problem: **84.0%** of the 85,318
+  intervals between in-race speed changes are one tick, and the smallest non-zero step is
+  **0.05**, the field's resolution (`fields.py`: `glide_speed` scale 0.05).
+
+Separately, the rewritten `FacingRate` docstring says heading "resolves to 0.001
+deg". The field table says `facing` is 16-bit with scale 0.0054931640625 —
+**360/65536 ≈ 0.0055 deg**. 0.001 is `game_time`'s scale.
+
+**`@facing_rate` spikes.** Minimum over all 38: **−2,793.3 deg/s**
+(`g6_emerald_reverse_opt1`, 2 ticks from the end). Over the 36 training episodes
+(**119,178 ticks**), **10** exceed 500 deg/s. **9** are in the last 0–2 ticks of
+an episode with `in_race = False`, and `require_in_race` keeps them out of every
+chunk. **The 10th is not**: `g6_azureSprint_default_opt1` tick 1026, in race,
+1,936 ticks from the end, −545 deg/s. The brief does not mention it; one tick in
+119,178, reported for completeness.
+
+**Correction 4 — "only 144 out-of-race ticks exist"** holds for the 36 training
+episodes; across all 38 it is 152. The 144 still reach normalisation, because
+`fit_normalization` fits on whole episode matrices: `@facing_rate`'s std is
+**1.044x** what it is over in-race ticks alone, every other normalised column
+0.999–1.004x. (`is_gliding` and `is_falling` move 1.026x / 1.016x, but they are
+binary and carry `norm_std` 1.0 — not normalised.)
+
+### Caches built
+
+| cache | measured |
+|---|---|
+| observations, hybrid detectors, all 38 | 124,313 frames = every tick once, 0 sentinel `seq`, 1,647.5 s = **27.5 min**, **13.25 ms/frame** (run log); `data/observations_atlas/` **850,334,020 B** |
+| frame cache 144x256, all 38 | 767,597,967,360 B of raw `frames.bin` read → **13,748,035,634 B**, 55.8x (log prints 56x). An additional copy; raw untouched |
+| detections, variant `density_lb050_p098_pk050_cur020_nex040` | the baselines' exact variant (all four checkpoints' meta); `current` on **90,024 / 124,313 = 72.4%**, `next` on **25,679 = 20.7%** |
+
+**Correction 5 — the observation store is 850.3 MB (810.9 MiB), not 812 MB.**
+`du -sb` and the per-episode sum from the run log (850.4 MB) agree with each
+other and with neither unit reading of the brief's figure.
+
+### The first atlas policy: `data/models/atlas/policies/g6_baseline.pt`
+
+Read from the checkpoint meta, loss curve from the run log (the checkpoint does
+not store per-epoch loss; the only record is the log):
+
+- **Train: 36 episodes over 18 courses, 58,534 chunks** (119,178 ticks).
+  **Holdout: 2 episodes, 2,529 chunks** (901 + 1,628; 1,819 + 3,316 ticks).
+  `course_overlap_train_holdout: []`. Every door `discover`, the two holdout
+  episodes `discover+holdout`.
+- 8 epochs, 186 s wall. `train_loss` 0.1436 → 0.1304 → 0.1258 → 0.1228 → 0.1203
+  → 0.1185 → 0.1166 → **0.1150**.
+- Architecture and optimisation identical to the three hybrid survivors (see
+  fault 3); detectors are the hybrid stage's (`stage: "hybrid"`), atlas has none.
+
+Holdout, degrees:
+
+| predictor | rmse | yaw | pitch | cmp_yaw | cmp_pitch | amp_yaw | amp_pit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **policy** | **0.726** | 0.809 | 0.632 | 5.312 | 4.198 | 0.62 | 0.38 |
+| repeat_prev | 0.688 | 0.801 | 0.552 | 5.203 | 3.395 | 0.99 | 0.88 |
+| zero | 0.903 | 1.100 | 0.649 | 7.964 | 4.358 | 0.00 | 0.00 |
+| train_mean | 0.903 | 1.100 | 0.649 | 7.964 | 4.358 | 0.00 | 0.00 |
+
+As measurements: the policy's error is below `zero` / `train_mean` on every
+error column, and **above `repeat_prev` on every error column** — rmse by 0.038,
+pitch by 0.080, yaw by 0.008, both compound columns too. Its output std is 0.62
+(yaw) / 0.38 (pitch) of the human target's (`amp_*` in `policy/eval.py:39`). The
+one-epoch smoke run scored 0.749 on the same holdout. No conclusion is drawn
+here; two facts qualify every number in the table:
+
+- **It cannot be ranked against the hybrid baselines on this holdout.** Read from
+  their meta: `g5_bigdata` lists **29** `wild_preserve_stalom` training
+  episodes, `g5_gen3clean` **26**. `g5_bigdata`'s include `g5_wild_opt2` — the
+  flight now named `g6_wildStalom_default_opt1` — whose non-held-out segments it
+  trained on, so it has seen most of one atlas holdout episode itself, not just
+  the course. `g3_pass_split`'s `train_episodes` is 93 bare names with no course
+  field; 15 of them contain `wild`, and **none of those 15 exists on disk**, so
+  its exposure cannot be verified.
+- **Offline RMSE's relation to live flight quality is itself open** in this
+  project. This checkpoint has not been flown.
+
+Sample size: one course, two episodes, 2,529 chunks, one seed, one training run.
+
+### Also this round
+
+- `scripts/dev/audit_truth_sources.py`, run now: **0 findings across 27 live
+  documents; 3 numbered phase markers, all naming Phase 14.** The 13 findings of
+  the [00:13] entry went as follows: 3 stale markers resolved by editing
+  `PROJECT.md` (it gained a Phase 14 section); `addon/fields.lua` fixed by
+  correcting the path; 8 (`review.txt` ×5, `scripts/view.py`, two old label
+  paths) **suppressed by a 4-entry allowlist**, each with a reason; the
+  `docs/README.md` L4 match suppressed by the new rule that an unnumbered marker
+  carries no claim. The check now fires only on **disagreement**, and its
+  docstring states the limit: **it cannot see markers that are consistently
+  stale** — all three said Phase 13 on 2026-09-09 and would have passed.
+- Suite: **1168 passed, 2 skipped in 22.97 s**, exit 0, run here. Matches the
+  brief; +26 on the 1142 of 2026-09-09.
+
+### Open, flagged, not acted on
+
+- The `stages.json` atlas description quotes "3,176–4,724 yd", which does not
+  reproduce, and says the policy trainer ignores the holdout, which is no longer
+  true.
+- `features_v2.FacingRate`'s docstring and `PROJECT.md` Phase 14 carry 39.6%;
+  measured 23.5%. The docstring's "0.001 deg" heading resolution is 0.0055.
+- `g6_baseline` was trained from uncommitted code; its `git_sha` names a commit
+  that does not contain the defaults it used.
+- The `seq` join survives in `training_v2.py` and `viewer/suggestions.py`.
+- Freeze §2/§3 unbuilt — belongs before any sparse or DAgger recording.
+- One in-race `@facing_rate` spike (−545 deg/s) reaches training.
+- No ring map yet; `data/courses_routes/` still holds only its README.
+
+### What this round did not establish
+
+- **Whether `g6_baseline` flies.** Offline numbers only.
+- **Whether it is better or worse than anything that has flown.** No baseline has
+  a clean score on this holdout, and building one is not something this entry
+  decides.
+- **Anything about generalisation to unseen terrain.** The held-out course
+  shares terrain with a training course, and distances between courses carry no
+  map identity.
+- **Variance.** One seed, one run; the 0.023 gap between the smoke run's and the
+  full run's policy RMSE is the only spread measured, and it is across epochs,
+  not seeds.

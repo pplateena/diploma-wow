@@ -85,18 +85,6 @@
   },
   {
     "course": "river_rapids",
-    "mount": "onyx_netherwing_drake",
-    "run_hint": "g5_river_opt1",
-    "section": "clean-optimal",
-    "mode": "default",
-    "kind": "human",
-    "compacted": false,
-    "policy": "",
-    "n_frames": 0,
-    "note": "gen5 fresh dataset, speed rule active"
-  },
-  {
-    "course": "river_rapids",
     "mount": "sky_golem",
     "run_hint": "g6_river_default_opt1",
     "section": "clean-optimal",
@@ -109,32 +97,8 @@
   },
   {
     "course": "vakthros_ascent",
-    "mount": "firework_rocket",
-    "run_hint": "g5_vak_opt1",
-    "section": "clean-optimal",
-    "mode": "default",
-    "kind": "human",
-    "compacted": false,
-    "policy": "",
-    "n_frames": 0,
-    "note": "gen5 fresh dataset, speed rule active"
-  },
-  {
-    "course": "vakthros_ascent",
     "mount": "crimson_shreddertank",
     "run_hint": "g6_vakthros_default_opt1",
-    "section": "clean-optimal",
-    "mode": "default",
-    "kind": "human",
-    "compacted": false,
-    "policy": "",
-    "n_frames": 0,
-    "note": "gen5 fresh dataset, speed rule active"
-  },
-  {
-    "course": "wild_preserve_stalom",
-    "mount": "quilan",
-    "run_hint": "g5_wild_opt1",
     "section": "clean-optimal",
     "mode": "default",
     "kind": "human",

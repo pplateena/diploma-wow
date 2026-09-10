@@ -523,7 +523,12 @@ def test_end_to_end_training_records_its_own_composition(cli, world, tmp_path,
               "--out", str(out)])
     import torch
     meta = torch.load(out, map_location="cpu", weights_only=False)["meta"]
-    assert meta["generation"] == "gen5"
+    # `generation` names the generation of the episodes the chunks came from
+    # (2026-09-10). These synthetic episodes carry no `gN_` token, so it is
+    # honestly "unknown" - it used to be a literal "gen5" regardless of input,
+    # which is what this line asserted, and why an atlas checkpoint would have
+    # claimed gen5.
+    assert meta["generation"] == "unknown"
     assert meta["require_source"] == "human"
     assert meta["contamination_override"] == []
     assert set(meta["train_composition"]) == {"clean-optimal", "clean-bad",
@@ -928,8 +933,31 @@ def test_cli_segment_holdout_coexists_with_episode_holdout(cli, world, capsys):
     assert "segment" in holdout_block and "episode" in holdout_block
 
 
-def test_cli_requires_some_holdout(cli, world):
+def test_cli_requires_some_holdout(cli, world, monkeypatch):
+    # Since 2026-09-10 an omitted --holdout falls back to the active stage's
+    # declared holdout, so "nothing is held out" now means: no flag AND a stage
+    # that declares none. The stage is stubbed - a test must never read the
+    # real data/stages.json, whose holdout names are not in this fixture.
+    class _Empty:
+        name = "empty"
+        holdout = ()
+    monkeypatch.setattr(cli, "active_stage", lambda: "empty")
+    monkeypatch.setattr(cli, "get_stage", lambda _name: _Empty)
     with pytest.raises(SystemExit, match="nothing is held out"):
+        cli.main(_argv(world, "--sections", "clean-optimal"))
+
+
+def test_a_stage_holdout_naming_a_missing_episode_refuses(cli, world, monkeypatch):
+    # The failure mode a stage default could introduce: a holdout list that is
+    # non-empty (so the guard above is satisfied) but names episodes that do
+    # not exist. The selector must refuse rather than train with nothing held
+    # out.
+    class _Stale:
+        name = "stale"
+        holdout = ("episode_that_does_not_exist",)
+    monkeypatch.setattr(cli, "active_stage", lambda: "stale")
+    monkeypatch.setattr(cli, "get_stage", lambda _name: _Stale)
+    with pytest.raises(SystemExit, match="no episode at"):
         cli.main(_argv(world, "--sections", "clean-optimal"))
 
 
@@ -971,3 +999,101 @@ def test_end_to_end_segment_split_is_recorded_in_the_checkpoint(
     assert spans["clean_a"]["span"] is not None
     assert spans["clean_a"]["n_purged"] > 0
     assert all(e["split"] == "segment" for e in meta["holdout_episodes"])
+
+
+# --- the trainer's defaults ARE the baseline architecture (2026-09-10) ------
+# The three surviving policies were trained from an explicit 18-string
+# `--columns` list with `--gate sliding`, so the defaults stayed the 14-column
+# WITH_PASSAGE + `any` gate - older than every model worth comparing against.
+# A run with the defaults changed the features and the gate at once.
+
+_LIVE_BASELINE_COLUMNS = (
+    "cur.uv.0", "cur.uv.1", "cur.present", "nxt.uv.0", "nxt.uv.1",
+    "nxt.present", "telem.glide_speed", "telem.is_gliding", "telem.is_falling",
+    "@facing_rate", "@facing_delta:0.50", "@cur.log_age", "@cur.last_size",
+    "@cur.seen", "@cur.recency:0.30", "@nxt.recency:0.30", "@glide_decel",
+    "@boost",
+)
+
+
+def test_default_spec_and_gate_are_the_live_baseline(cli):
+    args = cli.build_parser().parse_args(["--detections", "x", "--dry-run"])
+    assert args.spec == "LIVE_BASELINE"
+    assert args.gate == "sliding"
+    # Literal, not read from a checkpoint: the checkpoint may be retired, and
+    # the column ORDER is load-bearing (the sliding gate indexes 14-15).
+    assert tuple(cli.SPECS["LIVE_BASELINE"]) == _LIVE_BASELINE_COLUMNS
+    assert cli.SPECS["LIVE_BASELINE"].index("@cur.recency:0.30") == 14
+
+
+class _Stage:
+    name = "fixture"
+    holdout = ("held_a", "held_b")
+
+
+def test_holdout_defaults_to_the_active_stage(cli):
+    assert cli.resolve_holdout(None, None, stage_of=_Stage) == ["held_a", "held_b"]
+
+
+def test_explicit_holdout_beats_the_stage(cli):
+    assert cli.resolve_holdout(["mine"], None, stage_of=_Stage) == ["mine"]
+    # an explicit empty --holdout means "none by episode", not "use the stage"
+    assert cli.resolve_holdout([], None, stage_of=_Stage) == []
+
+
+def test_a_fraction_only_run_is_never_widened_by_the_stage(cli):
+    assert cli.resolve_holdout(None, 0.2, stage_of=_Stage) == []
+
+
+# --- the join is on game_time, the frozen key (2026-09-10) ------------------
+# docs/RECORDER_FREEZE.md section 1: `game_time` binds, never `seq`, which is
+# 16-bit and wrapped mid-recording in 5 of 38 atlas episodes. A duplicated seq
+# made the seq-keyed join refuse the whole file - correct, but it meant a long
+# enough session could never be trained on.
+
+def _gt_tick(seq, game_time):
+    from types import SimpleNamespace
+    telem = None if game_time is None else SimpleNamespace(game_time=game_time)
+    return SimpleNamespace(seq=seq, telem=telem)
+
+
+def _write_rows(path, rows):
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+
+
+def test_rows_carrying_game_time_join_on_it(tmp_path):
+    p = tmp_path / "detections.jsonl"
+    _write_rows(p, [{"seq": 5, "game_time": 100.008, "tag": "a"},
+                    {"seq": 6, "game_time": 100.031, "tag": "b"}])
+    rows = read_detection_rows(p)
+    assert rows.join == "game_time"
+    ticks = [_gt_tick(5, 100.008), _gt_tick(6, 100.031), _gt_tick(7, None)]
+    got = align_detections(ticks, rows)
+    assert [g and g["tag"] for g in got] == ["a", "b", None]
+
+
+def test_a_wrapped_seq_no_longer_sinks_a_game_time_file(tmp_path):
+    # The case the migration exists for: seq repeats after a wrap, game_time
+    # does not. Under the seq join this file was refused outright.
+    p = tmp_path / "detections.jsonl"
+    _write_rows(p, [{"seq": 65535, "game_time": 1.000, "tag": "before"},
+                    {"seq": 0, "game_time": 1.022, "tag": "wrap"},
+                    {"seq": 65535, "game_time": 1500.000, "tag": "much later"}])
+    rows = read_detection_rows(p)            # must not raise
+    got = align_detections([_gt_tick(65535, 1500.000)], rows)
+    assert got[0]["tag"] == "much later"     # joined by time, not by counter
+
+
+def test_a_duplicate_game_time_is_refused(tmp_path):
+    p = tmp_path / "detections.jsonl"
+    _write_rows(p, [{"seq": 1, "game_time": 7.0}, {"seq": 2, "game_time": 7.0}])
+    with pytest.raises(ValueError, match="duplicate detection game_time"):
+        read_detection_rows(p)
+
+
+def test_a_set_without_game_time_still_joins_on_seq(tmp_path):
+    p = tmp_path / "detections.jsonl"
+    _write_rows(p, [{"seq": 5, "tag": "a"}])
+    rows = read_detection_rows(p)
+    assert rows.join == "seq"
+    assert align_detections([_gt_tick(5, 9.9)], rows)[0]["tag"] == "a"

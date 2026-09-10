@@ -19,8 +19,11 @@
       "name": "atlas",
       "title": "Atlas - course maps and spatial grounding",
       "status": "active",
-      "description": "ACTIVE from 2026-09-08. Course maps and spatial grounding: ring maps in world coordinates make completion, progress-at-takeover and per-ring difficulty measurable for the first time, under a frozen recorder format (docs/RECORDER_FREEZE.md), so experiments vary data and features only.\n\nPROSE LIVES IN docs/ACTIVE_STAGE.md, which is the single home for what this stage is and what is open. It was duplicated here and the copy went stale twice -- this field said `seq` wraps after ~18 minutes (it is ~9) and that no atlas episodes existed (nine do). Keep this field to one paragraph and let the doc carry the rest.\n\n`holdout` is deliberately EMPTY: the intended unit is held-out COURSES rather than runs, which this field cannot express. The owner decides it during the recording round.",
-      "holdout": []
+      "description": "ACTIVE from 2026-09-08. Course maps and spatial grounding: ring maps in world coordinates make completion, progress-at-takeover and per-ring difficulty measurable for the first time, under a frozen recorder format (docs/RECORDER_FREEZE.md), so experiments vary data and features only.\n\nPROSE LIVES IN docs/ACTIVE_STAGE.md, which is the single home for what this stage is and what is open. It was duplicated here and the copy went stale twice -- this field said `seq` wraps after ~18 minutes (it is ~9) and that no atlas episodes existed (nine do). Keep this field to one paragraph and let the doc carry the rest.\n\nHOLDOUT (decided 2026-09-10): the course wild_preserve_stalom, both modes - expressed here as its two episodes, since this field holds episodes, not courses. Known limitation, stated rather than hidden: wild_preserve_circuit is a TRAINING course whose course-mean trajectory centroid sits 138 yd from Stalom's (the next-nearest course is 925 yd away), so the held-out course shares terrain with a trained one. Both the detector trainers and the policy trainer default to this field.",
+      "holdout": [
+        "g6_wildStalom_default_opt1",
+        "g6_wildStalom_reverse_opt1"
+      ]
     }
   ]
 }

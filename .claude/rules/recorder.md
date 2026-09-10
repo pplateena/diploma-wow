@@ -21,11 +21,13 @@ The parts that get violated by accident:
 - **`seq == -1` is the failed-decode sentinel**, never a key, never confirmation
   of anything.
 - **Stored frames are anonymous.** The recorder writes `image[F.BLOCK_PX:]`,
-  cropping the telemetry strip, so a frame carries no identity of its own. The
-  binding is the explicit `frames_index` — no consumer may infer that row N is
-  tick N.
-- **Raw frames are a staging tier.** Deletable only once labels are extracted
-  *and verified against the source*, detections are cached, and the frame cache
-  is built.
+  cropping the telemetry strip, so a frame carries no identity of its own.
+  The freeze specifies an explicit `frames_index`, but **it is not built** (nor
+  is §3's sparse takeover storage): today every episode is dense and row N is
+  tick N by construction. Anything that relies on that must refuse a
+  non-dense episode, never guess. See the status table in the freeze.
+- **Raw frames are retained.** The owner overruled the freeze's staging-tier
+  rule on 2026-09-10: raw is not deleted. Compression is under consideration,
+  pending a test of labelling at 960 px.
 - **Routes are keyed by (course, mode, episode).** A mode owns its ring list
   outright; nothing derives one mode's route from another's.

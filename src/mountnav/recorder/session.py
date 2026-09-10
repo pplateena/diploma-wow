@@ -82,12 +82,29 @@ def addon_version() -> str:
 
 
 def git_sha() -> str:
+    """HEAD's sha, suffixed `+dirty` when tracked files have uncommitted changes.
+
+    The suffix exists because a bare sha was a false claim: on 2026-09-10
+    `g6_baseline` recorded `c5814acc`, a commit that did not contain the
+    trainer defaults or the `game_time` join it was trained with, so the
+    checkpoint could not be traced to its own source. `+dirty` says "this sha
+    plus edits you cannot recover from it". Untracked files do not count - a
+    stray file is not a change to the code that ran.
+    """
     try:
-        return subprocess.check_output(
+        sha = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT
         ).decode().strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
         return "unknown"
+    try:
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        dirty = ""
+    return f"{sha}+dirty" if dirty else sha
 
 
 def record_episode(

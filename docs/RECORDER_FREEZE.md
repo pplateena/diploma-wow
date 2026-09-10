@@ -8,6 +8,16 @@ atlas episode recorded under it, exactly as changing the telemetry strip layout
 invalidates every episode ever recorded. If a change is genuinely needed, it
 gets a new stage, not an edit.
 
+> **Implementation status, audited 2026-09-10.** Not every section below is
+> built. Read this before trusting that the code does what a section says.
+>
+> | § | rule | status |
+> |---|---|---|
+> | 1 | join on `game_time` | **implemented** for the training path (2026-09-10): detection rows carry `game_time` and the trainer joins on it. Sets emitted earlier still join on `seq`. |
+> | 2 | explicit `frames_index` | **not implemented.** No code writes it and no atlas episode has one. Harmless for every episode recorded so far: all 38 are dense (frames == ticks, verified), and `EpisodeWriter.write` stores exactly one frame per tick, so row N *is* tick N by construction. A `frames_index` only carries information once a writer stores frames for a subset of ticks — which is §3. |
+> | 3 | sparse takeover episodes | **not implemented.** Takeover recording is dense today. §2 and §3 are one design and must land together, before any sparse recording. Until then, anything that derives a binding from `frame_idx` refuses a non-dense episode rather than guess (`emit_gen5.row_game_times`). |
+> | 5 | raw frames as a staging tier | **overruled by the owner, 2026-09-10** — see §5. |
+
 ---
 
 ## Why a freeze at all
@@ -142,6 +152,13 @@ judgement about the operator's eyes, not a measurable quantity. Worth testing
 opportunistically during the round.
 
 ## 5. Raw frames are a staging tier
+
+> **Overruled by the owner, 2026-09-10: raw frames are retained, not deleted.**
+> Deletion is not an option in the foreseeable future. Compression is being
+> considered instead, but only after labelling at 960 px has been tested — the
+> open question is whether a distant ring is still labellable at that
+> resolution (§4). The tier table below is kept as the original reasoning; its
+> "deletable once its derivatives exist" column no longer applies.
 
 The rule missing last time, and the reason 1.27 TB accumulated.
 

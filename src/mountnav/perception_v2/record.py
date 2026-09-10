@@ -138,11 +138,21 @@ def read_decisions(out_dir: Path) -> list[Decision]:
     return out
 
 
-def write_detections(out_dir: Path, dets: list[Detection]) -> Path:
+def write_detections(out_dir: Path, dets: list[Detection],
+                     game_times: list[float | None] | None = None) -> Path:
+    """`game_times`, when given, is one value per detection, in row order, and
+    is written as each row's `game_time` - the join key the frozen episode
+    format specifies (docs/RECORDER_FREEZE.md section 1). Readers that do not
+    know the key ignore it, so older consumers keep working."""
+    if game_times is not None and len(game_times) != len(dets):
+        raise ValueError(f"{len(game_times)} game_times for {len(dets)} detections")
     p = Path(out_dir) / "detections.jsonl"
     with p.open("w") as f:
-        for d in dets:
-            f.write(json.dumps({"seq": d.seq, "t_capture": d.t_capture, "classes": [
+        for i, d in enumerate(dets):
+            row = {"seq": d.seq, "t_capture": d.t_capture}
+            if game_times is not None:
+                row["game_time"] = game_times[i]
+            f.write(json.dumps({**row, "classes": [
                 {"cls": c.cls, "uv": list(c.uv) if c.uv else None,
                  "extent": list(c.extent) if c.extent else None,
                  "confidence": c.confidence, "present": c.present}

@@ -161,12 +161,25 @@ class FacingRate(Derived):
 
     - **shortest signed arc**, because `facing` wraps at 360 and a turn
       through north would otherwise read as a 359-degree spin;
-    - **recompute only on change**, because telemetry updates at ~20 Hz
-      while capture runs at 40-53 Hz, so >54% of ticks carry an unchanged
-      value. Differencing those emits rate 0, which asserts "did not turn"
-      when the truth is "no new reading".
+    - **recompute only on change**. The stated reason was that telemetry
+      updates at ~20 Hz against 40-53 Hz capture, so an unchanged value meant
+      "no new reading". **That premise is false** (2026-09-10, measured on 124,161 atlas in-race ticks - see devlog): 40% of heading
+      changes land on the very next tick (a ~20 Hz cap would make that ~0%),
+      `game_time` never repeats so every tick is a distinct game frame, and
+      heading is a 16-bit field (360/65536 = 0.0055 deg), so at ~45 Hz a
+      repeat means turning slower than ~0.25 deg/s. An unchanged heading is
+      STRAIGHT FLIGHT.
 
-    Between updates the last rate is held. `@facing_fresh` reports whether
+    Between updates the last rate is held - so after a turn, this column keeps
+    reporting that turn's rate through the straight segment that follows. On
+    the atlas set it reports a held turn > 10 deg/s over an unchanged heading
+    on 23.5% of in-race ticks (34.6% of the ticks whose heading did not
+    change) - computed with this class itself. A first estimate of 39.6% was
+    wrong: it divided by the last tick gap rather than by the time since the
+    heading last changed, as `read` does. **Kept as-is deliberately**: every surviving
+    checkpoint was trained on, and flies with, exactly this behaviour, so
+    changing it in place would silently change their live inputs. A corrected
+    rate must be a NEW column name. `@facing_fresh` reports whether
     THIS tick carried a new reading, so held and measured stay separable.
     NO clipping: a large rate is a large rate, and clipping it would turn a
     ring-switch-sized reading into a confident maximal one — the mistake
@@ -399,10 +412,11 @@ class FacingDelta(Derived):
     an endpoint difference of +10 and a path sum of +370. The path sum is
     the truthful one, and skyriding produces real spins.
 
-    Accumulates only on a CHANGED reading, for the same reason
-    `@facing_rate` does — telemetry runs ~20Hz against 40-53Hz capture, so
-    over half of all ticks repeat a value and counting them would add zeros
-    that are absence, not stillness.
+    Accumulates only on a CHANGED reading, on the same premise as
+    `@facing_rate` - that telemetry runs ~20 Hz, so a repeat is absence. The
+    premise is false (see `FacingRate`): a repeat is stillness. Here it is
+    harmless, because a genuinely unchanged heading contributes a zero arc
+    whether it is skipped or summed, so the SUM is correct either way.
 
     The window is part of the column NAME (`@facing_delta:0.20`), so it is
     swept by editing a spec rather than by editing this file, and no default
@@ -484,10 +498,13 @@ class GlideRate(Derived):
 
     Same reasoning as `@cur.log_age`, and the same rejection of a cap.
 
-    Held between telemetry updates for the same reason as `@facing_rate`:
-    telemetry runs ~20Hz against 40-53Hz capture, so differencing every tick
-    would report 0 on the majority and assert "speed is steady" when the
-    truth is "no fresh reading".
+    Held between readings. The stated reason - telemetry at ~20 Hz, so a
+    repeat is "no fresh reading" - is false (see `FacingRate`). Holding is
+    nonetheless roughly right HERE, for a different reason (2026-09-10, measured on 124,161 atlas in-race ticks - see devlog): 84% of speed
+    changes land on the next tick and `glide_speed` resolves to 0.05, so a
+    repeat is mostly a slow deceleration too small to register in one tick
+    (median decel ~2/s = 0.044/tick), and the held rate is close to the
+    truth.
     """
     def reset(self) -> None:
         self._last: float | None = None
@@ -620,11 +637,13 @@ class Boost(Derived):
 class FacingFresh(Derived):
     """1.0 on a tick that carried a NEW facing reading, 0.0 on a held one.
 
-    This is the companion `@facing_rate` needs. Telemetry updates at ~20Hz
-    against 40-53Hz capture, so **more than half of all ticks repeat the
-    previous value** and the rate they report is up to ~50ms stale — at
-    300 deg/s that is 15 degrees of heading the policy cannot see. This flag
-    is the difference between "measured just now" and "remembered".
+    This is the companion `@facing_rate` needs. It was built on the premise
+    that telemetry updates at ~20 Hz, so a repeat meant a stale reading. That
+    premise is false (see `FacingRate`, measured 2026-09-10): a repeated
+    heading is straight flight, not staleness. So this flag does not mark
+    "remembered vs measured" - it marks "heading changed this tick vs did
+    not", which on a straight segment is exactly the tick where the held
+    `@facing_rate` is WRONG. Not in LIVE_BASELINE.
 
     It replaces an earlier `@facing_present` that meant "telemetry has ever
     produced a facing", which measured CONSTANT 1.0 over a whole episode
@@ -769,6 +788,30 @@ WITH_PASSAGE: tuple[str, ...] = MINIMAL + (
     "@cur.log_age", "@cur.last_size", "@cur.seen",
 )
 
+#: The vector every surviving hybrid policy was trained on and flies with -
+#: `g3_pass_split`, `g5_bigdata` and `g5_gen3clean` carry exactly these 18
+#: names, in this order, in their checkpoint meta (checked 2026-09-10).
+#:
+#: `WITH_PASSAGE` plus two later additions that were never promoted to a
+#: default:
+#:
+#:   - `@cur.recency:0.30`, `@nxt.recency:0.30` - graded presence, and the
+#:     columns the `sliding` gate reads. ORDER MATTERS: they must sit at
+#:     indices 14-15, where the checkpoints' `gate_cols` point.
+#:   - `@glide_decel`, `@boost` - the impact-response fix. A single signed
+#:     speed rate put booster spikes at +4.3 sigma and drove commanded yaw to
+#:     3-4x baseline after each; split into deceleration and a boost flag, it
+#:     informs without dominating.
+#:
+#: Named because it had no name: the baselines were trained from an explicit
+#: 18-string `--columns` list, so the trainer's default stayed the 14-column
+#: `WITH_PASSAGE` with the `any` gate - a configuration older than every model
+#: worth comparing against. Training with the defaults silently changed the
+#: features AND the gate at once.
+LIVE_BASELINE: tuple[str, ...] = WITH_PASSAGE + (
+    "@cur.recency:0.30", "@nxt.recency:0.30", "@glide_decel", "@boost",
+)
+
 
 @dataclass(frozen=True)
 class FeatureSpec:
@@ -879,12 +922,33 @@ def read_detection_rows(path: str | Path) -> dict[int, dict]:
     Keyed by `seq`, never by position: `seq` is the capture counter and does
     not start at 0, so a positional join silently misaligns everything (the
     same bug that was in `scripts/perception/score.py`).
+
+    **Hardened 2026-09-10** to match `training_gen5.read_detection_rows`, which
+    the labeller's suggestions were meant to share and had drifted from:
+
+    - `seq == -1` rows (failed telemetry decode) are DROPPED. Keyed naively,
+      every one of them collapsed onto the key -1 and the last was handed to
+      every sentinel tick - a wrong suggestion shown as a right one.
+    - A repeated real `seq` RAISES. The 16-bit counter wraps, and on a long
+      enough episode a value recurs; the old `out[seq] = r` let the later row
+      silently win. `viewer.suggestions` catches the error and shows "no
+      suggestions" for that episode, which is visible; a misaligned row is not.
     """
-    out = {}
+    out: dict[int, dict] = {}
+    dupes: list[int] = []
     for line in Path(path).read_text().splitlines():
         if line.strip():
             r = json.loads(line)
-            out[int(r["seq"])] = r
+            seq = int(r["seq"])
+            if seq < 0:
+                continue
+            if seq in out:
+                dupes.append(seq)
+            out[seq] = r
+    if dupes:
+        raise ValueError(f"{path}: seq {sorted(set(dupes))[:6]} repeats - the "
+                         f"counter wrapped inside this episode, so a seq-keyed "
+                         f"lookup cannot be trusted here")
     return out
 
 
