@@ -381,3 +381,99 @@ a controlled study of why.*
    flights in, 9 out.
 4. `score_eval.py` should expose `tko_runs` — the actual sample size, currently
    invisible.
+
+---
+
+## 12. Researching — ring-map metrics (opened 2026-09-15)
+
+Hand-marked ring routes (`data/courses_routes/`) give takeovers and
+trajectories an **order**: which ring a flight was approaching at every tick.
+The first route is `wild_preserve_stalom`, `default` mode, 25 rings, marked on
+`g6_wildStalom_default_opt1`, which also records when the human optimal run
+passed each ring. Material to work on: six eval flights on that course and mode
+(`g6_wildStalom_default_eval1..6`; `g6_baseline`, `g6_default_only`,
+`g6_reverse_only`, two each).
+
+Ideas, owner brainstorm of 2026-09-15. **Status: open, none decided.**
+
+**Where it fails**
+1. **Progress at every takeover**: the ring being approached, not a takeover %.
+2. **Per-ring difficulty**: takeover rate per ring segment across flights,
+   drawn on the route.
+3. **Course-intrinsic or model-specific**, per ring: §7's `own%` with ring
+   indices instead of coordinate clusters. It extends `takeover_map.py`
+   rather than replacing it.
+
+**How good the line is**, against the human optimal run
+4. **Split times per segment** on unattended stretches.
+5. **Distance from the human racing line per segment.**
+
+**Why it fails**
+6. **The 1–3 s before each takeover**: ring visible? two rings? speed, turn
+   rate. Sorted into lost detection / wrong ring / terrain / overshoot.
+7. **Right-turn bias after detection loss** (owner's review, 2026-09-10): the
+   sign of commanded yaw once the current ring drops out.
+8. **Behaviour after hand-back**: how soon a second takeover follows; the
+   owner saw two-takeover recoveries on `g6_reverse_only`.
+
+**What to train or record next**
+9. **Takeover spans as recovery (DAgger) data**, located per ring.
+10. **Targeted recording** at the hard segments.
+
+**Offline versus live**
+11. **Per-ring offline error against per-ring live takeovers**: does holdout
+    prediction error, split by ring, predict where live flights fail?
+
+**Limits.** Ring positions are 2D, so passage is a closest approach and never
+confirmed in 3D. There are two flights per model on one course and one mode.
+Every flight was rescued by bounded intervention, so progress is rescued
+progress; §6 already found whole-race completion uninformative. The detectors
+may have seen this course (up to 99 labelled frames), which could account for
+part of the owner's "course memory".
+
+### 12.1 First measurements (2026-09-15) — `scripts/ring_eval.py`
+
+Six Stalom-default eval flights (two each of `g6_baseline`, `g6_default_only`,
+`g6_reverse_only`) against the 25-ring route. Ring passage is a monotone
+DP alignment in 2D, cross-checked with greedy radii of 10–60 yd. It passes the
+reference run's 25 rings at their exact recorded times. Reproduced by the
+driver.
+
+**Derived metrics, now available per flight:**
+- **Ring at each takeover onset**: failure location in route order,
+  instead of one takeover %.
+- **Per-ring takeover rate** and **`own%` by ring**: course versus model, the
+  ring-indexed counterpart of §7.
+- **Onset category**: the first rule that holds, in the order speed-loss,
+  target ring behind (near/far at 40 yd), ring ahead but undetected,
+  wrong-side detection.
+- **Held-segment split time** and **distance from the reference line**.
+- **Commanded yaw after a stable detection loss** (present ≥ 0.25 s before
+  and absent ≥ 0.25 s after).
+- **Hand-back to next onset.**
+
+**Findings, measurement only (n = 2 flights per model, one course and mode):**
+1. **Failures are course-intrinsic.** Rings 3, 4, 6, 10, 23, 24 take
+   takeovers in 5–6 of 6 flights; 8 rings are hit by all three models; `own%`
+   by ring is 5–15%, and 0% by cluster. Rings 0, 1, 2, 7, 18, 20, 22 never
+   caused one. **Turn sharpness does not track where takeovers happen**
+   (ρ ≤ +0.26): the sharpest turn on the route, 97°, is followed by a segment
+   with no takeover.
+2. **Most onsets happen with the target ring already behind.** In 42 of 65
+   the target ring is behind the aircraft (36 far, 6 near). Its closest
+   approach was 57–142 yd (median 94.5), and in 33 of 36 the aircraft never
+   got within 80% of the ring-to-ring gap. **This is not evidence against
+   lost detection.** The classifier tests "behind" before "undetected", so
+   42 vs 11 partly reflects rule order: 21 of the 42 had the current ring
+   detected less than half the time in the second before closest approach.
+3. **Held segments follow the human line**: 3.3–3.6 yd mean deviation, against
+   32–38 yd on segments with a takeover. They are 13–27% slower than the
+   reference.
+4. **No right-turn bias in stable detection losses**: 11/12, 14/10, 15/13
+   right/left per model. The owner's eval6 note is not reproduced (stable 6/7).
+5. **Offline error does not locate live failures**: per-ring Spearman
+   |ρ| ≤ 0.28, permutation p ≥ 0.17, over 25 rings.
+6. **Re-takeover in the same ring within 2 s**: reverse-only 3, baseline 2,
+   default-only 0.
+
+**Not measurable from this data**: the owner's "course memory" impression.

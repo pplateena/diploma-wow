@@ -13888,3 +13888,197 @@ non-g6, 0 course overlap**, and 18 / 2 under `--modes default` and under
 - Any live ranking of the three atlas models. The mode models' flights are
   unscored, and the order was interleaved.
 - Whether offline RMSE predicts any of it.
+
+## 2026-09-15 [21:55] — The first ring map: 35 of 65 takeover onsets fall at six rings where all three atlas models fail, 42 of 65 begin with the target ring already behind the aircraft, and per-ring offline error does not locate them (|ρ| ≤ 0.28); the mode models, now scored, rank opposite to the owner on commit, and takeover% cannot separate baseline from reverse-only
+
+Follows [01:13]. Everything here was re-derived between 21:30 and 21:55 at
+`HEAD` `55383ad`. Neither `scripts/ring_eval.py` nor the route file is tracked
+yet. `docs/METRICS.md` §12/§12.1 and the mode card's Results in
+`docs/FLIGHT_CARDS.md` are uncommitted edits. Four runs were made:
+`ring_eval.py` over `g6_wildStalom_default_eval1`..`6` (measures 1–8); the same
+with `--offline` on the three checkpoints; `score_eval.py` on the six flights;
+and a scratch re-derivation of measure 6's classifier, for closest-approach
+timing and binomial tests. The runs read `ticks.jsonl`, `policy.jsonl` and
+`manifest.json` of the six flights and of `g6_wildStalom_default_opt1`, plus
+opt1's 144×256 frame cache for the offline pass. **`frames.bin` was never
+opened.** Where the brief or §12.1 disagrees with the output, the output is
+used and the disagreement is stated.
+
+### Apparatus
+
+- **Route**: `data/courses_routes/wild_preserve_stalom/default/g6_wildStalom_default_opt1.json`,
+  25 rings, marked `2026-09-15T19:30:35` on opt1. Positions are 2D.
+- **Sanity gate**: the DP alignment passes opt1's 25 rings in order at
+  the exact recorded `game_time`s (max |dt| 0.000 s, max 0.00 yd). The greedy
+  cross-check passes 25/25 at every radius from 10 to 60 yd.
+- **Flights**: all six are uncompacted and none has a `policy_full.jsonl`, so
+  the `policy.jsonl` compaction trap does not apply. The script drops
+  `seq == -1` ticks before any join, and binds the sidecar one-to-one by
+  `t_capture == t_tick`.
+- **Passage**: 3,259 / 3,986 / 3,206 / 3,191 / 3,099 / 3,738 in-race ticks.
+  Every flight passes every ring within 15.5 yd (median 2.7–4.7 yd, 0 over
+  25 yd), because every flight was rescued. Against the greedy method at
+  R ≥ 20 yd, 0–3 onsets per flight change ring (eval4: 3 at R = 30–60).
+
+### The mode models, scored (`score_eval.py`, re-run; card figures match)
+
+| flight | model | race_s | tko% | commit | \|yaw\| | slow% | loss P/H |
+|---|---|---:|---:|---:|---:|---:|---:|
+| eval3 | `g6_default_only` | 78.3 | 11.9 | 28.3 | 18.56 | 9.1 | 0/0 |
+| eval5 | `g6_default_only` | 73.3 | 8.8 | 30.7 | 18.92 | 9.0 | 0/0 |
+| eval4 | `g6_reverse_only` | 75.5 | 12.2 | 31.0 | 18.50 | 4.0 | 0/0 |
+| eval6 | `g6_reverse_only` | 90.6 | 15.6 | 25.9 | 15.15 | 26.1 | 0/0 |
+
+Means over two flights each. `g6_baseline` is eval1/eval2 from [01:13],
+re-run here unchanged. The in-race column is `ring_eval`'s takeover restricted
+to in-race ticks. `score_eval` also takes in the 7–63 sidecar rows per flight
+that fall outside the race.
+
+| model | tko% | in-race tko% | commit | onsets |
+|---|---:|---:|---:|---:|
+| `g6_baseline` | 13.70 | 13.75 | 27.85 | 24 |
+| `g6_default_only` | 10.35 | 10.55 | 29.50 | 20 |
+| `g6_reverse_only` | 13.90 | 13.50 | 28.45 | 21 |
+
+The owner's ranking (card review) is combined > reverse-only > default-only.
+- **Commit is the exact reverse of that order**: default > reverse > baseline.
+- **Takeover% is not the exact reverse.** Default-only has the lowest takeover
+  and is the owner's last. Baseline and reverse-only are 0.2 pp apart, and the
+  in-race restriction swaps them, so on takeover they are a tie, not an order.
+  The brief's "the opposite of takeover%" holds only at the default-only end.
+- **n = 2 cannot order the three.** On commit, each model's spread between its
+  two flights (3.1 / 2.4 / 5.1) is larger than every gap between model means
+  (≤ 1.65). On takeover, the spreads (2.2 / 3.1 / 3.4 pp) are close to
+  default-only's gap to the other two (3.35 / 3.55 pp), and far above the
+  0.2 pp between baseline and reverse-only.
+- The flights were flown interleaved.
+
+### What the ring map measures
+
+1. **Six rings take most of the failures, for all three models.** Rings 3, 4,
+   6, 10, 23 and 24 each have an onset in 5 or 6 of the 6 flights, from all
+   three models: 35 of 65 onsets.
+   - By number of models failing there: 8 rings get onsets from all three
+     (those six plus 13 and 19), 5 from two models, 5 from one.
+   - `own%` by ring is 8% / 15% / 5% (baseline 2/24, default-only 3/20,
+     reverse-only 1/21). By `takeover_map` cluster (55 yd, 8 clusters, each
+     shared by all three models) it is 0% for all three.
+   - Rings 0, 1, 2, 7, 18, 20 and 22 had no onset. Segment 18 still carries
+     takeover time over from 17 (19% baseline, 15% reverse-only).
+   - **Correction to §12.1, which calls rings 3, 4 and 6 "the sharpest turns
+     (+66°, −69°, +61°)".** Those are the route's turns into them, but they are
+     not the sharpest. Segments 7 (+97°, 0 onsets), 9 (−95°, 3 flights), 23
+     (+81°) and 24 (+72°) turn harder.
+   - The human's own per-ring yaw magnitude does not rank-correlate with live
+     onsets either (ρ +0.10 to +0.26, p ≥ 0.21). This is the offline pass's
+     `zero rmse` term.
+   - **What makes these six rings hard is not established.** A 2D turn angle
+     does not explain it.
+2. **42 of 65 onsets have the target ring behind the aircraft (|bearing|
+   > 90°).** The categories, assigned by the first rule that holds: behind-far
+   36, ahead-undetected 11, behind-near 6, unclassified 5, speed-loss 4,
+   wrong-side 3, glide-loss 0. "Behind" onsets per model: baseline 13/24,
+   default-only 14/20, reverse-only 15/21.
+   - **Correction to §12.1's "closest approach 76–142 yd".** Behind-far closest
+     approaches span **57–142 yd**, median 94.5, and 33 of 36 lie in 76–142.
+     The other three are 57, 60 and 70.
+   - **"Typically at the previous ring's pass" holds in distance, not in
+     time.** In 33 of 36 the aircraft never got closer to the target than 80%
+     of the ring-to-ring gap. The closest approach is within 0.25 s of the
+     previous ring's pass in only 13 of 36, and at most 1.38 s after it.
+   - **The brief's "not lost detection" is more than the data shows.** The
+     classifier tests "behind" before "undetected", so the 42 : 11 split
+     reflects the rule order and does not exclude lost detection. Of the 42,
+     21 had the current ring detected in ≥ 50% of the 1 s before closest
+     approach, and 21 had less. The script's own caveat applies: near the
+     previous pass, `current` may still be the previous ring.
+3. **Held segments follow the human line.** The median per-segment mean
+   deviation is 3.3 / 3.6 / 3.4 yd (28 / 31 / 29 held segments), against
+   38.4 / 33.0 / 32.1 yd on segments that contain takeover ticks. Those
+   segments include the operator's own flying, so the second figure is not a
+   policy deviation.
+   - Held segments are slower than the reference: summed-time ratio 1.129 /
+     1.228 / 1.267, median per segment +16.1 / +22.9 / +22.1%, slower in
+     23/28, 26/31 and 25/29 segments.
+   - Held segments are the ones the policy flew without help, which selects
+     the easier ones.
+4. **Right-turn bias after a stable detection loss is not reproduced.** A
+   stable loss is ≥ 0.25 s present, then ≥ 0.25 s absent. Right/left by
+   window-mean commanded yaw: baseline 11/12, default-only 14/10,
+   reverse-only 15/13 (binomial p 1.0 / 0.54 / 0.85). eval6 is 6/7. The prior
+   (all held ticks outside the deadband) is 49–51% right.
+   - **Two things the brief omits.** In those same stable windows, the mean
+     commanded yaw is +7.8 deg/s (default-only) and +13.7 deg/s (reverse-only),
+     against −1.6 for the baseline.
+   - Over **all** loss events, flicker included, **eval6 turns right 50/27**
+     (65%; binomial p 0.012, uncorrected, and the events are not
+     independent). The other five flights are 35/35, 46/52, 37/36, 49/53 and
+     31/37.
+   - So the owner's eval6 impression has a counterpart in that flight's
+     unfiltered events, and none in its stable ones.
+5. **Per-ring offline error does not locate live failures.** The offline pass
+   uses opt1, which is in all three checkpoints' holdout: 901 chunks rebuilt
+   for each (matching the meta), detections 1,819/1,819.
+   - Spearman over 25 rings, 18 tests (3 models × {rmse_yaw, rmse/zero, zero
+     rmse} × {own onsets, all-six onsets}): **|ρ| ≤ 0.28, p ≥ 0.173.**
+   - This is a low-power null. Per-ring onset counts are 0–3 per model with
+     many ties, so it means no relation was detectable at this size, not that
+     none exists.
+   - Whole-run yaw rmse is 0.982 / 0.972 / 1.049 deg per tick (zero predictor
+     1.296). These units differ from the trainer's holdout RMSE in [01:13]; do
+     not put the two side by side.
+6. **Hand-back to the next onset.** Same-ring re-takeovers within 2 s:
+   reverse-only 3, baseline 2, default-only 0. Median time to the next onset
+   is 4.6 / 5.8 / 6.7 s. That is too few to test the owner's "two takeovers
+   per recovery" note on reverse-only.
+
+**Limits, all of the above**:
+- n = 2 flights per model, on one course and one mode.
+- The holdout shares terrain with a training course, and the detectors may
+  have seen up to 99 of its frames ([01:13]).
+- Passage is a 2D closest approach and never confirmed in 3D.
+- Progress is rescued progress.
+- Every threshold (40 yd near/far, 25 speed-loss, 0.25 s stable) is the
+  script's own, and no sensitivity sweep was run beyond the passage radii.
+- The owner's "course memory" impression is not measurable from this data.
+
+### Plan, not a result: the owner's DAgger recording strategy
+
+About to start. There are two kinds of run:
+- **Correction runs**: early intervention, steering toward the best line.
+- **Failure runs**: late intervention, after the failure. The operator takes
+  over again after recapturing a missed checkpoint.
+
+Storage: the takeover frames plus the full JSONs. Nothing has been recorded
+under it yet.
+
+Two facts bear on it:
+- `ring_eval.py` refuses any episode whose manifest carries `compacted_from`,
+  and no writer of that key exists in `src/` or `scripts/` today (grep).
+- `docs/DAGGER_PROTOCOL.md` does not describe the correction/failure split.
+
+### Where the brief and the documents disagreed with the data
+
+- §12.1 "rings 3, 4, 6 are the sharpest turns": they are not. Four segments
+  turn harder, one of them with 0 onsets.
+- §12.1 "closest approach 76–142 yd": the range is 57–142 yd, with 33 of 36 in
+  76–142.
+- §12.1 "typically at the previous ring's pass": that holds in distance (33 of
+  36), but only 13 of 36 are within 0.25 s of it in time.
+- Brief: "not lost detection". The rule order does not support this, and
+  21 of 42 "behind" onsets had < 50% current-ring detection before closest
+  approach.
+- Brief: owner's ranking "the opposite of takeover%". It is the exact opposite
+  of commit, not of takeover, where baseline and reverse-only tie.
+- Brief: "10.4%" for default-only. The exact mean is 10.35. The other means
+  match, to rounding.
+
+### Open, flagged, not acted on
+
+- §12.1 carries the three wrong statements above. It is uncommitted and was
+  not edited from here.
+- Whether the DAgger episodes will be stored in a form `ring_eval.py` can
+  index.
+- eval6's unfiltered right-turn excess (p 0.012) against its stable-event
+  null. Which of the two event definitions answers the owner's question is not
+  decided here.
