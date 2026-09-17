@@ -26,6 +26,16 @@ report a number you did not see; never say "should pass". While it runs,
 acknowledge briefly and stop — no speculating about results that do not exist
 yet, no re-deriving the plan on every ping. Analysis happens when it finishes.
 
+**Never open a Tk popup without asking first.** A ttk dropdown, a modal
+dialog, any transient toplevel: posting one calls `ttk::globalGrab`, and for
+as long as it is up the whole display's keyboard and mouse belong to that
+process. The game runs on this machine, often while you work. On 2026-09-16
+this took the operator's controls mid-flight several times and put 16
+unresponsive human ticks into two DAgger episodes, which were then deleted.
+Test the logic headless; ask before exercising a real posted popdown, and say
+why. The one suite test that does is gated behind `MOUNTNAV_TK_POPDOWN_TEST`
+— leave it gated.
+
 **Editing while a batch runs**: a queued step re-reads its script at launch, so
 editing a file that later steps import breaks them mid-batch. This has happened.
 `.claude/hooks/check_py_syntax.py` catches the syntax case; the ordering case is

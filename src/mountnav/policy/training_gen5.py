@@ -58,6 +58,7 @@ cross-variant fallback for detections. A missing detection set is an error.
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -66,12 +67,12 @@ import numpy as np
 
 from mountnav.policy.chunks import ChunkSample, extract_chunks
 from mountnav.policy.features_v2 import (
-    FeatureSpec, apply_normalization, build_matrix, normalize_stats,
-    stack_history,
+    CLASS_ALIAS, FeatureSpec, _block, _present, apply_normalization,
+    build_matrix, normalize_stats, stack_history,
 )
 from mountnav.policy.frame_cache import load_frame_cache
 from mountnav.recorder.plan import SECTIONS_KNOWN as PLAN_SECTIONS
-from mountnav.recorder.writer import read_episode
+from mountnav.recorder.writer import SparseFrames, read_episode
 
 #: gen5 keeps its own roots (`scripts/gen5/gen5_common.py`), one directory
 #: per parameter set: `data/detections_gen5/<variant>/<episode>/`.
@@ -344,6 +345,10 @@ class EpisodeChunks:
     #: (they stay a memmap), so this is a few hundred thousand small objects
     #: across the whole gen5 set, not gigabytes.
     ticks: tuple = field(default=(), repr=False, compare=False)
+    #: Which ticks have a stored frame - and therefore a detection row - as a
+    #: bool array, for a PRUNED episode; `None` for a dense one, where every
+    #: tick does. See `restrict_to_exact_state` and `fit_normalization`.
+    observed: object = field(default=None, repr=False, compare=False)
 
 
 def collect_samples(refs: list[EpisodeRef] | tuple[EpisodeRef, ...],
@@ -365,7 +370,7 @@ def collect_samples(refs: list[EpisodeRef] | tuple[EpisodeRef, ...],
     out: list[EpisodeChunks] = []
     for ref in refs:
         try:
-            _, _, ticks = read_episode(ref.path)
+            _, frames, ticks = read_episode(ref.path)
         except (KeyError, TypeError, ValueError, FileNotFoundError) as exc:
             out.append(EpisodeChunks(ref=ref, samples=(), n_ticks=0,
                                      loaded=False,
@@ -375,9 +380,14 @@ def collect_samples(refs: list[EpisodeRef] | tuple[EpisodeRef, ...],
                                  require_in_race=require_in_race,
                                  target_shift=target_shift,
                                  require_source=require_source,
-                                 max_gap_s=max_gap_s)
+                                 max_gap_s=max_gap_s,
+                                 frames=frames)
+        observed = None
+        if isinstance(frames, SparseFrames):
+            observed = frames.tick_rows >= 0
         out.append(EpisodeChunks(ref=ref, samples=tuple(samples),
-                                 n_ticks=len(ticks), ticks=tuple(ticks)))
+                                 n_ticks=len(ticks), ticks=tuple(ticks),
+                                 observed=observed))
     return out
 
 
@@ -798,6 +808,24 @@ def episode_matrix(ref: EpisodeRef, spec: FeatureSpec, det_dir: Path,
     error. Silent cross-generation fallback is exactly how "which detections
     was this trained on" stopped being answerable.
     """
+    if ticks is None:
+        _manifest, _frames, ticks = read_episode(ref.path)
+    dets, _n_lines = aligned_detections(ref, det_dir, ticks)
+    n_sentinel = sum(1 for t in ticks if int(getattr(t, "seq", -1)) < 0)
+    n_matched = sum(1 for d in dets if d is not None)
+    mat = build_matrix([t.t_tick for t in ticks], dets,
+                       [t.telem for t in ticks], spec)
+    return mat, MatrixStat(ref.name, len(ticks), n_matched, n_sentinel)
+
+
+def aligned_detections(ref: EpisodeRef, det_dir: Path, ticks=None
+                       ) -> tuple[list[dict | None], int]:
+    """One detection row (or None) per tick, through every completeness check.
+
+    Factored out of `episode_matrix` so the exact-state filter reads the
+    detections through the same guards the feature pass does, rather than a
+    second, laxer copy of them.
+    """
     ep_dir = Path(det_dir) / ref.name
     path = ep_dir / "detections.jsonl"
     marker = ep_dir / "emitted.json"
@@ -823,15 +851,12 @@ def episode_matrix(ref: EpisodeRef, spec: FeatureSpec, det_dir: Path,
             f"{ref.name}: {path} has {det_rows.n_lines} rows, "
             f"{marker.name} says {expected} — truncated detection set")
     dets = align_detections(ticks, det_rows)
-    n_sentinel = sum(1 for t in ticks if int(getattr(t, "seq", -1)) < 0)
     n_matched = sum(1 for d in dets if d is not None)
     if ticks and n_matched == 0:
         raise ValueError(
             f"{ref.name}: {len(ticks)} ticks, 0 matched by {det_rows.join} against "
             f"{path} — the detection set does not belong to this episode")
-    mat = build_matrix([t.t_tick for t in ticks], dets,
-                       [t.telem for t in ticks], spec)
-    return mat, MatrixStat(ref.name, len(ticks), n_matched, n_sentinel)
+    return dets, det_rows.n_lines
 
 
 def build_episode_matrices(chunks: list[EpisodeChunks], spec: FeatureSpec,
@@ -856,25 +881,192 @@ def build_episode_matrices(chunks: list[EpisodeChunks], spec: FeatureSpec,
     return mats, stats
 
 
+# ---------------------------------------------------------------------------
+# pruned episodes: which chunks have the features a dense recording would give
+# ---------------------------------------------------------------------------
+#: Detection-MEMORY columns: their value at tick t depends on when the class
+#: was last detected, not only on tick t. Everything else in the vector is
+#: either instantaneous (`cur.uv.0`, `.present`) or reads telemetry, which is
+#: recorded on every tick of a pruned episode (`@facing_rate`, `@glide_decel`).
+STRICT_MEMORY = ("age", "log_age", "last_size", "seen")
+
+#: A recency column `exp(-age / tau)` has decayed below 1% once `age` exceeds
+#: `ln(100) * tau`, so a detection it cannot see that far back cannot move it by
+#: more than that. At tau 0.30 that is 1.38 s.
+RECENCY_SETTLE_TAUS = math.log(100.0)
+
+
+def memory_requirements(spec: FeatureSpec) -> dict[str, tuple[str, float | None]]:
+    """column -> (detection class, settle seconds or None when exact-only)."""
+    out: dict[str, tuple[str, float | None]] = {}
+    for col in spec.columns:
+        if not col.startswith("@"):
+            continue
+        head, _, arg = col[1:].partition(":")
+        alias, _, kind = head.partition(".")
+        if alias not in CLASS_ALIAS:
+            continue                                  # telemetry-derived
+        cls = CLASS_ALIAS[alias]
+        if kind == "recency":
+            out[col] = (cls, RECENCY_SETTLE_TAUS * float(arg))
+        elif kind in STRICT_MEMORY:
+            out[col] = (cls, None)
+        else:
+            raise ValueError(
+                f"{col}: a detection-derived column this filter does not know "
+                f"how to judge - classify it in STRICT_MEMORY or give it a "
+                f"settle time, rather than letting it through unexamined")
+    return out
+
+
+def exact_state_mask(ts, dets, observed, spec: FeatureSpec) -> np.ndarray:
+    """Per tick: would this feature row be the same had the episode been dense?
+
+    Pruning drops the frames between takeover spans, so those ticks have no
+    detections. A memory column reaching back across such a gap holds what was
+    true before it - `@cur.log_age` counting from a sighting seconds earlier,
+    `@cur.recency` near 0 - where the dense recording would have seen the ring
+    a moment ago. The row is exact at tick t when, for every memory column:
+
+    - the class was detected at some tick of the stored run up to and
+      including t (then its last sighting is inside the run, where both
+      recordings agree); or
+    - `@<cls>.seen` is already 1 from any earlier stored tick (it is
+      monotone, so the dense value is 1 too); or
+    - for a recency column, the run has lasted longer than its settle time,
+      so no sighting inside the gap could still move it by more than 1%.
+
+    The tick itself must have a frame, and so must every tick of the feature
+    history window. Dense episodes are not passed here at all.
+    """
+    reqs = memory_requirements(spec)
+    n = len(ts)
+    observed = np.asarray(observed, dtype=bool)
+    if not (len(dets) == len(observed) == n):
+        raise ValueError(f"{n} ts, {len(dets)} detections, {len(observed)} mask")
+    classes = sorted({cls for cls, _ in reqs.values()})
+    mask = observed.copy()
+    if spec.history > 1:
+        for t in range(n):
+            lo = max(0, t - spec.history + 1)
+            if not observed[lo:t + 1].all():
+                mask[t] = False
+    run_start = None
+    in_run = dict.fromkeys(classes, False)
+    sized = dict.fromkeys(classes, False)
+    ever = dict.fromkeys(classes, False)
+    for t in range(n):
+        if not observed[t]:
+            run_start = None
+            continue
+        if run_start is None:
+            run_start = t
+            in_run = dict.fromkeys(classes, False)
+            sized = dict.fromkeys(classes, False)
+        for cls in classes:
+            if _present(dets[t], cls):
+                in_run[cls] = ever[cls] = True
+                b = _block(dets[t], cls)
+                ext = b.get("extent") if b else None
+                if ext and float(ext[0]) > 0 and float(ext[1]) > 0:
+                    sized[cls] = True
+        elapsed = ts[t] - ts[run_start]
+        for col, (cls, settle) in reqs.items():
+            kind = col[1:].partition(":")[0].partition(".")[2]
+            if kind == "seen":
+                ok = ever[cls]
+            elif kind == "last_size":
+                ok = sized[cls]
+            elif kind == "recency":
+                ok = in_run[cls] or elapsed >= settle
+            else:
+                ok = in_run[cls]
+            if not ok:
+                mask[t] = False
+                break
+    return mask
+
+
+@dataclass(frozen=True)
+class StateFilterStat:
+    episode: str
+    before: int
+    after: int
+    observed_ticks: int
+    n_ticks: int
+
+
+def restrict_to_exact_state(chunks: list[EpisodeChunks], spec: FeatureSpec,
+                            det_dir: Path
+                            ) -> tuple[list[EpisodeChunks], list[StateFilterStat]]:
+    """Drop the chunks of pruned episodes whose features a dense recording
+    would not have produced (`exact_state_mask`). Dense episodes pass through
+    untouched and unread."""
+    out: list[EpisodeChunks] = []
+    stats: list[StateFilterStat] = []
+    for ec in chunks:
+        if ec.observed is None or not ec.samples:
+            out.append(ec)
+            continue
+        ticks = list(ec.ticks)
+        dets, _ = aligned_detections(ec.ref, det_dir, ticks)
+        mask = exact_state_mask([tk.t_tick for tk in ticks], dets, ec.observed, spec)
+        kept = tuple(s for s in ec.samples if mask[s.frame_idx])
+        stats.append(StateFilterStat(ec.ref.name, len(ec.samples), len(kept),
+                                     int(np.count_nonzero(ec.observed)), len(ticks)))
+        out.append(replace(ec, samples=kept))
+    return out, stats
+
+
+def format_state_filter(stats: list[StateFilterStat]) -> str:
+    if not stats:
+        return "exact-state filter: no pruned episodes selected"
+    b = sum(s.before for s in stats)
+    a = sum(s.after for s in stats)
+    lines = [f"exact-state filter (pruned episodes): kept {a} of {b} chunks "
+             f"({a / b:.1%})" if b else "exact-state filter: 0 chunks",
+             f"  {'episode':<34} {'before':>7} {'after':>7} {'kept':>6}  "
+             f"{'frames':>6}/{'ticks':<6}"]
+    for s in stats:
+        share = s.after / s.before if s.before else 0.0
+        lines.append(f"  {s.episode:<34} {s.before:>7} {s.after:>7} "
+                     f"{share:>6.1%}  {s.observed_ticks:>6}/{s.n_ticks:<6}")
+    return "\n".join(lines)
+
+
 def fit_normalization(train_mats: dict[str, np.ndarray], spec: FeatureSpec,
-                      exclude: dict[str, tuple[int, int]] | None = None):
+                      exclude: dict[str, tuple[int, int]] | None = None,
+                      observed: dict[str, np.ndarray] | None = None):
     """Column mean/std over the training ticks only.
 
     `exclude` drops each episode's segment-holdout tick span before fitting.
     Without it the z-scoring statistics are computed partly over the ticks
     being scored on — a small leak, but exactly the kind the rest of this
     module exists to make impossible.
+
+    `observed` (per episode path, a bool mask over ticks) keeps only ticks
+    that had a frame, for PRUNED episodes. A pruned DAgger episode keeps
+    ~30% of its frames; the other ~70% of its ticks were never shown to a
+    detector, so every detection column there reads 0.0 with `present` 0 -
+    not "no ring", but "nobody looked". Fitting over them would drag the
+    uv means toward 0 and shrink their std by exactly the share of the mix
+    that is pruned, and the live policy is normalised with these numbers.
+    Dense episodes pass no mask and are fit exactly as before.
     """
     mats = []
     for path, mat in train_mats.items():
-        span = (exclude or {}).get(path)
-        if span is None:
-            mats.append(mat)
-            continue
-        lo, hi = span
         keep = np.ones(len(mat), dtype=bool)
-        keep[max(0, lo):hi + 1] = False
-        mats.append(mat[keep])
+        mask = (observed or {}).get(path)
+        if mask is not None:
+            if len(mask) != len(mat):
+                raise ValueError(f"{path}: observed mask has {len(mask)} ticks, "
+                                 f"matrix has {len(mat)}")
+            keep &= np.asarray(mask, dtype=bool)
+        span = (exclude or {}).get(path)
+        if span is not None:
+            lo, hi = span
+            keep[max(0, lo):hi + 1] = False
+        mats.append(mat if keep.all() else mat[keep])
     return normalize_stats(mats, spec.continuous_mask())
 
 

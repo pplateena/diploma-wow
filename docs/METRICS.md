@@ -392,7 +392,10 @@ The first route is `wild_preserve_stalom`, `default` mode, 25 rings, marked on
 `g6_wildStalom_default_opt1`, which also records when the human optimal run
 passed each ring. Material to work on: six eval flights on that course and mode
 (`g6_wildStalom_default_eval1..6`; `g6_baseline`, `g6_default_only`,
-`g6_reverse_only`, two each).
+`g6_reverse_only`, two each). *As of 2026-09-17:* eval1–10, 17 and 18 on Stalom
+default (eval7 onward not in the plan), plus training-course evals on Emberflow,
+Vakthros and Uktulut; eval1–17 are pruned at pad 30. Pruning is not compaction:
+only `frames.bin` is cut, so every telemetry and sidecar metric is unchanged.
 
 Ideas, owner brainstorm of 2026-09-15. **Status: open, none decided.**
 

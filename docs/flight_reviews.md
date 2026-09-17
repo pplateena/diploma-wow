@@ -1448,3 +1448,123 @@ seems like reverse is tendant to beeline into some obstacles(terrain pillar)
 i think both models have biases towards turning right when losing detection
 reverse seem to have tendancy to raise yaw(move camera upwards) when wall that has to be passed via raising altitude.
 ```
+
+## g6_wildCircuit_default_dag1  (2026-09-16 10:34:05)
+
+```
+notes             : 
+```
+
+## g6_wildStalom_default_eval7  (2026-09-16 20:28:15)
+
+```
+notes             : recovery is genuinely bad, hesitant to start move camera, doesn't recover in correct direction, doesn't recover by itself too much.
+
+when ring on screen not bad as always
+
+generally recovery behaviour is sometimes can be noticed, but isn't too effectife. Some good patterns like gather altitude, move camera down when looking at sky were noticed.
+```
+
+## g6_wildStalom_default_eval8  (2026-09-16 20:32:22)
+
+```
+notes             : genuinely not bad first quarter, misses middle low altitude+hard terrain part. okayish 3rd quarter.
+
+Recovery behavior worked correctly several times(at start), noticed that when hitting walls it starts rotates enough to start moving again, but stops rotation and starts flying forward near wall without rotating enough close to finish line
+```
+
+## g6_wildStalom_default_eval9  (2026-09-16 20:36:36)
+
+```
+notes             : aggresive recovery, starts with a lag then is very aggresive, and changes direction.
+
+Sometimes still continues to fly forward when losing ring.
+
+Almost solved very hard middle part.
+
+speed policy bugged on last quarter, rotated fully after hitting a wall
+
+Genuinely very promising behavior
+```
+
+## g6_wildStalom_default_eval10  (2026-09-16 20:39:59)
+
+```
+notes             : best ever patterns of recovery behavior. solved the middle part going off the route completely, didn't hit a last wall
+
+Very good behaviour on ring present, best seen recovery behavior off holdout course
+```
+
+## g6_emberflow_default_eval12  (2026-09-16 20:46:00)
+
+```
+notes             : recovered on last seconds, signaling that has very low knowledge on how to recover in this location
+
+genuinely very good
+```
+
+## g6_emberflow_default_eval13  (2026-09-16 20:48:24)
+
+```
+notes             : biased toward turning right on lost cp.
+
+close to none recovery
+
+hesitant to act on detection loss
+
+genuinely bad
+```
+
+## g6_emberflow_default_eval14  (2026-09-16 20:50:15)
+
+```
+notes             : same issues as first flight
+```
+
+## g6_vakthros_default_eval15  (2026-09-16 21:26:47)
+
+```
+notes             : felt bad, maybe bad run seed.
+
+tried to recover, but very hard spots to actually succeed in it. 
+
+need retry
+```
+
+## g6_vakthros_default_eval16  (2026-09-16 21:30:55)
+
+```
+notes             : okay this felt much better
+
+1 big issue that is noticable here, has known hardship with intentianolly losing a lot of altitude, aligns for rotation, but doesn't aling altitude enough.
+
+bad detection at the start causes misbehaving i guess - similar to old models
+
+not bad at avoiding obstacles at hard mid, very reactive, not bad, not best run though, but at the top of what ive witnessed
+```
+
+## g6_wildStalom_default_eval17  (2026-09-16 23:34:49)
+
+```
+notes             : very aggresive on the recoveries. made some really good ones. Probably best ever seen recovery.
+
+generally felt not bad
+```## g6_wildStalom_default_eval18  (2026-09-16 23:55:26)
+
+```
+notes             : it's very aggresive therefore sometimes very good on recoveries, but it's very unstable because of that
+```
+
+## g6_wildStalom_default_eval19  (2026-09-16 23:51:35)
+
+```
+notes             : somethings bugged
+```
+
+## g6_uktulut_default_eval19  (2026-09-16 23:58:36)
+
+```
+notes             : it's very unstablee, doesn't remember the course very good, only sometimes very aggresive turns related to course.
+
+genuinely bad
+```

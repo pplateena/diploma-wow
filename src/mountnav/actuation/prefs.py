@@ -59,6 +59,10 @@ FORM_KEYS: tuple[str, ...] = (
     "ensemble_decay", "ensemble_max",
     "dry_run", "fresh_only", "latency_compensate", "ensemble", "execution",
     "speed_rule",
+    # Plan registration of a live recording (2026-09-16). Remembered because a
+    # DAgger session flies the same course many times in a row and retyping
+    # them is how a run ends up registered under the wrong course.
+    "course", "mount", "mode", "section", "regime",
 )
 
 #: Read on restore, never written again. `chunked` was the boolean that

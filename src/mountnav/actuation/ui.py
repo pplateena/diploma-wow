@@ -46,6 +46,7 @@ the rule or the key injection.
 """
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -63,10 +64,14 @@ from mountnav.actuation.flight_config import (
     changed_lines, form_banner, snapshot, summary_lines, verify_manifest, warnings,
 )
 from mountnav.actuation.prefs import load_prefs, restorable, save_prefs
+from mountnav.recorder.plan import (
+    DEFAULT_MODE, DEFAULT_PLAN_PATH, MODES, SECTIONS_ATLAS,
+    distinct_values, load_plan, next_run_hint, normalize_name, recorded_runs,
+)
 from mountnav.actuation.speed_control import (
     SpeedControlConfig, SpeedController)
 from mountnav.actuation.speed_session import run_speed_test
-from mountnav.actuation.tk_fields import bind_text_editing
+from mountnav.actuation.tk_fields import bind_name_typeahead, bind_text_editing
 from mountnav.actuation.uinput_actuator import COUNTS_PER_DEGREE, UInputActuator
 from mountnav.capture.factory import make_grabber
 from mountnav.perception.dino_head import default_device
@@ -293,6 +298,16 @@ class LiveControlApp:
         self.k_lead_var = tk.StringVar(value=self._pref("k_lead", "3.0"))
         self.pitch_sign_var = tk.StringVar(value=self._pref("pitch_sign", "1.0"))
         self.record_dir_var = tk.StringVar(value="")
+        # Plan registration (2026-09-16). A live recording used to land with no
+        # plan row: `next_run_hint` never saw it, so a later run could reuse its
+        # number, and the label view could only guess its course. These five
+        # fields make a policy flight a registered episode like a recorder one.
+        # `regime` is free text, for the DAgger correction/failure split.
+        self.course_var = tk.StringVar(value=self._pref("course", ""))
+        self.mount_var = tk.StringVar(value=self._pref("mount", ""))
+        self.mode_var = tk.StringVar(value=self._pref("mode", DEFAULT_MODE))
+        self.section_var = tk.StringVar(value=self._pref("section", "dagger"))
+        self.regime_var = tk.StringVar(value=self._pref("regime", ""))
         self.dry_run_var = tk.BooleanVar(value=self._pref("dry_run", False))
         #: Run the rule-based speed controller alongside the policy. Off by
         #: default: it presses real ability keys, and a flight meant to
@@ -391,8 +406,28 @@ class LiveControlApp:
                   bg="#2a2a34", fg=_FG, activebackground="#3a3a48").pack(side="left", padx=(2, 0))
         self._row(form, 11, "record name (blank = don't record)", rec_row)
 
+        plan_row = tk.Frame(form, bg=_BG)
+        _plan = load_plan(DEFAULT_PLAN_PATH)
+        for var, values, width in (
+                (self.course_var, distinct_values(_plan, "course"), 24),
+                (self.mount_var, distinct_values(_plan, "mount"), 14),
+                (self.mode_var, list(MODES), 10),
+                (self.section_var, list(SECTIONS_ATLAS), 13),
+                (self.regime_var, ["", "correction", "failure"], 11)):
+            # state="normal", like the recorder's: a course flown for the first
+            # time is not in the plan yet and still has to be typeable.
+            # `bind_name_typeahead` narrows the dropdown as it is typed into;
+            # it never narrows what can be entered, so the first-flight case
+            # above still works with an empty suggestion list on screen.
+            bind_name_typeahead(
+                bind_text_editing(ttk.Combobox(plan_row, textvariable=var,
+                                               values=values, width=width)),
+                values,
+            ).pack(side="left", padx=(0, 3))
+        self._row(form, 12, "plan: course / mount / mode / section / regime", plan_row)
+
         self._checks = tk.Frame(form, bg=_BG)
-        self._checks.grid(row=12, column=1, sticky="w", pady=(4, 0))
+        self._checks.grid(row=13, column=1, sticky="w", pady=(4, 0))
         # grid-managed rows and pack-managed checkboxes are tracked
         # separately: a hidden widget reports no geometry manager, so asking
         # it at hide-time picks the wrong branch
@@ -417,7 +452,7 @@ class LiveControlApp:
         # make a whole evening's flights steer nothing.
         self.banner = tk.Label(form, text="", font=("monospace", 10, "bold"),
                                fg=_FG, bg=_BG, anchor="w", justify="left")
-        self.banner.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(8, 2))
+        self.banner.grid(row=14, column=0, columnspan=2, sticky="ew", pady=(8, 2))
         for var in (self.steering_var, self.policy_weights_var, self.execution_var,
                     self.speed_rule_var,
                     self.ensemble_var, self.ensemble_decay_var, self.ensemble_max_var,
@@ -560,6 +595,11 @@ class LiveControlApp:
         save_prefs({
             "backend": self.backend_var.get(),
             "steering": self.steering_var.get(),
+            "course": self.course_var.get(),
+            "mount": self.mount_var.get(),
+            "mode": self.mode_var.get(),
+            "section": self.section_var.get(),
+            "regime": self.regime_var.get(),
             "policy": _policy_name(self.policy_weights_var.get()),
             "plan_tick_s": self.plan_tick_var.get(),
             "k_p": self.k_p_var.get(),
@@ -675,7 +715,69 @@ class LiveControlApp:
             return None
         return Path(path_str).stem if path_str else None
 
+    def _plan_fields(self) -> dict:
+        """The plan registration for this flight, or `{}` when no course is
+        set. Empty is legitimate: a scratch flight nobody wants registered."""
+        course = normalize_name(self.course_var.get().strip())
+        if not course:
+            return {}
+        out = {"course": course,
+               "mount": normalize_name(self.mount_var.get().strip()),
+               "section": self.section_var.get().strip(),
+               "mode": self.mode_var.get().strip().lower()}
+        regime = self.regime_var.get().strip()
+        if regime:
+            out["regime"] = regime
+        return out
+
+    def _register_in_plan(self, run_hint: str) -> None:
+        """Append this recording's row to the course plan.
+
+        Written as raw JSON rather than through `plan.save_plan`, which
+        rebuilds every row from `PlanEntry` and would drop the keys the file
+        already carries beyond it (`kind`, `policy`, and now `regime` — all
+        listed in `plan.EDITABLE_FIELDS`). Appending touches one row and
+        leaves the other 54 exactly as they are.
+        """
+        fields = self._plan_fields()
+        if not fields:
+            return
+        try:
+            rows = json.loads(DEFAULT_PLAN_PATH.read_text())
+            if any(r.get("run_hint") == run_hint for r in rows):
+                self._log(f"plan already has a row for {run_hint}")
+                return
+            row = {**fields, "run_hint": run_hint,
+                   "policy": _policy_name(self.policy_weights_var.get())}
+            rows.append(row)
+            DEFAULT_PLAN_PATH.write_text(json.dumps(rows, indent=2) + "\n")
+            self._log(f"registered {run_hint} in {DEFAULT_PLAN_PATH} "
+                      f"({fields['course']} / {fields['mode']} / {fields['section']}"
+                      f"{' / ' + fields['regime'] if 'regime' in fields else ''})")
+        except (OSError, ValueError) as exc:
+            # A recording that happened must not be lost because its
+            # bookkeeping failed - say so and leave the episode alone.
+            self._log(f"could not register {run_hint} in the plan: {exc}", error=True)
+
     def _suggest_record_dir(self) -> None:
+        # With a course set, the name is the atlas one the registry and the
+        # label view expect (`{generation}_{course}_{mode}_{section}{n}`),
+        # numbered past every plan row AND every directory on disk. Typing it
+        # by hand is how `g6_wildStalom_default_eval` lost its `1`.
+        fields = self._plan_fields()
+        if fields:
+            try:
+                suggestion = next_run_hint(fields["course"], fields["mode"],
+                                           fields["section"],
+                                           recorded=recorded_runs(EPISODES_ROOT))
+            except ValueError as exc:
+                self._log(f"cannot generate a name: {exc}", error=True)
+                return
+            current = self.record_dir_var.get()
+            if current in ("", self._last_suggested_record_dir):
+                self.record_dir_var.set(suggestion)
+                self._last_suggested_record_dir = suggestion
+            return
         if self.steering_var.get() == "policy":
             stem = Path(self.policy_weights_var.get().strip()).stem
             if not stem:
@@ -1012,6 +1114,11 @@ class LiveControlApp:
         # makes a later diff of two manifests readable.
         manifest_extra = {
             "kind": "live_policy", "steering": "policy",
+            # Steering and recording ran only inside a race (2026-09-16).
+            "in_race_gate": True,
+            # The same fields the plan row gets, so `audit_episodes` can check
+            # the episode against its row instead of skipping both as unknown.
+            **self._plan_fields(),
             "policy": ref, "policy_weights": str(weights),
             "plan_tick_s": plan_tick_s, "pitch_sign": pitch_sign,
             "execution": "chunked" if chunked else "single_step",
@@ -1433,6 +1540,8 @@ class LiveControlApp:
             # `session_ended` is already queued behind this one and owns the
             # transition, so a review dialog that throws cannot leave the UI
             # in "running" the way it could when the two were the same step.
+            if self._last_record_dir is not None and self._last_record_dir.is_dir():
+                self._register_in_plan(self._last_record_dir.name)
             self._prompt_review(payload)
 
     #: Fixed axes so reviews from different flights can be compared at all -

@@ -30,6 +30,7 @@ from time import perf_counter
 from tkinter import ttk
 
 from mountnav.actuation.speed_control import SpeedController
+from mountnav.actuation.tk_fields import bind_name_typeahead, set_name_options
 from mountnav.actuation.uinput_actuator import COUNTS_PER_DEGREE, UInputActuator
 from mountnav.capture.factory import make_grabber
 from mountnav.recorder.input_capture import InputReader
@@ -246,6 +247,12 @@ class RecorderApp:
         # section is chosen rather than respelled, and a hand-set value from an
         # older run is still offered instead of being quietly unavailable.
         self.section_combo = ttk.Combobox(form, textvariable=self.section_var, width=16)
+        # Type-to-search on the three editable pools (2026-09-16): with ~30
+        # courses in the plan, a name the operator can already spell was still
+        # a scroll. Suggestions only - `state="normal"` stays, so a course
+        # being flown for the first time is typed in exactly as before.
+        for _combo in (self.course_combo, self.mount_combo, self.section_combo):
+            bind_name_typeahead(_combo, ())
         # `readonly`: the mode vocabulary is fixed and a free-typed one would
         # be a new mode nothing else in the project knows about.
         self.mode_combo = ttk.Combobox(form, textvariable=self.mode_var, width=16,
@@ -387,11 +394,14 @@ class RecorderApp:
         self._refresh_combobox_values()
 
     def _refresh_combobox_values(self) -> None:
-        self.course_combo["values"] = sorted({e.course for e in self._plan})
-        self.mount_combo["values"] = sorted({e.mount for e in self._plan})
-        self.section_combo["values"] = list(SECTIONS_ATLAS) + [
+        # `set_name_options`, not `["values"] = ...`: the widget's own
+        # `-values` is whatever the last keystroke filtered it down to, so a
+        # plain assignment here would be undone by the next one typed.
+        set_name_options(self.course_combo, sorted({e.course for e in self._plan}))
+        set_name_options(self.mount_combo, sorted({e.mount for e in self._plan}))
+        set_name_options(self.section_combo, list(SECTIONS_ATLAS) + [
             s for s in distinct_values(self._plan, "section")
-            if s not in SECTIONS_ATLAS]
+            if s not in SECTIONS_ATLAS])
 
     # -- the suggested run name ------------------------------------------
     # `{generation}_{course-first-word}_{mode}_{section-abbrev}{n}`

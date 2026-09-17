@@ -93,7 +93,7 @@ from mountnav.perception.yolo_head import YoloRingDetector  # noqa: E402
 from mountnav.perception_v2.config import PROVENANCE, PerceptionConfig  # noqa: E402
 from mountnav.perception_v2.observe import Observer  # noqa: E402
 from mountnav.perception_v2.record import ObservationWriter  # noqa: E402
-from mountnav.recorder.writer import read_episode  # noqa: E402
+from mountnav.recorder.writer import read_episode, stored_ticks  # noqa: E402
 from mountnav.schemas import Frame  # noqa: E402
 from mountnav.stages import model_path  # noqa: E402
 
@@ -190,8 +190,12 @@ def observe_episode(obs: Observer, ep_dir: Path, out: Path, fp,
                     prefetch: int = 4) -> dict:
     """One episode, start to finish. Returns the stats line's numbers."""
     _manifest, frames, ticks = read_episode(ep_dir)
+    # `frames` is tick-addressed (recorder.writer.read_episode). A pruned
+    # DAgger episode stores frames for a subset of ticks only, so observe
+    # exactly those: `i` below is a TICK index for dense and sparse episodes
+    # alike, which is what index.json's `frame_idx` has always meant.
     n_all = min(len(frames), len(ticks))
-    idx = list(range(n_all))[:limit or None]
+    idx = [int(i) for i in stored_ticks(frames) if i < n_all][:limit or None]
     gh, gw = obs.grid_shape
 
     # a half-finished directory from a previous kill is replaced wholesale,

@@ -1,14 +1,15 @@
 # docs/
 
-Fifteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
+Eighteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
 source of truth for scope, architecture and current phase; nothing here
 overrides it.
 
-Two of them are addressed to Claude Code as much as to a reader, and are listed
+Three of them are addressed to Claude Code as much as to a reader, and are listed
 first because they are load-bearing for that:
 
 | doc | covers |
 |---|---|
+| `SESSION_HANDOVER.md` | **Read first after a compaction.** Where the project is this session, the plan, and which document answers what |
 | `ACTIVE_STAGE.md` | **What stage and generation are active now.** Imported by `.claude/rules/scope.md`, so it is resident in every Claude session. Keep it to what changes at *decision* speed — no episode counts, nothing that goes stale between two commits. Written by the devlog agent on the devlog trigger |
 | `TRIVIA.md` | Commands, the script inventory, where artifacts live, why the environment is Wayland/portal-based. Reference, not instruction — it exists so `CLAUDE.md` does not carry any of it |
 
@@ -52,11 +53,11 @@ behaviour by design; that is the whole reason both documents exist.
 | `FLIGHT_CARD_FORMAT.md` | The mandated card shape — a table of flights, predictions written *before* flying, never edited afterwards. Also the index of current and retired cards |
 | `FLIGHT_CARDS.md` | Current flight cards, append-only (from G6), with Results under each |
 | `G5_FLIGHT_CARD.md` | The gen5 round, complete; to be retired after the G6 round |
-| `flight_reviews.md` | **Written by the live UI, not by hand** (`REVIEW_LOG` in `actuation/ui.py`). 96 flight reviews. Deleting it would make the UI silently recreate an empty one |
+| `flight_reviews.md` | **Written by the live UI, not by hand** (`REVIEW_LOG` in `actuation/ui.py`), appended to on every live flight. Deleting it would make the UI silently recreate an empty one |
 
 ## The record
 
-`devlog.md` — chronological, 12k lines. What was tried, what the numbers were,
+`devlog.md` — chronological, ~15k lines. What was tried, what the numbers were,
 what was decided. **Append only; never retro-edit an entry.** It refers to many
 documents at their pre-2026-09-02 paths, on purpose — rewriting those would
 falsify the record. Add a `deprecated/<group>/` prefix when following one.
@@ -91,7 +92,7 @@ rather than a thing. Prefer a devlog entry.
 
 These live flat rather than in per-group directories. The grouping above is the
 boundary; promote it to real folders when `docs/` next passes ~20 files. At
-fifteen, an index costs nothing and a move costs another reference-repair pass
+eighteen, an index costs nothing and a move costs another reference-repair pass
 — of which this cleanup already needed four.
 
 ## Instructions to Claude are not documents

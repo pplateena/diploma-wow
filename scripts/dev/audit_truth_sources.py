@@ -123,7 +123,11 @@ def path_suffixes(root: Path) -> set[str]:
 
     eps = root / EPISODE_ROOT
     if eps.is_dir():
-        for ep in sorted(p for p in eps.iterdir() if p.is_dir())[:1]:
+        # Every episode, not the first: episodes are not uniform. A pruned one
+        # carries `frames_index.json`, a dense one does not, and sampling only
+        # the first (dense) directory reported every mention of the index as a
+        # dangling reference.
+        for ep in sorted(p for p in eps.iterdir() if p.is_dir()):
             for f in ep.iterdir():          # names only; nothing is opened
                 out.add(f.name)
                 out.add(f"{ep.name}/{f.name}")

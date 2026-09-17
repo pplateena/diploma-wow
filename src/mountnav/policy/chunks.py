@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 
 from mountnav.actuation.uinput_actuator import DEG_PER_COUNT
+from mountnav.recorder.writer import has_frame
 from mountnav.schemas import Tick
 
 
@@ -53,7 +54,8 @@ def extract_chunks(episode_dir: str | Path, ticks: list[Tick], horizon: int,
                    require_in_race: bool = True,
                    require_source: str | None = "human",
                    target_shift: int = 1,
-                   max_gap_s: float = 0.5) -> list[ChunkSample]:
+                   max_gap_s: float = 0.5,
+                   frames=None) -> list[ChunkSample]:
     """One sample per eligible observation tick t (stepped by `stride`):
     target = actions at ticks t+target_shift .. t+target_shift+horizon-1,
     in degrees. `target_shift=1` (default) is the causal minimum — the
@@ -61,7 +63,15 @@ def extract_chunks(episode_dir: str | Path, ticks: list[Tick], horizon: int,
     preceding interval). Larger shifts probe how far after the frame the
     human's response actually lands (reaction latency embedded in the
     demonstrations) — the timing-program sweep axis, docs/devlog.md
-    2026-08-23."""
+    2026-08-23.
+
+    `frames` (the episode's frames as `read_episode` returns them) makes the
+    OBSERVATION tick require a stored frame. A pruned DAgger episode keeps
+    frames only around takeover spans; a sample observing a tick whose frame
+    was dropped has no image to train on, and without this it would surface
+    as a `FrameNotStored` mid-epoch rather than as a smaller sample count.
+    Only the observation tick needs one - targets are actions, read from
+    ticks, which are all still there."""
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")
     if target_shift < 1:
@@ -70,6 +80,8 @@ def extract_chunks(episode_dir: str | Path, ticks: list[Tick], horizon: int,
     samples: list[ChunkSample] = []
 
     for t in range(0, len(ticks) - horizon - (target_shift - 1), stride):
+        if frames is not None and not has_frame(frames, t):
+            continue
         obs = ticks[t]
         if require_source is not None and obs.action.source != require_source:
             continue

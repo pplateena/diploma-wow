@@ -92,9 +92,10 @@ def row_game_times(index: dict, episode_dir: Path | None) -> list[float | None] 
     From `index.json` when observe recorded it (from 2026-09-10). Otherwise
     derived from the episode's ticks through each row's `frame_idx`, which is
     sound for a DENSE episode - `EpisodeWriter.write` stores exactly one frame
-    per tick, so frame row N IS tick N by construction. A sparse episode (none
-    exist yet; RECORDER_FREEZE section 3) would need an explicit frames_index,
-    so this refuses rather than guess if the episode is not dense.
+    per tick, so frame row N IS tick N by construction. A sparse (pruned) episode
+    needs its frames_index, so this refuses rather than guess if the episode is
+    not dense; observe_gen5 records game_time in index.json, so the fallback is
+    only reached for observations older than 2026-09-10.
     """
     if index.get("game_time") is not None:
         return list(index["game_time"])

@@ -41,7 +41,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mountnav.recorder.writer import read_episode
+from mountnav.recorder.writer import bind_frames, read_episode
 
 DEFAULT_CACHE_ROOT = Path("data/frame_cache")
 
@@ -66,7 +66,10 @@ def load_frame_cache(episode_dir: Path, input_hw: tuple[int, int],
     # ONE page-cache copy of the array instead of each holding its own. The
     # cache is small enough (~3.6 GB for the whole clean set) to stay resident,
     # so this reads at RAM speed while making concurrent runs cheap.
-    return np.load(npy, mmap_mode="r")
+    # Rows are stored exactly as `frames.bin` stores them, so a pruned
+    # episode's cache is sparse the same way and gets the same tick binding -
+    # `cache[t]` is tick t in both cases, never row t.
+    return bind_frames(np.load(npy, mmap_mode="r"), Path(episode_dir))
 
 
 def build(episode_dir: Path, input_hw: tuple[int, int],
@@ -75,6 +78,10 @@ def build(episode_dir: Path, input_hw: tuple[int, int],
     npy, meta_path = cache_paths(name, input_hw, root)
     npy.parent.mkdir(parents=True, exist_ok=True)
     _manifest, frames, _ticks = read_episode(Path(episode_dir))
+    # The cache mirrors frames.bin ROW for row, not tick for tick: for a pruned
+    # episode `len(frames)` is the tick count and slicing it is refused, so
+    # read the underlying store. `load_frame_cache` re-applies the binding.
+    frames = getattr(frames, "store", frames)
     n = len(frames)
     h, w = input_hw
     t0 = time.perf_counter()

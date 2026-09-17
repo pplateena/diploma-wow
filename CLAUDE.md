@@ -15,6 +15,7 @@ wins and the document is wrong.
 | what | where |
 |---|---|
 | scope, architecture, phase plan, empirical questions | `PROJECT.md` |
+| where we are right now, after a compaction | `docs/SESSION_HANDOVER.md` |
 | what stage and generation are active *now* | `docs/ACTIVE_STAGE.md` |
 | every live document, grouped, with what each covers | `docs/README.md` |
 | what was tried, the numbers, what was decided | `docs/devlog.md` (append-only) |

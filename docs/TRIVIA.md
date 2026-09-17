@@ -25,13 +25,17 @@ ultralytics and the exact dependency set are installed only there.
 | `label_view.py` | merged labeler + episode viewer + live detector preview (Tk). The primary tool for inspecting episodes and creating ground truth |
 | `replay.py` | the online loop offline against a recorded episode; scores against the human's own recorded actions |
 | `live_control.py` / `live_control_ui.py` | live steering against the real game — CLI and persistent-connection Tk UI |
-| `gen5/train_policy_gen5.py` | **the current policy trainer**, despite the name: perception_v2 plus a composition guard that section-checks every episode on the final union. Produced `g5_bigdata`, `g5_gen3clean`, `g6_baseline`. Its defaults ARE the baseline architecture (`LIVE_BASELINE`, sliding gate) and its holdout defaults to the active stage's |
+| `gen5/train_policy_gen5.py` | **the current policy trainer**, despite the name: perception_v2 plus a composition guard that section-checks every episode on the final union. Produced `g5_bigdata`, `g5_gen3clean` and every g6 policy. Its defaults ARE the baseline architecture (`LIVE_BASELINE`, sliding gate) and its holdout defaults to the active stage's. **Its plan and detection roots still default to gen5**: pass `--course-plan data/course_plan_atlas.json --det-root data/detections/atlas --detections density_lb050_p098_pk050_cur020_nex040`. DAgger runs go in with `--sections clean-optimal --add-episodes <g6 dagger runs>`; weighting with `--mix clean-optimal:0.7,dagger:0.3 --mix-mode oversample` |
 | `gen5/observe_gen5.py` → `gen5/emit_gen5.py` | detector observations (GPU) → detections (CPU). Pass `--plan data/course_plan_atlas.json`, `--out-root data/observations/atlas` (observe) and `--obs-root data/observations/atlas --out-root data/detections/atlas` (emit) — the stage-partitioned roots the labeller also reads |
 | `train_policy.py` / `train_policy_v2.py` | older trainers: v1 MVP, and the perception_v2 trainer that produced `g3_pass_split`. Superseded |
 | `label_stats.py` | consistency review of a stage's label set |
 | `ring_map_stats.py` | report over `data/courses_routes/`, mode-aware |
 | `extract_vision_store.py` / `verify_vision_store.py` | lift labelled frames out of episodes before retirement, and verify them byte-for-byte while both copies exist |
 | `build_frame_cache.py` / `cache_detections.py` | the durable derivative tiers |
+| `prune_takeover_frames.py` | keep only the frames around takeover spans (`--pad`, default 10; eval flights use 30), byte-verified, sidecars untouched; needs free space equal to the kept size |
+| `score_eval.py` | live-flight metrics from ticks + policy rows (takeover%, commit, yaw reversals, losses, takeover disagreement) |
+| `ring_eval.py` | per-ring metrics against a hand-marked route (`--route data/courses_routes/...`) |
+| `takeover_map.py` | spatial clustering of takeover onsets |
 | `gen_fields.py` | regenerate `src/mountnav/fields.py` from `addon/MountNavTelemetry/fields.lua` |
 | `dev/commit_context.py` | one-shot repository report for the commit agent |
 | `dev/audit_episodes.py` | every episode against its plan row and manifest, plus integrity; exits nonzero on conflict |
@@ -47,8 +51,8 @@ Subdirectories:
 - `gen5/`, `perception/` — generation-specific tooling.
 - `diagnostics/` — one-off hardware, capture and input calibration. Not part of
   routine development.
-- `mvp/` — retired 2026-09-05 along with the episodes its numbers came from.
-  Empty; the numbers survive in `docs/devlog.md`.
+- `mvp/` — retired 2026-09-05 along with the episodes its numbers came from, and
+  deleted; the numbers survive in `docs/devlog.md`.
 
 ## Where artifacts live
 

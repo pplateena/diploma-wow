@@ -30,6 +30,7 @@ from time import perf_counter
 from tkinter import colorchooser, filedialog, ttk
 from typing import Callable
 
+from mountnav.actuation.tk_fields import bind_name_typeahead
 from mountnav.perception.coherence import CoherenceConfig
 from mountnav.perception.boxes import DEFAULT_IOS_THRESHOLD
 from mountnav.perception.fallback import FallbackDetector
@@ -1697,9 +1698,13 @@ class TimelineScreen:
                      anchor="w").grid(row=i, column=0, sticky="w", padx=(10, 8), pady=3)
             v = tk.StringVar(value=str(getattr(cur, f)))
             vars_[f] = v
-            ttk.Combobox(win, textvariable=v, values=choices[f],
-                         width=max(28, *(len(c) for c in choices[f] or [""]))
-                         ).grid(row=i, column=1, sticky="ew", padx=(0, 10), pady=3)
+            # Type-to-search: the same pick-a-name fields the recorder and the
+            # live-control plan row have, and the same pools behind them.
+            bind_name_typeahead(
+                ttk.Combobox(win, textvariable=v, values=choices[f],
+                             width=max(28, *(len(c) for c in choices[f] or [""]))),
+                choices[f],
+            ).grid(row=i, column=1, sticky="ew", padx=(0, 10), pady=3)
 
         status = tk.Label(win, text="", font=("monospace", 9), fg=_FAIL, bg=_BG)
         status.grid(row=len(EDITABLE_FIELDS) + 1, column=1, sticky="w", padx=(0, 10))

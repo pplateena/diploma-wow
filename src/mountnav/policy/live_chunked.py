@@ -45,6 +45,7 @@ import numpy as np
 import torch
 
 from mountnav import fields as F
+from mountnav.in_race import STOP, InRaceGate
 from mountnav.actuation.base import Actuator
 from mountnav.actuation.live_input import (
     PRESS_ABILITY, LiveInputMonitor, ability_name)
@@ -307,7 +308,7 @@ def run_chunked_policy_control(
     ensemble: bool = False, ensemble_decay: float = 0.3,
     ensemble_max_plans: int = 8,
     record_dir: Path | None = None, record_manifest_extra: dict | None = None,
-    record_on_arm: bool = True,
+    record_on_arm: bool = True, in_race_gate: bool = True,
     speed_controller=None,
     stop_event: threading.Event | None = None,
     status_interval_s: float = 1.0, on_status: Callable[[dict], None] | None = None,
@@ -392,6 +393,12 @@ def run_chunked_policy_control(
     last_status_t = perf_counter()
     writer: EpisodeWriter | None = None
     sidecar = None
+    gate = InRaceGate(in_race_gate)
+    # Start disarmed, always. The UI reuses one monitor across flights, so a
+    # session could otherwise inherit the previous one's arm latch and begin
+    # steering the moment it started (owner, 2026-09-16).
+    if hasattr(monitor, "disarm"):
+        monitor.disarm()
     manifest: dict | None = None
     last_latency_ms = 0.0
     # Speed-rule tallies for the status line. Named `rule_*` because
@@ -429,6 +436,15 @@ def run_chunked_policy_control(
             telem = decoded.telem if decoded is not None else None
             seq = decoded.seq if decoded is not None else -1
             cropped = image[F.BLOCK_PX:]
+
+            # -- in-race gate (2026-09-16) ---------------------------------
+            # The gate only ever takes control AWAY: a race ending stops
+            # steering and recording, a race starting does not begin them.
+            # Arming stays the operator's (owner).
+            if gate.update(telem) == STOP:
+                _log("race over - stopping steering and recording")
+                break
+
             frame = Frame(seq=seq, t_capture=t_capture, image=cropped, telem=telem)
             with frame_lock:
                 latest_frame["frame"] = frame

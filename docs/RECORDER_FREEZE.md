@@ -8,14 +8,14 @@ atlas episode recorded under it, exactly as changing the telemetry strip layout
 invalidates every episode ever recorded. If a change is genuinely needed, it
 gets a new stage, not an edit.
 
-> **Implementation status, audited 2026-09-10.** Not every section below is
+> **Implementation status, audited 2026-09-17.** Not every section below is
 > built. Read this before trusting that the code does what a section says.
 >
 > | § | rule | status |
 > |---|---|---|
 > | 1 | join on `game_time` | **implemented** for the training path (2026-09-10): detection rows carry `game_time` and the trainer joins on it. Sets emitted earlier still join on `seq`. |
-> | 2 | explicit `frames_index` | **not implemented.** No code writes it and no atlas episode has one. Harmless for every episode recorded so far: all 38 are dense (frames == ticks, verified), and `EpisodeWriter.write` stores exactly one frame per tick, so row N *is* tick N by construction. A `frames_index` only carries information once a writer stores frames for a subset of ticks — which is §3. |
-> | 3 | sparse takeover episodes | **not implemented.** Takeover recording is dense today. §2 and §3 are one design and must land together, before any sparse recording. Until then, anything that derives a binding from `frame_idx` refuses a non-dense episode rather than guess (`emit_gen5.row_game_times`). |
+> | 2 | explicit `frames_index` | **implemented on the read side** (2026-09-16). `scripts/prune_takeover_frames.py` writes `frames_index.json` when it prunes a DAgger episode; `recorder.writer.read_episode` binds rows to ticks through it by `game_time`, cross-checked against `frame_idx`, and returns tick-addressed `SparseFrames` - a tick with no stored frame raises `FrameNotStored` (a `KeyError`). The detection pass, frame cache, chunk extraction and trainer read through it (`tests/test_sparse_frames.py`). The label view (`viewer/timeline_screen.py`) does **not** yet handle `SparseFrames`. The **writer** still records dense. |
+> | 3 | sparse takeover episodes | **after the fact only.** Recording is dense; sparseness is produced by pruning a finished DAgger episode (pad 10) or eval flight (pad 30) (keep takeover spans ± pad frames, byte-verified, sidecars untouched, manifest `frames_pruned`). Pruning in the writer itself is not built. |
 > | 5 | raw frames as a staging tier | **overruled by the owner, 2026-09-10** — see §5. |
 
 ---

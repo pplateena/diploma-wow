@@ -34,6 +34,7 @@ from time import perf_counter, sleep
 from typing import Callable
 
 from mountnav import fields as F
+from mountnav.in_race import IN_RACE_STOP_TICKS
 from mountnav.actuation.speed_control import SpeedController
 from mountnav.recorder.input_capture import InputReader
 from mountnav.recorder.writer import EpisodeWriter
@@ -58,19 +59,9 @@ _KNOWN_ABILITIES = ("surge", "ascent", "whirl", "brake")
 #: tick or a key pressed once stays down until the next press.
 _NO_PRESS = "none"
 
-#: Consecutive *decoded* `in_race == False` ticks required to end a recording.
-#:
-#: Sized off what the decoder actually does. `decode_strip` verifies a
-#: checksum and degrades to `None` on any failure (never a wrong value), so a
-#: decoded `False` is trustworthy and the only thing to debounce is a genuine
-#: one-or-two-tick gap in the addon's own flag between events — plus the
-#: occluded-strip case, which arrives as `None` and is treated as *no
-#: information* below rather than as a False. At the ~47 fps sustained in
-#: PROJECT.md §6's Phase 1 table, 5 ticks is ~0.1 s: far shorter than any real
-#: race end (nothing follows a finish that could re-enter a race that fast) and
-#: comfortably longer than any single-frame blip. Recorded runs measure 0
-#: decode failures, so this is belt-and-braces, not a routine occurrence.
-IN_RACE_STOP_TICKS = 5
+#: Re-exported: the gate now also ends a LIVE session, so the rule and its
+#: debounce live in one module (`mountnav.in_race`) instead of two.
+IN_RACE_STOP_TICKS = IN_RACE_STOP_TICKS
 
 
 def addon_version() -> str:

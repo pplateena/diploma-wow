@@ -648,6 +648,27 @@ def test_the_fix_reaches_the_fields_the_user_types_in(root):
     assert bind_text_editing(ttk.Combobox(root)).bind("<<Paste>>")
 
 
+def test_the_plan_row_fields_type_to_search(app):
+    """All five of course / mount / mode / section / regime, in the window as
+    it is actually built - the rule itself is covered in
+    `test_name_typeahead.py`. Still editable: the first flight of a new course
+    is typed into these, so filtering may only narrow the suggestions."""
+    from tkinter import ttk
+
+    def descendants(w):
+        for child in w.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    window, _store = app
+    fields = [w for w in descendants(window.root)
+              if isinstance(w, ttk.Combobox) and w.bind("<KeyRelease>")]
+    assert len(fields) == 5, [list(w["values"]) for w in fields]
+    assert all(str(w.cget("state")) == "normal" for w in fields)
+    assert any("default" in list(w["values"]) for w in fields)      # mode
+    assert all(w.bind("<<Paste>>") for w in fields)   # composed, not replaced
+
+
 def test_paste_replaces_a_partial_selection_in_a_text_box(root):
     """`Text` indices are "line.col", so the cursor move has to speak both
     index languages."""
@@ -1280,3 +1301,94 @@ def test_the_speed_status_line_survives_telemetry_that_never_decoded(app):
                    "counts": {}, "reason": "no telemetry"})
     text = built.status_label.cget("text")
     assert "n/a" in text and "none yet" in text and "no telemetry" in text
+
+
+# ---------------------------------------------------------------------------
+# plan registration of a live recording (2026-09-16)
+# ---------------------------------------------------------------------------
+# A policy flight used to land with no plan row: `next_run_hint` could not see
+# it, the label view could only guess its course, and the name was typed by
+# hand - which is how `g6_wildStalom_default_eval` lost its `1`.
+
+class _PlanStub:
+    """The real methods under test, bound to a stub with no Tk and no display."""
+    _plan_fields = LiveControlApp._plan_fields
+    _register_in_plan = LiveControlApp._register_in_plan
+
+    def __init__(self, **fields):
+        class _V:
+            def __init__(self, v): self._v = v
+            def get(self): return self._v
+        self.course_var = _V(fields.get("course", ""))
+        self.mount_var = _V(fields.get("mount", ""))
+        self.mode_var = _V(fields.get("mode", "default"))
+        self.section_var = _V(fields.get("section", "dagger"))
+        self.regime_var = _V(fields.get("regime", ""))
+        self.policy_weights_var = _V(fields.get("policy", "atlas/policies/g6_baseline"))
+        self.logs: list[str] = []
+
+    def _log(self, msg, error=False):
+        self.logs.append(msg)
+
+
+def _plan_file(tmp_path, rows):
+    p = tmp_path / "course_plan.json"
+    p.write_text(json.dumps(rows, indent=2) + "\n")
+    return p
+
+
+def test_no_course_means_no_plan_row(tmp_path, monkeypatch):
+    """A scratch flight nobody wants registered stays unregistered."""
+    plan = _plan_file(tmp_path, [])
+    monkeypatch.setattr("mountnav.actuation.ui.DEFAULT_PLAN_PATH", plan)
+    app = _PlanStub(course="")
+    assert app._plan_fields() == {}
+    app._register_in_plan("whatever")
+    assert json.loads(plan.read_text()) == []
+
+
+def test_a_recorded_flight_is_registered_with_its_regime(tmp_path, monkeypatch):
+    plan = _plan_file(tmp_path, [{"course": "river_rapids", "run_hint": "g6_river_default_opt1"}])
+    monkeypatch.setattr("mountnav.actuation.ui.DEFAULT_PLAN_PATH", plan)
+    app = _PlanStub(course="River Rapids", mount="quilan", mode="default",
+                    section="dagger", regime="correction")
+    app._register_in_plan("g6_river_default_dag1")
+    rows = json.loads(plan.read_text())
+    assert len(rows) == 2
+    row = rows[-1]
+    assert row["run_hint"] == "g6_river_default_dag1"
+    assert row["course"] == "River_Rapids"        # normalised, spaces out
+    assert row["section"] == "dagger" and row["mode"] == "default"
+    assert row["regime"] == "correction"
+    assert row["policy"] == "g6_baseline"         # which model flew it
+
+
+def test_registering_twice_does_not_duplicate_the_row(tmp_path, monkeypatch):
+    plan = _plan_file(tmp_path, [])
+    monkeypatch.setattr("mountnav.actuation.ui.DEFAULT_PLAN_PATH", plan)
+    app = _PlanStub(course="river_rapids")
+    app._register_in_plan("g6_river_default_dag1")
+    app._register_in_plan("g6_river_default_dag1")
+    assert len(json.loads(plan.read_text())) == 1
+
+
+def test_a_broken_plan_never_loses_the_recording(tmp_path, monkeypatch):
+    """The episode is already on disk; bookkeeping failure must not raise."""
+    plan = tmp_path / "course_plan.json"
+    plan.write_text("{ not json")
+    monkeypatch.setattr("mountnav.actuation.ui.DEFAULT_PLAN_PATH", plan)
+    app = _PlanStub(course="river_rapids")
+    app._register_in_plan("g6_river_default_dag1")     # must not raise
+    assert any("could not register" in m for m in app.logs)
+
+
+def test_the_plan_row_keeps_keys_save_plan_would_drop(tmp_path, monkeypatch):
+    """`plan.save_plan` rebuilds rows from `PlanEntry` and drops `regime` and
+    `policy`. Appending raw JSON is why they survive."""
+    from mountnav.recorder.plan import load_plan
+    plan = _plan_file(tmp_path, [])
+    monkeypatch.setattr("mountnav.actuation.ui.DEFAULT_PLAN_PATH", plan)
+    _PlanStub(course="river_rapids", regime="failure")._register_in_plan("g6_river_default_dag2")
+    assert json.loads(plan.read_text())[0]["regime"] == "failure"
+    entry = load_plan(plan)[0]                    # still a valid PlanEntry
+    assert entry.run_hint == "g6_river_default_dag2" and entry.section == "dagger"

@@ -22,10 +22,11 @@ The parts that get violated by accident:
   of anything.
 - **Stored frames are anonymous.** The recorder writes `image[F.BLOCK_PX:]`,
   cropping the telemetry strip, so a frame carries no identity of its own.
-  The freeze specifies an explicit `frames_index`, but **it is not built** (nor
-  is §3's sparse takeover storage): today every episode is dense and row N is
-  tick N by construction. Anything that relies on that must refuse a
-  non-dense episode, never guess. See the status table in the freeze.
+  **Pruned episodes are sparse** (DAgger runs, eval flights): `frames_index.json`
+  binds rows to ticks by `game_time`, and `read_episode` returns tick-addressed
+  `SparseFrames` that raise `FrameNotStored` on a tick with no frame. Recording
+  itself is still dense. Never index `frames.bin` rows as ticks; go through
+  `read_episode`. See the status table in the freeze.
 - **Raw frames are retained.** The owner overruled the freeze's staging-tier
   rule on 2026-09-10: raw is not deleted. Compression is under consideration,
   pending a test of labelling at 960 px.

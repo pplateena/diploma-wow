@@ -1156,8 +1156,9 @@ the feature set, and varies only data.
 
 - [x] **Recorder freeze** (`docs/RECORDER_FREEZE.md`). `game_time` is the join
   anchor, never `seq` (16-bit; it wrapped mid-recording in 5 of 38 episodes) and
-  never row position. Its §2 `frames_index` and §3 sparse takeover storage are
-  specified but **not built** — see the freeze's status table. Raw frames are
+  never row position. Its §2 `frames_index` is built on the read side and §3
+  sparseness is produced by post-hoc pruning; sparse recording in the writer is
+  not built — see the freeze's status table. Raw frames are
   retained by owner decision, not deleted.
 - [x] **The g6 clean-optimal set.** 38 episodes, 124,313 ticks, 19 courses, each
   flown in `default` and `reverse`. Registry `data/course_plan_atlas.json`. Three
@@ -1170,19 +1171,31 @@ the feature set, and varies only data.
   limitation: `wild_preserve_circuit`, a training course, sits 138 yd away
   (course-mean centroids) and shares its terrain. The next-nearest course is
   925 yd away.
-- [x] **Detector caches** for all 38 with the hybrid stage's detectors (atlas has
-  none of its own), emitted under the exact variant the baselines used.
+- [x] **Detector caches** for all 74 clean-optimal + DAgger g6 episodes with the
+  hybrid stage's detectors (atlas has none of its own), emitted under the exact
+  variant the baselines used. Eval flights have none.
 - [x] **The trainer's defaults are the baseline architecture** (`LIVE_BASELINE`,
   18 columns, sliding gate). They were a 14-column, `any`-gate configuration older
   than every surviving model.
 - [x] **Matched baseline `g6_baseline`** — identical architecture and
   hyperparameters to `g3_pass_split` / `g5_bigdata` / `g5_gen3clean`; only the
   data differs.
-- [ ] **Ring maps** — hand-marked in `label_view`, stored under
-  `data/courses_routes/`. Only a plan-sourced course may key a route file.
+- [~] **Ring maps** — hand-marked in `label_view`, stored under
+  `data/courses_routes/`. Only a plan-sourced course may key a route file. First
+  route: `wild_preserve_stalom` default, 25 rings, scored by `scripts/ring_eval.py`;
+  no other course marked.
 - [ ] **Atlas labels and an atlas detector.**
-- [ ] **Sparse takeover recording + `frames_index`** (freeze §2-§3), before any
-  DAgger round.
+- [x] **`frames_index` + post-hoc pruning** (freeze §2, read side) — built for the
+  DAgger round; `read_episode` serves pruned episodes by tick.
+- [ ] **Sparse recording in the writer** (freeze §3).
+- [x] **DAgger round 1** — 36 episodes over 18 courses, correction + failure each.
+- [x] **Clean+DAgger policies** — `g6_clean_dag` (9.7%), `g6_clean_dag_w30` (30%),
+  `g6_clean_dag_w50` (50%); flown on the holdout and training courses.
+  **`g6_clean_dag_w30` is the reference** (owner, 2026-09-17).
+- [ ] **Capture stall** — the synchronous frame write in the live loop blocks on a
+  nearly full disk (eval17). Not fixed.
+- [ ] **Label view on pruned episodes** — `timeline_screen` does not handle
+  `SparseFrames`.
 
 Known, measured, and deliberately not changed for the baseline: `@facing_rate`
 holds the last turn rate across an unchanged heading, because its design assumed
@@ -1329,7 +1342,7 @@ is at the end.
   data actually retained after the audit, not the older all-runs 66.1% figure that
   included 19 discarded episodes. Over all nine gen5 runs detection is 67.2%, so the
   generation as a whole is **1.2pp below** the data it replaced and vakthros is the
-  reason. Vakthros is 40% of the current training set, so this compounds with
+  reason. Vakthros was 40% of the gen5 training set, so this compounds with
   everything else measured there (§6 Phase 13). Whether it is course lighting, ring
   spacing, or a label-distribution gap is unmeasured.
 - **V12.** *Is there any structural record of a flight's outcome?* Today there is none:
@@ -1338,6 +1351,82 @@ is at the end.
   metrics that survive compaction (`yawrev/s`, `|yaw|`, `commit`). The open question is
   whether the review fields are worth reviving as a discipline, or whether free text
   should be accepted as the only channel and the tooling simplified to match.
+- **V13.** *Does a direction-balanced training set remove the turn bias?* (owner,
+  2026-09-17) Every g6 DAgger model loses the ring and then turns one way by default,
+  and the way flips between models: `g6_clean_dag_w30` right (68% of stable
+  dropout events), `g6_clean_dag` and `g6_clean_dag_w50` left (41%, 26%). The idea:
+  rebalance the chunks before training to 50/50 left/right and 50/50 up/down, by
+  each chunk's net commanded yaw and pitch. Open design points:
+  - Resampling to balance keeps real data but repeats it.
+  - Mirroring (flip the frame, negate yaw and `uv.0`) would give real balance for
+    left/right. It is not free here: the game UI is not symmetric and courses have
+    handedness. Up/down cannot be mirrored at all.
+  - The bias shows up on detection loss, so balancing the whole set may not reach it;
+    balancing only the no-detection chunks is the narrower test.
+- **V14.** *Where should the next DAgger round be collected?* (owner, 2026-09-17)
+  Retrain `g6_clean_dag_w30`'s recipe with human takeover chunks from the holdout
+  course's eval flights added, in two arms:
+  - **per error cluster**: one model per spatial takeover cluster
+    (`takeover_map` / `ring_eval` measure 3);
+  - **all clusters at once**.
+
+  Which cluster's data moves the live result most says where DAgger collection pays
+  off, and all-at-once measures what real course-specific corrections are worth.
+  Takeover chunks only, so the clean route itself is not taught.
+
+  **It still exposes the holdout.** The added chunks are frames and terrain from
+  `wild_preserve_stalom`, so those models are no longer scored on an unseen course.
+  They need their own control (plain `w30` flown in the same session) and cannot sit
+  in the same table as the unseen-course numbers. The eval flights have no detections
+  yet, and they are pruned at pad 30.
+- **V15.** *Does a second DAgger round beat reweighting the first?* (driver
+  suggestion, 2026-09-17) Mix weight 0 → 30% was the largest live change of g6, but
+  there are only 6,315 unique DAgger chunks; `g6_clean_dag_w50` repeats each ~9×, and
+  more weight bought aggression at the cost of stability ("very unstable", and a
+  "doesn't remember the course" flight on Uktulut). The iterative DAgger step:
+  - fly `g6_clean_dag_w30`, record the owner's corrections of *its* mistakes, retrain;
+  - prune the new runs at **pad 30, not 10**. At pad 10 the exact-state filter
+    discarded 46% of DAgger chunks, mostly at span starts with too little history
+    behind them.
+- **V16.** *How much of the failure is detection?* (driver suggestion, 2026-09-17)
+  Over 123 holdout takeover onsets: 54% start with the ring behind and never
+  approached, 19% with the ring ahead but undetected, 11% as close misses. About half
+  of the "behind" onsets had the ring unseen on approach. Detection is implicated in
+  at most ~45%; the rest are control and recovery.
+  - The detector was trained on 2,271 hybrid-stage labels, none from atlas courses.
+  - `current` presence is 72.4% on clean-optimal frames but 40.7% on DAgger frames,
+    the off-route states recovery happens in.
+
+  Measure before labelling:
+  1. label ~300 off-route frames from DAgger and eval runs as a test set, to separate
+     detector misses from rings that are not in view;
+  2. retrain YOLO on 50/75/100% of the existing labels — a flat curve says more random
+     labels will not help.
+
+  Predicted, low confidence: targeted off-route labels raise recovery-state presence
+  ~41 → ~55% and cut onsets 10–20%. Random extra labels do little. Any detector change
+  shifts the policy's inputs, so every policy must be retrained. More clean-optimal
+  data is predicted negligible: halving it (the mode models) cost rmse 0.726 → 0.738
+  and was near-tied live.
+- **V17.** *Does a held last-seen screen position fix the recovery direction?* (driver
+  suggestion) Models turn toward the true ring on only 56–69% of detection losses, and
+  the default direction flips between models (`w30` right; `clean_dag`, `w50` left).
+  v2 deliberately dropped held positions (`features_v2` "age" rationale), but recovery
+  is exactly the stale-target case. One new column (e.g. last detected `uv` held after
+  loss), A/B on `w30`'s recipe. Pairs with V13.
+- **V18.** *Does temporal context help recovery?* (driver suggestion) The policy sees
+  one tick of features (`history 1`) and predicts 8 ticks (~0.18 s), while a recovery
+  takes seconds. Cheapest test: `--history 4`, which the trainer already supports; a
+  small recurrent layer is the larger step. Separately, fine-tuning the last ResNet
+  block matters most in recovery, where the gate opens the image branch and frozen
+  ImageNet features see sky, walls and terrain. It risks overfitting the few DAgger
+  frames.
+- **V19.** *Is pitch trustworthy enough to train altitude behaviour?* Yaw's
+  counts-per-degree was confirmed against telemetry (V7); pitch's constant and sign
+  never were. From 30% DAgger share up, holdout pitch error is worse than predicting
+  zero (`w30` 0.669, `w50` 0.707 vs 0.649). The owner reports altitude alignment
+  failures (Vakthros eval16). Verify pitch before any altitude or smoothness work
+  that leans on it.
 
 ---
 

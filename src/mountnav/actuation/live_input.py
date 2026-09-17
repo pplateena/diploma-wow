@@ -160,6 +160,19 @@ class LiveInputMonitor:
         with self._lock:
             return self._armed
 
+    def disarm(self) -> None:
+        """Drop the arm latch.
+
+        The UI builds ONE monitor when it connects and reuses it for every
+        flight (`actuation.ui`), so `armed` survives a session: after a race
+        ended the next Start inherited the previous flight's armed state and
+        the policy took the stick with no key pressed (owner, 2026-09-16).
+        Every live loop calls this before its first tick, so arming is always
+        a deliberate press in THIS session.
+        """
+        with self._lock:
+            self._armed = False
+
     @property
     def mouse_right(self) -> bool:
         with self._lock:

@@ -130,8 +130,8 @@ from mountnav.policy.training_gen5 import (
     MixUnachievable, apply_mix, assemble_features, build_episode_matrices,
     collect_samples, composition, default_purge_ticks, detections_dir,
     detections_provenance, fit_normalization, format_composition, frame_cache_report,
-    mixed_composition, normalize_all, parse_mix, segment_holdout,
-    select_episodes,
+    format_state_filter, mixed_composition, normalize_all, parse_mix,
+    restrict_to_exact_state, segment_holdout, select_episodes,
 )
 # gate resolution is imported, not recopied, so the two generations cannot
 # drift: `gate_columns` resolves columns BY NAME and hard-errors when a gate
@@ -417,6 +417,27 @@ def main(argv: list[str] | None = None) -> None:
     holdout_chunks = collect_samples(sel.holdout, args.horizon, args.stride,
                                      require_in_race, args.target_shift,
                                      max_gap_s=args.max_gap_s)
+    # A selected episode that does not load is not a warning. Every episode
+    # here was named by a section, a --add-episodes or a --holdout, so losing
+    # one silently changes the experiment - and a pruned episode whose frame
+    # binding disagrees with itself fails exactly here, by design.
+    failed = [ec for ec in train_chunks + holdout_chunks if not ec.loaded]
+    if failed:
+        raise SystemExit("\nREFUSING TO TRAIN — selected episode(s) did not load:\n"
+                         + "\n".join(f"  {ec.ref.name}: {ec.error}" for ec in failed))
+    # Pruned DAgger episodes: keep only chunks whose detection-memory columns
+    # match what a dense recording would have produced (exact_state_mask).
+    state_stats = []
+    if det_dir.exists():
+        train_chunks, st_train = restrict_to_exact_state(train_chunks, spec, det_dir)
+        holdout_chunks, st_hold = restrict_to_exact_state(holdout_chunks, spec, det_dir)
+        state_stats = st_train + st_hold
+        print()
+        print(format_state_filter(state_stats))
+    elif any(ec.observed is not None for ec in train_chunks + holdout_chunks):
+        print("\n  (pruned episodes selected but no detection set yet - the "
+              "exact-state filter has not run, so the counts below are an "
+              "upper bound)")
     seg_outcome = None
     if args.holdout_fraction is not None:
         train_chunks, seg_holdout, seg_outcome = segment_holdout(
@@ -440,9 +461,6 @@ def main(argv: list[str] | None = None) -> None:
     print(format_composition("TRAINING SET", train_chunks))
     print()
     print(format_composition("HOLDOUT SET", holdout_chunks))
-    failed = [ec for ec in train_chunks + holdout_chunks if not ec.loaded]
-    for ec in failed:
-        print(f"  WARNING: {ec.ref.name} did not load ({ec.error})")
 
     # ---- mix
     train_samples = [s for ec in train_chunks for s in ec.samples]
@@ -508,9 +526,11 @@ def main(argv: list[str] | None = None) -> None:
         for ec in holdout_chunks if ec.ref.split == "segment"
         for sp in seg_outcome.splits
         if sp.episode == ec.ref.name and sp.span}
+    observed = {str(ec.ref.path): ec.observed for ec in train_chunks
+                if ec.samples and ec.observed is not None}
     mean, std = fit_normalization(
         {k: v for k, v in raw_mats.items() if k in train_paths}, spec,
-        exclude=seg_spans)
+        exclude=seg_spans, observed=observed)
     mats = normalize_all(raw_mats, mean, std)
     train_features = assemble_features(train_samples, mats, spec)
     holdout_features = assemble_features(holdout_samples, mats, spec)
@@ -639,6 +659,12 @@ def main(argv: list[str] | None = None) -> None:
              "available": r.available, "delivered": r.delivered}
             for r in mix_outcome.rows],
         "mix_notes": [] if mix_outcome is None else list(mix_outcome.notes),
+        # ---- pruned episodes (2026-09-16)
+        "normalization_ticks": "observed ticks only for pruned episodes",
+        "exact_state_filter": [
+            {"episode": s.episode, "before": s.before, "after": s.after,
+             "observed_ticks": s.observed_ticks, "n_ticks": s.n_ticks}
+            for s in state_stats],
         # ---- chunking / optimisation
         "n_train_chunks": len(train_samples),
         "n_holdout_chunks": len(holdout_samples),

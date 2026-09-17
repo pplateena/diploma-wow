@@ -14082,3 +14082,1170 @@ Two facts bear on it:
 - eval6's unfiltered right-turn excess (p 0.012) against its stable-event
   null. Which of the two event definitions answers the owner's question is not
   decided here.
+
+## 2026-09-16 [13:51] — The DAgger set is 12 episodes over 6 courses, not 4, and every one carries its own plan row; the arming carry-over cost `g6_ruby_default_dag2` 461 pre-race ticks with the policy steering on **442** of them (not 389); pruning kept 8,919 of 31,019 frames (28.75%), 191.5 GB -> 55.1 GB
+
+Follows [21:55]. Everything here was re-derived between 13:20 and 13:51 at
+`HEAD` `3f1f91c` with a dirty tree — `in_race.py`, `prune_takeover_frames.py`,
+`SESSION_HANDOVER.md` and the UI/prefs changes are all uncommitted. Sources
+read: `data/course_plan_atlas.json`, and each DAgger episode's
+`manifest.json`, `ticks.jsonl`, `policy.jsonl` and `frames_index.json`.
+**`frames.bin` was never opened** (only its byte length). The recording
+session was still running while this was written, so every count below is a
+snapshot at 13:51, not a closed set.
+
+### Apparatus
+
+- **The design** (owner): each course flown twice with `g6_baseline` — a
+  **correction** run (early intervention, fighting for the best line) and a
+  **failure** run (late intervention after the policy fails, recover, then
+  intervene again right after a missed checkpoint is recaptured). Registered
+  as `section: dagger` with `regime: correction|failure`.
+- **Spans** are maximal runs of `takeover == true` in `policy.jsonl`. Duration
+  is last minus first `t_capture` of the span. Takeover ticks are bound to
+  telemetry one-to-one by `t_capture == t_tick`; no episode has a
+  `policy_full.jsonl` and none is compacted, so the `takeover_pct` trap does
+  not apply here. `seq` is never joined on.
+- **Chunk count** is `extract_chunks`' own footprint applied to the spans:
+  horizon 8 + `target_shift` 1 = 9 consecutive ticks per sample, all of source
+  `human`, so a span of L ticks yields `max(0, L-8)`. This is an upper bound —
+  it ignores `require_rmb` and `max_gap_s`, which only ever remove samples.
+
+### The set on disk at 13:51
+
+**12 g6 DAgger episodes, 6 courses, both regimes each** — wild_preserve_circuit,
+ruby_lifeshrine_loop, flashfrost_flyover, wingrest_roundabout, uktulut_coaster,
+emberflow_flight. A 13th, `g6_apex_default_dag1`, appeared mid-measurement and
+has no manifest yet. All 12 have a plan row in `data/course_plan_atlas.json`
+with `regime` and `policy: g6_baseline` intact.
+
+| episode | regime | ticks | tko ticks | tko% | spans | median span s | chunks |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `g6_wildCircuit_default_dag1` | correction | 2,482 | 489 | 19.70 | 16 | 0.53 | 361 |
+| `g6_wildCircuit_default_dag2` | failure | 4,427 | 948 | 21.41 | 16 | 1.06 | 820 |
+| `g6_ruby_default_dag1` | correction | 3,025 | 510 | 16.86 | 21 | 0.44 | 342 |
+| `g6_ruby_default_dag2` | failure | 4,504 | 870 | 19.32 | 18 | 1.00 | 734 |
+| `g6_flashfrost_default_dag1` | correction | 3,313 | 727 | 21.94 | 23 | 0.56 | 543 |
+| `g6_flashfrost_default_dag2` | failure | 5,078 | 914 | 18.00 | 10 | 1.51 | 834 |
+| `g6_wingrest_default_dag1` | correction | 3,156 | 530 | 16.79 | 23 | 0.38 | 346 |
+| `g6_wingrest_default_dag2` | failure | 5,034 | 1,060 | 21.06 | 18 | 1.07 | 916 |
+| `g6_uktulut_default_dag1` | correction | 2,389 | 402 | 16.83 | 17 | 0.50 | 266 |
+| `g6_uktulut_default_dag2` | failure | 4,251 | 796 | 18.73 | 19 | 0.90 | 644 |
+| `g6_emberflow_default_dag1` | correction | 2,860 | 308 | 10.77 | 12 | 0.52 | 212 |
+| `g6_emberflow_default_dag2` | failure | 3,879 | 563 | 14.51 | 13 | 0.74 | 459 |
+
+**All 12: `seq == -1` count 0, `telem is None` count 0, `game_time` monotonic,
+`frame_idx` dense `0..n-1`, and `len(ticks) == len(policy rows)`.** Takeover
+share is 10.8–21.9%, and the failure run is the longer of the pair on every
+course — which is what the design predicts, not a measurement of anything.
+
+- The two wildCircuit runs, the ones reviewed before the rest were flown:
+  **16 spans each, median 0.53 s and 1.06 s, shortest 0.30 s**, every span
+  ≥ 15 ticks, so all of them clear the 9-tick footprint — **361 and 820**
+  usable chunks.
+- **That last claim does not generalise.** `g6_ruby_default_dag2` has 2 spans
+  under 9 ticks (shortest 4 ticks, 0.07 s), which yield nothing. It is the
+  only episode where it happens.
+
+### The arming carry-over, measured
+
+The UI builds one `LiveInputMonitor` when it connects and reuses it for every
+flight, so `armed` survived the end of a race: the next Start had the policy
+steering with no key pressed. `LiveInputMonitor.disarm()` now exists and all
+three live loops call it before their first tick.
+
+- **`g6_ruby_default_dag1` is clean**: 4 out-of-race ticks (the debounce
+  tail), 0 out-of-race takeover ticks.
+- **`g6_ruby_default_dag2` is the one it caught**: **461 pre-race ticks**
+  before the first `in_race == True`, all of them with `armed: true`. Of those,
+  **442 have `action.source == "policy"` with a non-zero command**, and 418
+  carried a non-zero injected mouse delta. 19 are takeover. Out-of-race
+  takeover ticks: **19**. In-race takeover ticks: **851** (= 870 − 19).
+- **Training data is unaffected.** `extract_chunks`' `require_in_race=True` —
+  the default, and what `g6_baseline` was trained with — drops the observation
+  tick whenever `telem is None or not telem.in_race`, before any chunk is
+  built. The 851 in-race takeover ticks are what survives.
+- **The gate's own trace is visible in the manifests.** The 8 episodes with
+  `in_race_gate: true` each have exactly **4** trailing out-of-race ticks. The
+  two wildCircuit runs have **no `in_race_gate` key at all** — they predate the
+  gate reaching the live loop — and carry **66 and 94** trailing out-of-race
+  ticks.
+
+Code as it stands: `IN_RACE_STOP_TICKS = 5`; `InRaceGate.update` returns only
+`RUN`/`STOP`, never arms; `in_race is None` (failed checksum) moves no edge;
+`in_race_seen` latches so the stop edge cannot fire before a race is seen.
+8 tests in `tests/test_in_race_gate.py`, 10 in
+`tests/test_prune_takeover_frames.py`, all passing.
+
+### Pruning, `scripts/prune_takeover_frames.py`
+
+Run on 8 of the 12 episodes (uktulut and emberflow are not pruned yet).
+
+- **8,919 kept of 31,019 original frames — 28.75%.**
+- **Volume: 191.5 GB -> 55.1 GB** decimal, i.e. 178.4 GiB -> 51.3 GiB. Frame
+  size is a constant 6,174,720 bytes across all 8, so the original size is
+  exact, not estimated. Note the script's own log divides by 2^30 and prints
+  the result as "GB"; the two conventions differ by 7%.
+- **Three of the eight needed the padding merge**, not two: flashfrost dag1
+  23 spans -> 22 ranges, ruby dag2 18 -> 17, wildCircuit dag1 16 -> 15. The
+  other five are one range per span.
+- **Integrity, re-derived**: for all 8, `len(frames_index.frame_idx) == kept`,
+  `frames.bin` size `== kept × 6,174,720` exactly, every `frames_index`
+  `game_time` equals that of its `frame_idx`'s tick in `ticks.jsonl`, indices
+  sorted ascending, no duplicate `game_time`.
+- **The byte-for-byte verify's "0 mismatches" cannot be re-derived** — the
+  originals are gone and the manifest does not record a mismatch count. The
+  integrity checks above are what is still checkable.
+- The manifest key is `frames_pruned` (`original`, `kept`, `pad: 10`, `spans`,
+  `ranges`, `at`), **not** `compacted_from`; `ticks.jsonl` and `policy.jsonl`
+  are untouched, so the full path stays scorable. **`n_frames` is rewritten to
+  the kept count**, so for a pruned episode it no longer equals the tick count
+  — deliberate, and the reason `frames_index.json` exists, but any consumer
+  that assumed row N is tick N must go through the index now.
+
+### Also verified
+
+- **Suite: 1,198 passed, 2 skipped** in 56.6 s.
+- `actuation/ui.py` carries the five-field plan row (course / mount / mode /
+  section / regime), persisted through `actuation/prefs.py`; the name comes
+  from `plan.next_run_hint`, which takes the max `n` over both plan rows and
+  episode directories; the row is appended as raw JSON because `plan.save_plan`
+  rebuilds from `PlanEntry` and would drop `regime` and `policy`.
+- `docs/SESSION_HANDOVER.md` exists. `EVAL_PROTOCOL.md`, `PERCEPTION_V2.md` and
+  `VECTOR_BRANCH.md` are back on disk and no longer show as deleted.
+  **Five live documents cite them**, not four: `docs/README.md`,
+  `PROJECT.md`, `docs/METRICS.md`, `docs/LIVE_CONTROL_UI.md`,
+  `docs/DAGGER_PROTOCOL.md`.
+- `docs/flight_reviews.md` gained one review block, for
+  `g6_wildCircuit_default_dag1`, with an empty `notes` field.
+
+### Limits
+
+- Nothing here is a result about the policy. These are recording-integrity and
+  storage numbers on a session that was still running.
+- Chunk counts are an upper bound (no `require_rmb`, no `max_gap_s`), and no
+  trainer has been run over this data.
+- The pre-race steering count depends on what "steering" means; two defensible
+  definitions (442 / 418) are given and both are stated.
+- `g6_emberflow_default_dag2` was still being written when the batch started
+  and was re-measured separately at 13:50; `g6_apex_default_dag1` did not exist
+  when the measurement started and is unmeasured.
+
+### Where the brief disagreed with the data
+
+- Brief: "four courses done, a fifth recording." On disk: **six courses, 12
+  episodes**, all with plan rows, and a seventh course started.
+- Brief: "`g6_ruby_default_dag1` was recorded and then removed at the owner's
+  request, with its plan row." It **is on disk** (ticks 12:54, pruned 13:05)
+  **with its plan row**. Either it was re-flown or the removal did not stick.
+- Brief: pre-race "the policy actually steering on 389 of them". **442** ticks
+  have a policy-authored non-zero command; 418 injected a non-zero delta.
+  Five definitions were tried and **none produced 389**.
+- Brief: wildCircuit median spans 0.54 s / 1.07 s. Last-minus-first gives
+  **0.53 / 1.06**; the end-exclusive definition gives 0.55 / 1.08. Neither is
+  0.54 / 1.07.
+- Brief: "two of the eight episodes needed that merge." **Three** did.
+- Brief: "~183 GB -> 55 GB". **191.5 GB -> 55.1 GB** decimal, or 178.4 GiB ->
+  51.3 GiB. 55 GB is right in decimal; 183 is neither convention.
+- Brief: "free space 381 -> 404 GB". **Not re-derivable.** Free space now reads
+  363.6 GB, after four more unpruned episodes (82.6 GB) landed.
+- Brief: "the truth-source audit went 7 findings -> 0". **Not re-derivable** —
+  there is no audit script in `scripts/` or `.claude/`. The three documents
+  being present and cited is all that could be checked.
+- Brief: "every span clears the 9-tick chunk footprint". True of the two
+  wildCircuit runs; **false for `g6_ruby_default_dag2`** (2 spans of 4–8 ticks).
+- Brief: four live documents cited the restored docs. **Five** do.
+- Confirmed exactly as briefed: 16 spans each on the wildCircuit pair,
+  shortest 0.30 s, 361 and 820 chunks, ruby dag1's 4 / 0, ruby dag2's 461 /
+  19 / 851, 8,919 of 31,019 (28.75% against the brief's 28.8%), and
+  1,198 passed / 2 skipped.
+
+### Open, flagged, not acted on
+
+- `manifest.n_frames` now means "kept frames" on a pruned episode and no longer
+  matches the tick count. Whether any current consumer reads it positionally
+  was not audited.
+- The two wildCircuit runs were flown without the in-race gate and carry 66 and
+  94 out-of-race ticks each. Whether that disqualifies them from the DAgger
+  training set is not decided here — `require_in_race` would drop those ticks
+  anyway, but the two episodes differ from the other ten in provenance.
+- `docs/DAGGER_PROTOCOL.md` still does not describe the correction/failure
+  split ([21:55] flagged this; it is unchanged).
+- `g6_emberflow_default_dag2` had no `manifest.json` at 13:45 and had one by
+  13:50, so that was just the write finishing. Whether an *interrupted*
+  recording can leave one permanently missing was not investigated.
+
+## 2026-09-16 [19:40] — Pruned DAgger episodes would have trained on the wrong frames, because nothing on the training path read `frames_index.json`; fixed at the read layer, the first clean+DAgger policies trained (holdout RMSE 0.739 and 0.766 against 0.726), and `g6_clean_retrain` reproduces `g6_baseline` bit-for-bit
+
+Follows [13:51]. Everything here was re-derived between 19:33 and 19:40 at
+`HEAD` `3f1f91c` with a dirty tree. None of the changes below are committed,
+and `tests/test_sparse_frames.py` and `tests/test_training_sparse.py` are
+untracked. Sources: the four checkpoints' `meta`, the driver's own background
+logs for observe / emit / cache / train / suite, and a scratch re-derivation
+over `data/course_plan_atlas.json`, `data/stages.json` and every g6 episode's
+`manifest.json`, `ticks.jsonl` and `frames_index.json`, plus the observation
+and detection stores and the 144×256 frame cache. The scratch pass ran
+`read_episode`, which memmaps `frames.bin` but never reads a pixel. **No
+`frames.bin` content was opened.** Where the brief disagrees with the data,
+the data is used and the disagreement is stated.
+
+### The bug, before any training (pivot)
+
+[13:51] flagged that `manifest.n_frames` is the kept count on a pruned
+episode, and nobody had audited positional consumers. The audit found four,
+and all of them index frames by tick as if row N were tick N:
+- `scripts/cache_detections.py:99`: `frames[i]`.
+- `policy/frame_cache.py`: builds row-sequentially.
+- `policy/dataset.py:80`: `frames[s.frame_idx]`.
+- `scripts/gen5/observe_gen5.py`: iterated `range(n)`.
+
+On a pruned episode each would have paired ticks with the wrong images, with
+no error, and then raised `IndexError` once the tick passed the kept count.
+None of them ran on a pruned episode before the fix.
+
+### The fix, as the code stands (read, not run, except where stated)
+
+- **`recorder/writer.py` binds at the read layer.** For a pruned episode,
+  `read_episode` returns `SparseFrames`, which is tick-addressed: int index,
+  `len`, `shape`, `dtype`. A slice raises `TypeError`, and a tick without a
+  stored frame raises `FrameNotStored`, a `KeyError` subclass. Dense episodes
+  still get the raw memmap, unchanged.
+  - `frame_binding` binds each row by `game_time` (exact float equality) and
+    cross-checks the index's own `frame_idx`.
+  - It raises on any of these: index length ≠ `n_frames`; a row with no
+    `game_time`; a `game_time` matching no tick, or matching more than one; a
+    `frame_idx` disagreement; rows out of order; `frames_pruned` without an
+    index; an index without `frames_pruned`.
+  - `bind_frames`, `stored_ticks` and `has_frame` are the helpers.
+  - `cache_detections.py` and `dataset.py` are **unchanged**. They are fixed
+    through `read_episode`: on a pruned episode, `cache_detections` now raises
+    `FrameNotStored` rather than mismatching.
+- **`frame_cache.py`**: `build` reads `.store` row for row, and
+  `load_frame_cache` applies the same binding to the cache.
+- **`chunks.extract_chunks(frames=...)`** skips any observation tick without
+  a stored frame. Targets are still read from ticks, and every tick is there.
+  `training_gen5.collect_samples` passes `frames` in and keeps an `observed`
+  mask per pruned episode.
+- **`observe_gen5.observe_episode`** iterates `stored_ticks`.
+- **Detection memory across pruned gaps.** `exact_state_mask` /
+  `restrict_to_exact_state` keep a pruned-episode chunk only if every
+  detection-memory column matches what a dense recording would give:
+  - `@cur.log_age`: the class was detected in the current stored run, up to
+    and including t.
+  - `@cur.last_size`: a detection **with positive extent** fell in that run.
+    The brief said only "seen within the run"; the code is stricter.
+  - `@cur.seen`: the class was detected at any earlier stored tick.
+  - `@cur/@nxt.recency:0.30`: detected within the run, or the run has lasted
+    ≥ ln(100)·τ = 1.382 s.
+  - The feature-history window must be fully stored. That is a no-op here,
+    since `history` is 1.
+  - Telemetry columns are not judged, since ticks are complete. An unknown
+    detection-derived column raises instead of passing unexamined.
+- **`fit_normalization(observed=...)`** fits pruned episodes over their stored
+  ticks only.
+- **`train_policy_gen5.py`**:
+  - A selected episode that fails to load is now a `SystemExit`; it was a
+    warning.
+  - The trainer prints the filter table.
+  - Checkpoint meta gains `exact_state_filter` (per episode: before, after,
+    observed ticks, ticks) and `normalization_ticks`.
+- **Tests**: `test_sparse_frames.py` 27 and `test_training_sparse.py` 16, by
+  `--collect-only`. The two files were re-run here: **43 passed**.
+  - The full suite, **1,308 passed, 3 skipped**, comes from the driver's log
+    at 19:14. That is after the last source edit (19:12:35). It was not
+    re-run here, because the suite contains Tk tests.
+  - Total collected is 1,311 = 1,308 + 3.
+- **`docs/RECORDER_FREEZE.md`** status rows §2 and §3 are rewritten
+  (uncommitted): §2 "implemented on the read side", §3 "after the fact only".
+
+### Data prepared
+
+- **36 g6 DAgger episodes, 18 courses, 18 correction + 18 failure, all
+  pruned.** Frames kept: **43,375 of 147,274 (29.45%)**, from each manifest's
+  `frames_pruned`. `original` equals the tick count on all 36.
+- **`read_episode` over all 80 g6 episodes**: 44 dense (38 `opt1` + 6
+  `eval`), 36 `SparseFrames`, 0 failures.
+- **Observations** (`data/observations/atlas`): 36 episodes, 43,375 frames in
+  524.4 s, 12.09 ms/frame, 0 sentinel `seq` (log). Re-derived: for each of
+  the 36, the store's `index.json` `frame_idx` and `game_time` lists equal
+  the episode's `frames_index.json` exactly, and `n_rows` equals kept.
+  **0 problems.**
+- **Detections**, variant `density_lb050_p098_pk050_cur020_nex040`, the one
+  `g6_baseline` used:
+  - Emit log: 74 planned, 38 already done, 36 emitted.
+  - Re-derived from the 36 `detections.jsonl`: **current 17,657 / 43,375
+    (40.7%), next 5,938 / 43,375 (13.7%).**
+  - Variant `meta.json`: 74 episodes, `observation_sets: 1`,
+    `weights_stage: hybrid`.
+  - Every detection row joins by `game_time` to exactly one tick. That tick
+    has a stored frame and equals the row's `frame_idx`, and no row has
+    `seq == -1`. The joined ticks equal the stored ticks exactly. **0
+    problems.**
+- **Frame cache 144×256**: for all 36, `load_frame_cache` returns
+  `SparseFrames`, the store has exactly the kept rows, and its tick binding is
+  identical to the episode's. **The brief's "108 frames byte-compared to a
+  fresh INTER_AREA resize, 0 differ" could not be re-derived here** without
+  reading `frames.bin` pixels, which this pass did not do.
+- **Not selected**: the `dag_*` legacy rows (compacted, older generation).
+  There are **7** such plan rows, each with an episode directory: 6 in section
+  `dagger` and `dag_archive_ambit` in section `takeover`. The brief said 6.
+  Selection was `--sections clean-optimal --add-episodes <36 g6 dagger>`.
+  Meta shows `requested_sections: ["clean-optimal"]`, and every DAgger episode
+  is marked door `add-episodes`.
+
+### Holdout and leakage
+
+- **Holdout**: `data/stages.json` atlas, `g6_wildStalom_default_opt1` (901
+  chunks) and `g6_wildStalom_reverse_opt1` (1,628), **2,529 chunks**,
+  identical across all four checkpoints.
+- **Independent selection check** (plan + `stages.json` + episode dirs, not
+  the trainer's code):
+  - Plan rows in section `clean-optimal` with a `g6_` dir: 38. Minus the 2
+    holdout that leaves 36, and adding the 36 DAgger episodes makes 72.
+  - Both DAgger checkpoints' `train_episodes` equal that 72-set exactly, and
+    `g6_clean_retrain` equals the 36-set. The diff is empty in all three cases.
+- **Holdout course** `wild_preserve_stalom` rows in the plan:
+  - the 2 holdout `opt1`;
+  - `g6_wildStalom_default_eval1`–`6`, section `eval`, not selected;
+  - `g5_wild_opt1`, section `archived`, not selected.
+- **0 training episodes on the holdout course** in all four checkpoints
+  (`g6_baseline` included), and `course_overlap_train_holdout` is `[]`.
+
+### Models (`data/models/atlas/policies/`)
+
+**Recipe**, identical across the three and to `g6_baseline`, read from meta:
+- `LIVE_BASELINE` (18 columns, history 1);
+- sliding gate α 0.1 on `@cur/@nxt.recency:0.30`;
+- `vec_embed` 64, frozen backbone;
+- horizon 8, stride 2, `target_shift` 1, `max_gap_s` 0.5;
+- smooth_l1, lr 3e-4, wd 1e-4, batch 64, 8 epochs, seed 0;
+- `require_source: human`, `require_in_race: true`.
+
+- **`g6_clean_dag`**:
+  - Clean-optimal 36 episodes, 58,534 chunks, plus DAgger 36 episodes,
+    **6,315** chunks = **64,849**, of which DAgger is **9.74%**.
+  - The exact-state filter kept **6,315 of 11,714 (53.9%)**. Per episode that
+    ranges from 30.5% (`g6_sundapple_default_dag2`, 142/466) to 77.8%
+    (`g6_wildCircuit_default_dag1`, 140/180).
+  - By regime: correction 2,458 / 4,199 (58.5%), failure 3,857 / 7,515
+    (51.3%).
+  - Trained 19:20:58–19:24:40 (3 m 42 s).
+- **`g6_clean_dag_w30`**:
+  - Same data, `--mix clean-optimal:0.7,dagger:0.3 --mix-mode oversample`,
+    `mix_achieved: true`. DAgger is oversampled 6,315 -> 25,086 (×3.97),
+    giving **83,620** chunks at exactly 30.00% DAgger.
+  - Trained 19:24:40–19:29:09 (4 m 29 s).
+- **`g6_clean_retrain`**: clean-optimal only, on today's code, trained
+  19:29:09–19:32:15.
+  - **Bit-identical to `g6_baseline`**: 126 / 126 state-dict tensors equal
+    (`torch.equal`, max |diff| 0.0), and `norm_mean` / `norm_std` identical.
+  - The train-episode list is identical in order, and so is every other
+    top-level checkpoint field. Meta differs only in `trained_at`, `git_sha`
+    and the three new keys (`modes`, `exact_state_filter: []`,
+    `normalization_ticks`).
+  - What this measures: the sparse-path changes leave dense-only training
+    unchanged.
+- **Normalization moved with the DAgger ticks** (`norm_mean` / `norm_std` are
+  identical in `g6_clean_dag` and `_w30`):
+  - `@facing_rate`: mean −0.05 -> −1.61, std 50.7 -> 77.6.
+  - `@facing_delta:0.50`: std 15.8 -> 26.3.
+  - `@cur.log_age`: mean 0.061 -> 0.163, std 0.160 -> 0.424.
+  - Recorded, not interpreted.
+
+**Holdout metrics** (checkpoint meta; the training log prints the same):
+
+| predictor | rmse | yaw | pitch | cmp_yaw | cmp_pitch | amp_yaw | amp_pit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `g6_clean_retrain` (= `g6_baseline`) | 0.726 | 0.809 | 0.632 | 5.312 | 4.198 | 0.62 | 0.38 |
+| `g6_clean_dag` | 0.739 | 0.830 | 0.635 | 5.512 | 4.223 | 0.62 | 0.44 |
+| `g6_clean_dag_w30` | 0.766 | 0.851 | 0.669 | 5.685 | 4.542 | 0.70 | 0.64 |
+| repeat_prev | 0.688 | 0.801 | 0.552 | 5.203 | 3.395 | 0.99 | 0.88 |
+| zero | 0.903 | 1.100 | 0.649 | 7.964 | 4.358 | 0 | 0 |
+
+**Final-epoch train loss** (training log only; not stored in meta):
+`g6_clean_dag` 0.1887, `g6_clean_dag_w30` 0.2847, `g6_clean_retrain` 0.1150.
+These are losses over three different training distributions and are not
+comparable with each other.
+
+### Limits
+
+- **The holdout holds only clean-optimal demonstrations, no recoveries.** It
+  cannot measure what DAgger data is for. These offline numbers are not
+  evidence for or against the DAgger models' recovery behaviour. Live flights
+  are the test, and none has been flown.
+- One seed per model, one holdout course (sharing terrain with the training
+  course `wild_preserve_circuit`), 2,529 chunks.
+- The exact-state filter's recency threshold (1% residual) is the code's own
+  choice, and no sensitivity sweep was run on it.
+- All 36 DAgger episodes were flown with `g6_baseline`. Their takeover spans
+  reflect that policy's failures, not the new models'.
+- The 108-frame cache byte-compare was not re-derived.
+
+### Where the brief disagreed with the data
+
+- **Legacy `dag_*` plan rows: 7, not 6.** Six are section `dagger`, and
+  `dag_archive_ambit` is section `takeover`. All 7 are on disk and none was
+  selected.
+- `@cur.last_size`'s exactness rule is "a sighting with positive extent in
+  the stored run", stricter than the brief's "seen within the run".
+- Brief omitted: `exact_state_mask` also requires the whole feature-history
+  window to be stored (a no-op at history 1), and it raises on an unclassified
+  detection column.
+- The 108-frame byte-compare could not be re-derived under this pass's
+  no-pixels constraint.
+- Everything else matched as briefed: 43,375 / 147,274; 44 + 36 / 0;
+  524.4 s / 12.09 ms; 74 / 38 / 36; 17,657 (40.7%) / 5,938 (13.7%); 0 join
+  problems; 2,529 holdout chunks; 58,534 + 6,315 = 64,849 (9.7%); 6,315 /
+  11,714 (53.9%); 83,620; 3 m 42 s and 4 m 29 s; every table cell; the three
+  train losses; 126 tensors at max |diff| 0.0; 1,308 / 3; 27 and 16.
+
+### Open, flagged, not acted on
+
+- `docs/ACTIVE_STAGE.md`'s **Frozen** paragraph still says §2 `frames_index`
+  and §3 sparse storage are "not built — every episode is dense". As of today
+  36 atlas episodes are sparse, and `RECORDER_FREEZE.md` says so. It was not
+  edited from here.
+- The six `g6_wildStalom_default_eval*` manifests carry no `course` key. The
+  holdout-course check above found them through their plan rows, not through
+  their manifests.
+
+## 2026-09-16 [20:45] — The first clean+DAgger flights on the Stalom holdout: takeover 11.7/9.0% (`g6_clean_dag`) and 7.0/7.1% (`g6_clean_dag_w30`) against 14.8/12.6%, but under a later-rescue regime that roughly doubled race time, with 1–3 policy-attributed losses per flight against 0, and policy-held segments 1.42× and 1.98× the reference against 1.13×
+
+Follows [19:40]. Everything here was re-derived between 20:40 and 20:45 at
+`HEAD` `3f1f91c` with a dirty tree, by re-running both scorers over
+`g6_wildStalom_default_eval1`..`10`:
+`scripts/score_eval.py` and `scripts/ring_eval.py --route
+data/courses_routes/wild_preserve_stalom/default/g6_wildStalom_default_opt1.json`.
+Sources read: the four new flights' `manifest.json`, `ticks.jsonl`,
+`policy.jsonl` and `review.txt`, and `ring_eval.py`'s onset filters.
+**`frames.bin` was never opened.** Where the brief disagrees with the data,
+the data is used and the disagreement is stated.
+
+### Apparatus
+
+- **Flights**: eval7 and eval8 flew `g6_clean_dag`, eval9 and eval10 flew
+  `g6_clean_dag_w30`. Every manifest's `policy` and `policy_weights` fields
+  name that model. Holdout course `wild_preserve_stalom`, default mode.
+  - **Flown 20:23–20:39**, back to back: eval7's `ticks.jsonl` was created at
+    20:23:04 and closed at 20:25:26, and eval10's closed at 20:39:01. (The
+    card and brief say 20:25; that is when eval7 ended.)
+  - All four have `in_race_gate: true`, `decode_failures: 0`, 0 `seq == -1`
+    ticks, 0 ticks without telemetry, and `len(ticks) == len(policy rows) ==
+    n_frames` (6,019 / 4,391 / 5,654 / 5,623).
+  - None has `frames_pruned`, `compacted_from` or `policy_full.jsonl`, so the
+    `takeover_pct` compaction trap does not apply.
+  - None has a plan row, and the manifests carry no `course` key; the course
+    field was left blank on purpose. Only eval1–6 are in
+    `data/course_plan_atlas.json`.
+- **Comparison flights** were re-scored in the same run: eval1/2 are
+  `g6_baseline`, eval3/5 are `g6_default_only`, and eval4/6 are
+  `g6_reverse_only`. Only the baseline is quoted below.
+- **Sanity gate PASS**: the DP alignment puts opt1's 25 rings in order at
+  exact `game_time` (max |dt| 0.000 s). The greedy cross-check gets 25/25 at
+  every radius from 10 to 60 yd.
+- **Passage**: every one of the ten flights passes all 25 rings. The largest
+  closest approach over all ten is 15.5 yd (eval1, ring 17), and the largest
+  among eval7–10 is 15.2 yd (eval7, ring 6).
+
+### `score_eval.py`
+
+| flight | model | race_s | tko% | yawrev/s | \|yaw\| | commit | slow% | loss P/H |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| eval1 | `g6_baseline` | 73.5 | 14.8 | 0.75 | 19.81 | 26.3 | 3.1 | 0/1 |
+| eval2 | `g6_baseline` | 89.1 | 12.6 | 0.65 | 19.08 | 29.4 | 11.8 | 0/1 |
+| eval7 | `g6_clean_dag` | 142.2 | 11.7 | 0.64 | 17.73 | 27.8 | 14.2 | 2/0 |
+| eval8 | `g6_clean_dag` | 99.5 | 9.0 | 0.86 | 19.75 | 22.9 | 8.3 | 1/1 |
+| eval9 | `g6_clean_dag_w30` | 132.6 | 7.0 | 1.43 | 27.01 | 18.9 | 26.3 | 3/0 |
+| eval10 | `g6_clean_dag_w30` | 130.7 | 7.1 | 1.05 | 31.23 | 29.9 | 17.5 | 3/0 |
+
+Takeover disagreement (takeover ticks only):
+
+| flight | tko_s | sgnY% | p/hY | divY %/s |
+|---|---:|---:|---:|---:|
+| eval1 | 11.0 | 25.2 | 0.16 | −201.0 |
+| eval2 | 11.3 | 11.2 | 0.19 | −165.2 |
+| eval7 | 16.9 | 15.8 | 0.35 | −122.9 |
+| eval8 | 9.0 | 12.5 | 0.17 | −181.3 |
+| eval9 | 9.4 | 17.8 | 0.33 | −99.1 |
+| eval10 | 9.4 | 21.6 | 0.28 | −105.8 |
+
+- **Takeover seconds per onset** (score_eval `tko_s` ÷ ring_eval measure-1
+  onsets): eval7 16.9/15 = **1.13**, eval8 9.0/8 = **1.13**, eval9 9.4/13 =
+  **0.72**, eval10 9.4/6 = **1.57**; baseline 11.0/12 = **0.92** and
+  11.3/12 = **0.94**.
+  - This ratio mixes two scripts. `tko_s` is over the whole recording, while
+    onsets are in-race only.
+  - eval10's 6 onsets include the one after the last ring (see below).
+- **Policy-attributed losses** went from **0 on every one of eval1–6** to
+  **2, 1, 3, 3** on eval7–10. Attribution is score_eval's rule: a
+  `is_gliding` true→false transition is charged to whoever held the stick
+  `ATTRIB_S` = 1.0 s before it.
+
+### `ring_eval.py`, per model (two flights pooled)
+
+| measure | `g6_baseline` | `g6_clean_dag` | `g6_clean_dag_w30` |
+|---|---:|---:|---:|
+| 1 onsets (per flight) | 24 (12, 12) | 23 (15, 8) | **19** (13, 6) |
+| 6 glide / speed / behind-near / behind-far / ahead-undet / wrong-side / unclassified | 0/2/1/12/4/2/3 | 1/1/2/17/2/0/0 | 2/1/3/7/3/0/2 (of 18) |
+| 4 held-segment time ratio vs reference (n seg) | 1.129 (28) | 1.415 (30) | 1.978 (37) |
+| 4 clean-entry ratio (n seg) | 1.156 (15) | 1.535 (20) | 2.206 (27) |
+| 5 held-segment median of mean distance, yd | 3.3 | 4.0 | 6.0 |
+| 7 stable dropout events: n, R%ev, base R% | 24, 48, 49 | 28, 41, 32 | 25, 68, 43 |
+| 7 all dropout events: n, R%ev, mean yaw | 177, 48, −3.9 | 210, 30, −13.6 | 324, 43, −4.7 |
+| 8 hand-backs / followed by an onset | 24 / 22 | 23 / 21 | 18 / 17 |
+| 8 hand-back → next onset, median s | 4.6 | 6.7 | 8.1 |
+| 8 next onset at the same ring | 3 | 4 | 6 |
+
+- **`w30` has 19 onsets; 18 is the classified subset.** eval10's sixth onset
+  is at ring index 25, after the last ring. Measure 1 counts it, and so do
+  measure 2 (79% of the post-ring-24 time held by the operator) and measure 3.
+  Measure 6 skips it on purpose: `pre_onset` does `if k >= K: continue`,
+  because there is no target ring to classify it against. Measure 6's "all"
+  row therefore reads 106 against measure 2's sum of 107. That onset also has
+  no hand-back in race, so measure 8 counts 18 hand-backs. **19 is the onset
+  count; 18 is the number of onsets that have a category.**
+- **`g6_clean_dag`'s dropout-yaw prior is itself left-leaning.** Its base R%
+  (all policy-held ticks beyond the deadband) is 32, against 49 for the
+  baseline. Its all-events R%ev of 30 sits at that prior. The stable-event
+  R%ev of 41 is above it, on n = 28.
+- **eval9 alone has 5 onsets at ring 24**, the approach to the last ring.
+
+### Owner's live reviews (`review.txt`, quoted)
+
+- **eval7**: "recovery is genuinely bad, hesitant to start move camera,
+  doesn't recover in correct direction, doesn't recover by itself too much";
+  "when ring on screen not bad as always"; "Some good patterns like gather
+  altitude, move camera down when looking at sky were noticed."
+- **eval8**: "genuinely not bad first quarter, misses middle low altitude+hard
+  terrain part. okayish 3rd quarter"; "Recovery behavior worked correctly
+  several times(at start)"; "when hitting walls it starts rotates enough to
+  start moving again, but stops rotation and starts flying forward near wall
+  without rotating enough close to finish line".
+- **eval9**: "aggresive recovery, starts with a lag then is very aggresive, and
+  changes direction"; "Sometimes still continues to fly forward when losing
+  ring"; "Almost solved very hard middle part"; "speed policy bugged on last
+  quarter, rotated fully after hitting a wall"; "Genuinely very promising
+  behavior".
+- **eval10**: "best ever patterns of recovery behavior. solved the middle part
+  going off the route completely, didn't hit a last wall"; "Very good
+  behaviour on ring present, best seen recovery behavior off holdout course".
+
+The flight card's pre-flight expectations and their outcomes are recorded in
+`docs/FLIGHT_CARDS.md` under "2026-09-16 — G6 clean+DAgger". Three outcomes
+there turn on numbers above: shorter takeovers for `g6_clean_dag` **wrong**
+(1.13 s/onset against 0.92/0.94); its commit 26–30 held on eval7 and was wrong
+on eval8; and `w30`'s |yaw| above `g6_clean_dag`'s **held**.
+
+### Limits
+
+- **The intervention regime changed between sessions.** eval7–10 race times
+  are 99.5–142.2 s, against 73.3–90.6 s on eval1–6, because the operator let
+  these flights go far off the route before rescuing.
+  - score_eval's own docstring says takeover% "measures the operator's
+    decision to intervene, not the model". So takeover%, onset counts, and
+    everything downstream of when a takeover starts or ends (measures 1, 2,
+    6, 8, and seconds per onset) are **not comparable** across the two
+    sessions.
+  - The same goes for which segments count as policy-held (measures 4 and 5):
+    under later rescue, held segments can include more off-route flying. That was not measured separately.
+- **Two flights per model, one seed, one course and mode.** Session variance
+  here has been measured at 1.7× (`docs/FLIGHT_CARD_FORMAT.md`). Within-model
+  spread is already visible: `g6_clean_dag` race time 142.2 against 99.5,
+  onsets 15 against 8.
+- **The loss attribution is a 1.0 s window rule.** It is not a verified cause.
+  A later rescue also leaves the policy holding the stick in more states where a
+  loss can happen, which confounds the 0 → 1–3 change.
+- Measure 6's categories are first-match heuristic rules (2D only, no altitude). A
+  "speed-loss" is a possible impact that cannot be confirmed.
+- The holdout shares terrain with training course `wild_preserve_circuit`.
+- Not measured: whether the policy recovered unaided in any given episode.
+  That is visible only in the reviews. Neither script separates "went off
+  route and came back without a takeover" from "never left".
+
+### Where the brief disagreed with the data
+
+- Every number in the brief matched a re-run output exactly: both score_eval
+  tables, all ring_eval measures quoted, the 15.5 yd maximum, and the five
+  seconds-per-onset ratios.
+- **Onsets for `w30`**: the brief asked for a reconciliation between 19 and
+  18. Both are the script's output. 19 is the onset count, and 18 excludes
+  eval10's after-last-ring onset, which measure 6 cannot classify. The flight
+  card's ring_eval table prints **18** in its "onsets" column.
+- **Flight window**: brief and card say 20:25–20:39. The files show
+  **20:23–20:39**; 20:25:26 is when eval7 closed.
+
+### Open, flagged, not acted on
+
+- `docs/FLIGHT_CARDS.md`'s ring_eval table gives `g6_clean_dag_w30` **18**
+  onsets where measures 1–3 count 19. It was not edited from here.
+- The card's review summary renders eval10's "best seen recovery behavior off
+  holdout course" as "the best recovery ever seen on the holdout". The
+  owner's phrase is ambiguous: it could mean off the route on the holdout, or
+  away from the holdout course. The quote above is verbatim, and the card was
+  not edited.
+- eval9's review reports "speed policy bugged on last quarter". Whether the
+  speed rule misfired was not investigated. eval9 has the highest slow% of
+  the ten flights (26.3, against eval6's 26.1), plus 5 onsets at
+  ring 24.
+
+## 2026-09-16 [20:52] — Four clean+DAgger flights on the training course Emberflow Flight: takeover 9.7/6.3% (`g6_clean_dag`) and 5.1/4.9% (`g6_clean_dag_w30`), 1–3 policy-attributed losses per flight, and no ring route, so no per-ring measure exists
+
+Follows [20:45]. Everything here was re-derived at 20:51 at `HEAD` `3f1f91c`
+with a dirty tree, by re-running
+`scripts/score_eval.py g6_emberflow_default_eval13 g6_emberflow_default_eval14 g6_emberflow_default_eval11 g6_emberflow_default_eval12`.
+Sources read: the four flights' `manifest.json`, `ticks.jsonl`, `policy.jsonl`
+and `review.txt`, and the `meta` of both checkpoints.
+**`frames.bin` was never opened.**
+
+### Apparatus
+
+- **Flights**: eval11 and eval12 flew `g6_clean_dag_w30`, and eval13 and
+  eval14 flew `g6_clean_dag`. Every manifest's `policy` and `policy_weights`
+  name that model. Course `emberflow_flight`, default mode.
+  - **Flown 20:41–20:50**, in the order 11, 12, 13, 14. That is from the
+    `ticks.jsonl` birth and modification times: eval11 was created 20:41:17,
+    and eval14 closed 20:50:09.
+  - All four have `in_race_gate: true`, `decode_failures: 0`, 0 `seq == -1`
+    ticks, and `len(ticks) == len(policy rows) == n_frames` (eval11–14:
+    3,651 / 4,349 / 3,843 / 3,885).
+  - None has `frames_pruned`, `compacted_from` or `policy_full.jsonl`, so the
+    `takeover_pct` compaction trap does not apply.
+  - None has a plan row, and their manifests carry `course: null` and
+    `mode: null`. The course comes from the episode name and the driver's
+    brief.
+- **This is a training course, not a generalisation test.** Both checkpoints'
+  `train_episodes` hold four Emberflow episodes:
+  - `g6_emberflow_default_opt1` and `g6_emberflow_reverse_opt1`
+    (clean-optimal): 1,282 and 1,468 chunks in both models.
+  - `g6_emberflow_default_dag1` and `dag2` (DAgger). Per `exact_state_filter`,
+    the filter kept **42 of 106** and **108 of 230** chunks. `g6_clean_dag`
+    trains on 42 and 108. `g6_clean_dag_w30` records **166 and 426** after its
+    oversampling.
+  - Both DAgger episodes were flown with `g6_baseline` ([19:40]).
+  - The holdout generalisation flights are eval7–10 on `wild_preserve_stalom`
+    ([20:45]).
+
+### `score_eval.py`
+
+| flight | model | race_s | tko% | yawrev/s | \|yaw\| | commit | slow% | loss P/H |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| eval13 | `g6_clean_dag` | 88.3 | 9.7 | 0.78 | 14.13 | 18.1 | 17.1 | 3/1 |
+| eval14 | `g6_clean_dag` | 89.7 | 6.3 | 0.73 | 15.92 | 21.7 | 30.8 | 2/0 |
+| eval11 | `g6_clean_dag_w30` | 83.5 | 5.1 | 0.95 | 20.68 | 21.7 | 18.7 | 1/0 |
+| eval12 | `g6_clean_dag_w30` | 100.4 | 4.9 | 1.21 | 23.49 | 19.4 | 28.4 | 2/0 |
+
+Takeover disagreement (takeover ticks only):
+
+| flight | tko_s | sgnY% | p/hY | divY %/s |
+|---|---:|---:|---:|---:|
+| eval13 | 8.5 | 26.7 | 0.26 | −176.5 |
+| eval14 | 5.8 | 20.2 | 0.43 | −96.1 |
+| eval11 | 4.6 | 25.0 | 0.30 | −125.4 |
+| eval12 | 5.1 | 27.4 | 0.29 | −182.3 |
+
+- **eval11 is THIN** (4.6 s of takeover, under 5 s). The script reports its
+  disagreement row as not rankable.
+- Loss attribution is score_eval's 1.0 s window rule, as in [20:45], and is
+  not a verified cause.
+
+### Owner's live reviews (`review.txt`, quoted)
+
+- **eval11**: no `review.txt`.
+- **eval12**: "recovered on last seconds, signaling that has very low
+  knowledge on how to recover in this location"; "genuinely very good".
+- **eval13**: "biased toward turning right on lost cp."; "close to none
+  recovery"; "hesitant to act on detection loss"; "genuinely bad".
+- **eval14**: "same issues as first flight".
+
+### Not measured
+
+- **No ring route is marked for `emberflow_flight`.**
+  `data/courses_routes/` holds only `wild_preserve_stalom`, so
+  `scripts/ring_eval.py` cannot run. There are no onsets per ring, no onset
+  categories, no held-segment time or distance ratios, no hand-back measures,
+  and no detection-dropout yaw direction.
+- **The owner's "biased toward turning right" on `g6_clean_dag` is therefore
+  not machine-checked here.** On the holdout, ring_eval measured the same model
+  **left**-leaning: all-events R%ev 30 against a base R% of 32 ([20:45]).
+  - The two observations come from different courses.
+  - Without an Emberflow route, they neither contradict nor confirm each
+    other.
+
+### Limits
+
+- Two flights per model, one seed, one course, one mode. eval11 is THIN.
+- A training course: both models saw clean demonstrations and DAgger
+  corrections from this course.
+- The intervention regime on these flights was not recorded separately.
+  Takeover% measures the operator's decision to intervene (score_eval's
+  docstring). These numbers are not placed beside the holdout's for that
+  reason, as well as the course difference.
+
+### Where the brief disagreed with the data
+
+- **None.** Every score_eval number in the brief matched the re-run exactly,
+  and so did the 42/106 and 108/230 filter counts and all quoted reviews.
+- The brief did not give the flight window; 20:41–20:50 is from file times.
+- The brief did not give `w30`'s oversampled Emberflow DAgger chunks
+  (166 / 426); they are from its meta.
+
+## 2026-09-16 [21:05] — `g6_clean_dag_w50` trained at the owner's request: holdout RMSE 0.816, and every holdout error and amplitude column rises monotonically with DAgger share (0 / 9.7 / 30 / 50%); not yet flown
+
+Follows [20:52]. The owner asked for a 50% DAgger mix to compare against the
+current cycle, after judging `g6_clean_dag_w30` the best-feeling model so far:
+"dag w30 is best model we currently have in roster across all generations".
+Everything below was read at 21:05 from the `meta` of the five checkpoints
+in `data/models/atlas/policies/`, and from `scripts/gen5/train_policy_gen5.py`
+and `src/mountnav/policy/training_gen5.py`. **`frames.bin` was never opened.**
+
+### Apparatus
+
+- **Command**: the same as `g6_clean_dag_w30`'s, except
+  `--mix clean-optimal:0.5,dagger:0.5 --mix-mode oversample`. In the meta, only
+  `mix`, `mix_delivered`, `train_composition`, `n_train_chunks`,
+  `train_episodes` (per-episode chunk counts), `holdout_metrics` and
+  `trained_at` differ from w30's. Seed 0, 8 epochs, git `3f1f91c+dirty`.
+- **Training set**: the same 72 episodes as w30, in the same order. That is 36
+  clean-optimal episodes plus **36 DAgger episodes over 18 courses** (two
+  per course). The holdout is `g6_wildStalom_default_opt1` and
+  `reverse_opt1` (2,529 chunks), and no training episode is on
+  `wild_preserve_stalom`.
+- **Mix**: `mix_achieved: true`. Clean-optimal is 58,534 chunks and DAgger is
+  58,534, for 117,068 in all. The DAgger chunks are the exact-state filter's
+  6,315 unique chunks (from 11,714 before the filter), repeated **×9.27**.
+  w30 repeated the same 6,315 to 25,086 (**×3.97**).
+- **Normalization is identical to w30** (`norm_mean` and `norm_std` are equal
+  element for element). The code explains why. `fit_normalization` runs over
+  `raw_mats`, which holds one matrix per *unique* episode (deduplicated in
+  `uniq`) and is limited to the training paths. For pruned episodes it also
+  keeps only observed ticks. The resampled `train_samples` from `apply_mix`
+  never reach it. The mix changes how often chunks are drawn, not the
+  z-scoring.
+- **Training**: the checkpoint's `trained_at` and file mtime are 21:04:30. The
+  brief gives a 20:57:20 start, about 48 s per epoch, and train loss
+  0.5205 → 0.3287 with the last epoch at 0.3415 → 0.3287 (still falling).
+  **These could not be re-derived**: the meta stores no loss history, and no
+  training log exists on disk.
+
+### Holdout, the DAgger-share series (same recipe, seed 0, 2,529 chunks)
+
+| model | DAgger share | rmse | yaw | pitch | cmp_yaw | cmp_pitch | amp_yaw | amp_pitch |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `g6_clean_retrain` (= `g6_baseline`) | 0% | 0.726 | 0.809 | 0.632 | 5.312 | 4.198 | 0.62 | 0.38 |
+| `g6_clean_dag` | 9.7% | 0.739 | 0.830 | 0.635 | 5.512 | 4.223 | 0.62 | 0.44 |
+| `g6_clean_dag_w30` | 30% | 0.766 | 0.851 | 0.669 | 5.685 | 4.542 | 0.70 | 0.64 |
+| `g6_clean_dag_w50` | 50% | 0.816 | 0.912 | 0.707 | 6.172 | 4.844 | 0.83 | 0.76 |
+| repeat_prev | — | 0.688 | 0.801 | 0.552 | 5.203 | 3.395 | 0.99 | 0.88 |
+| zero | — | 0.903 | 1.100 | 0.649 | 7.964 | 4.358 | 0 | 0 |
+
+- **The shares come from the chunk counts**: 6,315 / 64,849 = 9.7%,
+  25,086 / 83,620 = 30.0%, and 58,534 / 117,068 = 50.0%.
+- **All seven columns rise monotonically with DAgger share**, errors and
+  amplitudes alike. At 4 decimals, amp_yaw goes 0.6193 → 0.6243 →
+  0.6965 → 0.8300.
+- **Pitch error on w30 and w50 is above the zero predictor.** Per-step
+  pitch is 0.669 and 0.707 against 0.649, and compound pitch is 4.542 and
+  4.844 against 4.358. On `g6_clean_dag` and the baseline, pitch is below
+  zero on both measures. Overall rmse and every yaw column stay below zero
+  for all four models.
+
+### Limits
+
+- **The holdout contains no recoveries.** It is two clean-optimal episodes, so
+  it cannot score the recovery behaviour DAgger data is meant to teach.
+- **The offline column has not matched the live ranking.** In the live
+  flights so far, w30 had the worst holdout numbers of any flown model, and
+  it was the owner's preferred model. Those flights have their own confounds:
+  two flights per model, and a changed intervention regime ([20:45], [20:52]).
+- One seed per model, and no variance across seeds was measured.
+- w50 draws each unique DAgger chunk about 9.3 times per epoch. Whether it
+  overfits those chunks was not measured, and the held-out set contains no
+  DAgger-type states.
+- **Not yet flown.**
+
+### Where the brief disagreed with the data
+
+- **w30's oversampling factor**: the brief says "~3.1x". The meta gives
+  6,315 → 25,086, which is **×3.97**, and [19:40] already records ×3.97.
+- Every holdout number in the brief matched the meta to 3 decimals (2 for
+  amplitudes). So did the chunk counts, the 72 episodes, the holdout
+  names and the identical normalization.
+- The brief does not state the size of the DAgger set. The meta has 36
+  DAgger episodes on 18 courses. [13:51]'s count of 12 on 6 courses predates
+  the later recordings.
+- Training start time, epoch durations and the loss curve could not be
+  re-derived; see Apparatus.
+
+## 2026-09-16 [23:58] — Five DAgger-mix flights: `g6_clean_dag_w30` twice on Vakthros (takeover 11.8/7.0%), `g6_clean_dag_w50` twice on the Stalom holdout (4.8/8.5%, all 25 rings passed, held-segment ratio 1.612, 3–4 policy-attributed losses per flight) and once on Uktulut (9.1%); eval17 logged at 35.5 Hz because of 55 stalls of 236–488 ms
+
+Follows [21:05]. Written 2026-09-17 00:01; dated by the flights' tick files.
+Everything below was re-derived at `HEAD` `3f1f91c` with a dirty tree, by
+re-running `scripts/score_eval.py` over wildStalom eval1–10, 17, 18,
+emberflow eval11–14, vakthros eval15, 16 and uktulut eval19, and
+`scripts/ring_eval.py --route
+data/courses_routes/wild_preserve_stalom/default/g6_wildStalom_default_opt1.json`
+over wildStalom eval1–10, 17, 18. Sources read: the five new flights'
+`manifest.json`, `ticks.jsonl`, `policy.jsonl` and `review.txt`.
+**`frames.bin` was never opened.**
+
+### Apparatus
+
+- **Flights** (manifest `policy` and `policy_weights` name the model in
+  every case; `course` and `mode` are null, no plan rows; all default mode):
+  - `g6_vakthros_default_eval15`, `eval16` — `g6_clean_dag_w30`, training
+    course. Ticks 21:23:58–21:26:08 and 21:27:05–21:29:09.
+  - `g6_wildStalom_default_eval17`, `eval18` — `g6_clean_dag_w50`, holdout.
+    Ticks 23:32:20–23:34:07 and 23:53:04–23:54:59.
+  - `g6_uktulut_default_eval19` — `g6_clean_dag_w50`, training course, flown
+    outside the flight card. Ticks 23:56:12–23:57:44.
+- **Deleted flights**: a first eval18 and a first eval19 were deleted by the
+  owner ("something bugged again", per the brief). They are gone and nothing
+  about them was measured; the eval18 and eval19 above are the re-flown ones.
+- **Integrity**: all five have `in_race_gate: true`, `decode_failures: 0`,
+  0 `seq == -1` ticks, 0 ticks without telemetry, no `policy_full.jsonl`, no
+  `compacted_from`, and `len(ticks) == len(policy rows)` (5,469 / 5,330 /
+  3,801 / 4,955 / 4,031).
+- **Pruning**: eval15–17 carry `frames_pruned` with pad 30 (kept 1,393 of
+  5,469, 967 of 5,330, 669 of 3,801); eval18 and eval19 are dense. The
+  manifests' note says only `frames.bin` was pruned, so the ticks and
+  policy rows the scorers read are whole and the `takeover_pct` compaction
+  trap does not apply. **All g6 eval flights eval1–17 are now pruned at
+  pad 30: 16,292 of 72,730 frames kept** (summed from the manifests; pruned
+  23:38–23:44, after [20:45] and [20:52] recorded eval1–14 as unpruned).
+- **ring_eval sanity gate PASS** (DP: 25/25 in order, max |dt| 0.000 s;
+  greedy 25/25 at every radius 10–60 yd). eval17 **starts in takeover**, so
+  its first takeover run has no onset.
+
+### `score_eval.py`
+
+| flight | model | course | race_s | tko% | yawrev/s | \|yaw\| | commit | slow% | loss P/H | hz |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| eval15 | `g6_clean_dag_w30` | vakthros | 128.9 | 11.8 | 0.96 | 17.50 | 18.2 | 29.4 | 3/0 | 42.3 |
+| eval16 | `g6_clean_dag_w30` | vakthros | 124.0 | 7.0 | 1.09 | 26.88 | 24.6 | 18.9 | 3/0 | 42.9 |
+| eval17 | `g6_clean_dag_w50` | wildStalom | 106.7 | 4.8 | 1.29 | 43.76 | 34.0 | 19.3 | 4/0 | **35.5** |
+| eval18 | `g6_clean_dag_w50` | wildStalom | 114.9 | 8.5 | 1.37 | 26.93 | 19.6 | 38.3 | 3/0 | 43.0 |
+| eval19 | `g6_clean_dag_w50` | uktulut | 92.0 | 9.1 | 1.51 | 28.06 | 18.6 | 16.1 | 2/1 | 43.8 |
+
+Takeover disagreement (takeover ticks only):
+
+| flight | tko_s | sgnY% | p/hY | divY %/s |
+|---|---:|---:|---:|---:|
+| eval15 | 15.5 | 10.4 | 0.46 | −122.5 |
+| eval16 | 8.8 | 8.2 | 0.43 | −155.1 |
+| eval17 | 5.5 | 23.2 | 0.16 | −99.0 |
+| eval18 | 10.0 | 17.5 | 0.30 | −116.7 |
+| eval19 | 8.4 | 21.7 | 0.41 | −114.7 |
+
+- None is THIN (eval17's 5.5 s is the smallest, above the 5 s line).
+- The re-run of eval1–14 in the same invocation reproduced [20:45] and
+  [20:52] exactly.
+- **Takeover seconds per onset** (score_eval `tko_s` ÷ ring_eval onsets, the
+  same mixed-script ratio as [20:45]): eval17 5.5/9 = **0.61**, eval18
+  10.0/8 = **1.25**.
+- Losses are score_eval's 1.0 s attribution window, not a verified cause.
+
+### eval17's capture rate
+
+eval17 logged 3,801 armed policy rows over 107.1 s (35.5 Hz); every other g6
+eval flight (eval1–16, eval18, eval19) is 40.9–44.6 Hz. From the `t_capture`
+gaps of its policy rows:
+
+- **Median gap 23.6 ms**, the same as the others (22.4–24.5 ms), and p90
+  27.4 ms.
+- **55 gaps exceed 10× the median** (236–488 ms, median 412 ms), summing to
+  **21.9 s**, max 488 ms. No other g6 eval flight has more than one such
+  gap (eval4: one, 0.25 s); eval18 has none.
+- They start 11.7 s into the recording and recur to the end, denser in the
+  second half (per 10 s bins: 0, 7, 1, 2, 2, 5, 7, 6, 9, 10, 6).
+  48 of the 55 begin on a policy-held row.
+- Across those gaps `seq` advances a median 46 (range 1–54), against a
+  median step of 3 elsewhere.
+- score_eval's `tko%` is a row share. Weighted by the gap that follows each
+  row, eval17's takeover share is **6.14%** (row share 4.84%); eval18's is
+  8.67% (row share 8.50%).
+- The cause was not investigated.
+
+### `ring_eval.py`, holdout (`g6_clean_dag_w50` = eval17 + eval18)
+
+| measure | `g6_baseline` | `g6_clean_dag_w30` | `g6_clean_dag_w50` |
+|---|---:|---:|---:|
+| rings passed / max closest approach, yd | 25, 25 / 15.5 | 25, 25 / 12.3 | 25, 25 / **23.3** (eval17, ring 6) |
+| 1 onsets (per flight) | 24 (12, 12) | 19 (13, 6) | 17 (9, 8) |
+| 6 glide / speed / behind-near / behind-far / ahead-undet / wrong-side / unclassified | 0/2/1/12/4/2/3 | 2/1/3/7/3/0/2 | 1/1/2/6/**7**/0/0 |
+| 4 held-segment time ratio (n seg) | 1.129 (28) | 1.978 (37) | 1.612 (36) |
+| 4 clean-entry ratio (n seg) | 1.156 (15) | 2.206 (27) | 1.736 (26) |
+| 5 held-segment median of mean distance, yd | 3.3 | 6.0 | 4.9 |
+| 7 stable dropout events: n, R%ev, base R% | 24, 48, 49 | 25, 68, 43 | 28, **26**, 34 |
+| 7 all dropout events: n, R%ev, mean yaw | 177, 48, −3.9 | 324, 43, −4.7 | 224, 36, **−24.2** |
+| 8 hand-backs / followed by an onset | 24 / 22 | 18 / 17 | 18 / 16 |
+| 8 hand-back → next onset, median s | 4.6 | 8.1 | 9.2 |
+| 8 next onset at the same ring | 3 | 6 | 5 |
+
+- **23.3 yd is the widest closest approach of all twelve holdout flights.**
+  At that ring the greedy cross-check passes only 7 rings at 10, 15 and
+  20 yd on eval17; from 30 yd up it passes 25.
+- **Stable dropout events lean left**: 20 of 28 turn left (7 right, 1
+  straight); eval18 alone is 11 left of 12 (1 right). Stable mean yaw
+  −33.8 deg/s. The model's prior (base R%) is 34.
+- 7 of `w50`'s 17 onsets are ahead-undetected: 5 on eval17, 2 on eval18.
+- Its onsets fall at rings 6, 6, 10, 10, 16, 18, 18, 24, 24 (eval17) and
+  6, 10, 10, 12, 16, 22, 23, 24 (eval18); ring 22 is owned by `w50` alone
+  among the six models.
+
+### Owner's live reviews (`review.txt`, quoted)
+
+- **eval15**: "felt bad, maybe bad run seed."; "tried to recover, but very
+  hard spots to actually succeed in it."; "need retry".
+- **eval16**: "okay this felt much better"; "1 big issue that is noticable
+  here, has known hardship with intentianolly losing a lot of altitude,
+  aligns for rotation, but doesn't aling altitude enough."; "bad detection at
+  the start causes misbehaving i guess - similar to old models"; "not bad at
+  avoiding obstacles at hard mid, very reactive, not bad, not best run
+  though, but at the top of what ive witnessed".
+- **eval17**: "very aggresive on the recoveries. made some really good ones.
+  Probably best ever seen recovery."; "generally felt not bad".
+- **eval18**: "it's very aggresive therefore sometimes very good on
+  recoveries, but it's very unstable because of that".
+- **eval19**: "it's very unstablee, doesn't remember the course very good,
+  only sometimes very aggresive turns related to course."; "genuinely bad".
+
+### Limits
+
+- **Two holdout flights for `w50`**, one seed, one course and mode; session
+  variance has been measured at 1.7× (`docs/FLIGHT_CARD_FORMAT.md`).
+- **eval17 was logged at a lower capture rate**, with 21.9 s of its 107.1 s
+  inside 55 stalls. Every row-counted measure on it (tko%, reversal rates,
+  |yaw|, commit, slow%, dropout events, onset timing) rests on uneven row
+  spacing.
+- **eval19 is a single flight on a training course**, flown outside the card.
+  eval15/16 are on a training course too. Neither is a generalisation test,
+  and neither course has a ring route, so no per-ring measure exists for
+  them.
+- **The deleted first eval18 and eval19 are gone and unmeasured.**
+- **Takeover% measures the operator's decision to intervene**, not the model
+  (score_eval's docstring); so does everything downstream of when a takeover
+  starts or ends (onsets, categories, hand-back gaps, which segments count as
+  held). The intervention regime on these flights was not recorded.
+- Measure 6 categories are first-match 2D heuristics; a speed-loss is a
+  possible impact that cannot be confirmed.
+- The holdout shares terrain with training course `wild_preserve_circuit`.
+
+### Where the brief disagreed with the data
+
+- **None of the numbers.** Every score_eval value (both tables, all five
+  flights, including hz) and every ring_eval value quoted — gate, 25 rings,
+  23.3 yd, 17 onsets (9, 8), categories 1/1/2/6/7/0/0, ratios 1.612 / 1.978 /
+  1.129, distances 4.9 / 6.0 / 3.3, hand-back medians 9.2 / 8.1 / 4.6, stable
+  R%ev 26 with 20 of 28 left and eval18 11 of 12 left, all-events R%ev 36,
+  mean yaw −24.2, base R% 34 — matched the re-run exactly. The 16,292 of
+  72,730 pruning total matched the manifests.
+- The brief gave no tick-gap figures, flight windows, clean-entry ratio,
+  hand-back counts or per-flight onset rings; those are from the re-run and
+  the files.
+
+## 2026-09-17 [14:15] — eval17's 55 stalls recur every 21.7 written frames (= 128 MiB), the same rhythm clean flights show at 80–89 ms, and the likeliest cause is the control loop's synchronous frame write on a nearly full btrfs; the owner names `g6_clean_dag_w30` the best model so far, and V13–V19 are recorded as open questions
+
+Follows [23:58]. Written 14:15, re-derived between 13:55 and 14:15 at `HEAD`
+`3f1f91c` with a dirty tree. Sources: `src/mountnav/policy/live_chunked.py`,
+`src/mountnav/recorder/writer.py`, `src/mountnav/viewer/timeline_screen.py`,
+`PROJECT.md` §7; `policy.jsonl`, `ticks.jsonl` and `manifest.json` of the g6
+eval flights; `findmnt` / `df` on the data volume now; and a
+`scripts/score_eval.py` re-run over eval10 and eval12. **`frames.bin` was
+never opened** (only file sizes). Nothing here was run under Tk.
+
+### Owner decision: `w30` is the reference
+
+Owner, verbatim: *"i think dag w30 is best model we currently have in roster
+across all generations, even keeping in mind that previous gens had memory of
+holdout, this still remains best ever feeling for me."* [21:05] quoted the
+first clause; this is the whole sentence.
+
+The driver's analysis agreed that `g6_clean_dag_w30` is the current reference,
+with caveats. Each one was checked against the earlier entries:
+- **Takeover% is not comparable across sessions.** eval7–10 were flown under
+  the later-rescue regime ([20:45]). `w30` scored 7.0/7.1% on 2 holdout
+  flights.
+- **Costs against `g6_baseline`** ([20:45], unchanged): held-segment time
+  ratio 1.978 against 1.129, held-segment distance 6.0 against 3.3 yd, and
+  yawrev/s 1.05–1.43 against 0.65–0.75.
+- **Cross-generation context**, cited in one line each and not re-measured,
+  per scope:
+  - `g5_bigdata`: takeover mean 8.27% over 6 flights ([2026-08-27] "the
+    showcase flights"). It lists 29 `wild_preserve_stalom` training
+    episodes ([2026-09-10 17:06]).
+  - `g5_gen3clean`: 7.90% over 2 flights, with 26 such episodes (same
+    entries).
+  - `g3_pass_split`: 5.9 / 5.7% (`g3speed_pass_split_wild`, `g3speed_wild2`,
+    the pre-compaction figures), and its exposure cannot be verified.
+  - `w30`: 7.0 / 7.1% with 0 holdout-course episodes.
+  - **These are not the same course.** The 8.27% and 7.90% flights are named
+    `eval_show_g5big_vak*` and `eval_show_g5g3c_vak*`, i.e. Vakthros, not
+    the Stalom holdout. The g3 flights are named `_wild`, and the devlog
+    lines found do not say which Wild Preserve course that is. Different
+    courses, sessions and intervention regimes: context, not a ranking.
+
+### The driver's lineup read after eval15–19 (the driver's view, recorded as such)
+
+- `w30` stays the reference.
+- `g6_clean_dag_w50` is unproven: one clean holdout flight (eval18, reviewed
+  "very unstable"), eval17 compromised by stalls (below), and Uktulut eval19
+  reviewed "genuinely bad".
+- `g6_clean_dag` is superseded.
+- `g6_baseline` is kept as the reference point.
+- The mode models (`g6_default_only`, `g6_reverse_only`) answered their
+  question.
+
+### eval17's stalls: what the code does
+
+- **The frame write is inline in the control loop.**
+  `live_chunked.py:615` calls `writer.write(cropped, rec_tick)`, followed by a
+  `sidecar.write` and `sidecar.flush()` of the policy row.
+- `EpisodeWriter.write` (`writer.py`) does one synchronous
+  `self._frames_f.write(...tobytes())` of 6,174,720 bytes per frame (6.17 MB,
+  5.89 MiB), then `ticks.jsonl` write + `flush()`.
+- **Only inference has its own thread**: `infer_thread` at
+  `live_chunked.py:375`.
+- `stage_latency_ms` records `policy` latency and injected deltas
+  (`live_chunked.py:568–571`). **It does not record writer time**, so stall
+  attribution below is by timing pattern, not by a direct measurement.
+
+### eval17's stalls: what the timestamps show
+
+From `t_capture` gaps in `policy.jsonl`. It is dense on all three flights
+(`frame_idx` equals the row index), so row index equals frames written.
+`ticks.jsonl` `t_tick` gives identical gaps.
+
+| flight | model | median gap ms | p99.9 ms | max ms | gaps > 10× median | gaps > 60 ms |
+|---|---|---:|---:|---:|---:|---:|
+| eval17 | `w50` | 23.6 | **461** | **488** | 55 | 63 |
+| eval18 | `w50` | 23.8 | **80** | 231 | 0 | 22 |
+| eval10 | `w30` | 23.9 | **89** | 226 | 0 | 28 |
+
+- **p99.9 depends on the percentile convention.** 80 / 89 / 461 is numpy's
+  `higher` (and `inverted_cdf`). Default linear interpolation gives
+  **77 / 87 / 461**.
+- **Periodicity in bytes written.** Scanning periods 5–60 frames for the
+  largest circular concentration of stall row indices, the top peak is the
+  same in all three:
+  - with gaps > 60 ms: eval17 21.70 (R = 0.43), eval18 21.72 (R = 0.76),
+    eval10 21.73 (R = 0.80);
+  - with eval17's 55 gaps > 10× median: 21.72 (R = 0.45).
+  - 128 MiB ÷ 6,174,720 B = 21.74 frames.
+  - On eval17 the peak is weaker and less separated: the second peak is 6.96
+    frames at R = 0.38.
+- **Stall size is constant and frequency grows.** On eval17's 55 stalls, the
+  first ten average 355 ms and so do the last ten. Stalls per time-quarter of
+  the recording: **7 / 6 / 18 / 24** (per row-quarter 7 / 4 / 16 / 28).
+  That fits a filling disk. It does not prove one.
+- **Inference is not the difference.** Median `latency_ms` over all rows:
+  eval17 **28.4**, eval18 27.9, eval10 28.0.
+
+### Filesystem and timing
+
+- `/home` (which holds `data/`) is **btrfs, `compress=zstd:1`**, per `findmnt`
+  now. Free space now is 196 G (`df -h`, 93% used).
+- **Free space during eval17 was never measured.** The owner saw 4.2 GiB free
+  after deleting the first eval18. Anything about eval17's own free space is a
+  reconstruction.
+- **Concurrent prune is ruled out by the manifests**: eval17's `ticks.jsonl`
+  closed 23:34:07. The 17 eval `frames_pruned.at` span **23:38:43–23:44:57**,
+  all after that.
+- **Stated by the driver's investigation, not re-derived here**: no training
+  or observe job was running; GC, CPU, the in-race gate and decode are ruled
+  out; the kernel journal is clean; `dmesg` needs root.
+- **Most likely cause (the investigation's reading, not verified):** the
+  synchronous frame write blocking on a nearly full btrfs. The deleted first
+  eval18 and an eval19 may have hit the same thing. They are gone, so that
+  cannot be checked.
+- **Options recorded, none implemented:**
+  - keep ≥ ~50 GB free before recording;
+  - a free-space guard at arm, plus free space written to the manifest;
+  - a background writer thread with a bounded queue, which would also remove
+    the everyday 40–90 ms hiccups seen on eval10/eval18;
+  - per-tick writer time in `stage_latency_ms`.
+
+### Housekeeping, verified on disk
+
+- **Correction to [20:45] and [20:52]** (dated note, 2026-09-17): they
+  describe eval1–10 and eval11–14 as having no `frames_pruned`, which was true
+  when written. All 17 of eval1–17 are now pruned at **pad 30**: `at`
+  23:38:43–23:44:57 on 2026-09-16, **16,292 of 72,730 frames kept**, every one
+  with `frames_index.json`, and `original` equal to the tick count.
+  - [23:58] already records the total and the timing.
+  - The `ticks.jsonl` and `policy.jsonl` those entries scored are untouched.
+  - The `score_eval.py` re-run on pruned eval10 and eval12 reproduces
+    [20:45] / [20:52] exactly: race_s 130.7 / 100.4, tko% 7.1 / 4.9, yawrev/s
+    1.05 / 1.21, |yaw| 31.23 / 23.49, commit 29.9 / 19.4, slow% 17.5 / 28.4,
+    loss 3/0 and 2/0, tko_s 9.4 / 5.1, sgnY% 21.6 / 27.4, p/hY 0.28 / 0.29,
+    divY −105.8 / −182.3.
+- **eval18 and eval19 (the re-flown ones) are dense**: no `frames_pruned`, no
+  index, 4,955 and 4,031 frames. The first eval18 and an eval19 were deleted
+  by the owner ([23:58]).
+- **Known issue, not fixed, deferred until after the evaluation round**: the
+  label view's timeline reads `self.frames[idx]` for the tick being rendered
+  (`timeline_screen.py:1990`, `_render`). `self.frames` comes from
+  `read_episode` (line 201), which returns `SparseFrames` on a pruned episode.
+  So scrubbing to a tick without a stored frame raises `FrameNotStored`.
+  - That affects **53 pruned g6 episodes: 36 DAgger + 17 eval** (counted from
+    manifests).
+  - The file has no `has_frame` / `stored_ticks` / `FrameNotStored` handling.
+    Line 811 also indexes `self.frames[idx]`, and other readers were not
+    audited.
+- **Deferred owner request**: the live-control plan course field should
+  default to blank for eval flights, since evals must not be registered in the
+  plan. Not implemented. Not checked in code here.
+
+### Open questions recorded in `PROJECT.md` §7 (read there; one line each)
+
+- **V13** (owner): does a direction-balanced (50/50 left/right, up/down)
+  training set remove the per-model turn bias?
+- **V14** (owner): retrain `w30`'s recipe with holdout-eval takeover chunks,
+  per error cluster vs all clusters at once. It exposes the holdout and needs
+  its own control.
+- **V15** (driver): a second DAgger round flown by `w30`, pruned at pad 30
+  rather than 10, against reweighting the first round.
+- **V16** (driver): how much of the failure is detection. The plan is a
+  ~300-frame off-route label test set and a YOLO 50/75/100% learning curve,
+  with low-confidence predictions stated.
+- **V17** (driver): a held last-seen screen-position column for the recovery
+  direction, A/B on `w30`.
+- **V18** (driver): temporal context: `--history 4`, a recurrent layer, or
+  fine-tuning the last ResNet block.
+- **V19**: verify pitch's counts-per-degree and sign before altitude work.
+  From 30% DAgger share up, holdout pitch error exceeds the zero predictor.
+
+### Limits
+
+- The stall cause is inferred from timing pattern plus code structure. There
+  is no writer-time instrumentation and no free-space record for eval17, and
+  the kernel log could not be read without root.
+- Periodicity rests on 55–63 stalls on eval17 and 22–28 hiccups on each clean
+  flight; the concentration on eval17 is moderate (R ≈ 0.45).
+- `w30`'s standing rests on 2 holdout flights under a changed intervention
+  regime, and on the owner's judgement, quoted above.
+
+### Where the brief disagreed with the data
+
+- **Cross-generation takeover figures are not holdout flights.** The brief
+  sets g5_bigdata 8.27% and g5_gen3clean 7.90% beside `w30`'s holdout
+  7.0/7.1%. The source entry's flights are Vakthros (`*_vak*`). The g3
+  `_wild` course could not be confirmed. g5_gen3clean's 7.90% is over **2**
+  flights (the brief gives no count).
+- **p99.9 80 / 89 ms** holds only under numpy's `higher` convention. Linear
+  gives 77 / 87. 461 and the maxima 231 / 226 / 488 match under both.
+- **Inference p50 "matches eval18"**: 28.4 against 27.9 ms, close but not
+  equal.
+- Matched exactly: 6.17 MB per frame, line numbers 375 / 615 / 1990, period
+  21.7 = 128 MiB in all three flights, 355 / 355 ms, quarters 7/6/18/24, prune
+  window 23:38:43–23:44:57 after 23:34:07, btrfs `compress=zstd:1`, 16,292 of
+  72,730, eval10/eval12 reproduction, 36 + 17 pruned, V13–V19 content.
+- Not re-derivable here: free space at eval17 (never measured), the owner's
+  4.2 GiB reading, the absence of training/observe jobs, the GC/CPU/gate
+  eliminations, the journal check, and the fate of the two deleted flights.
+
+### Flagged, not acted on
+
+- The cross-generation line mixes courses (see above). Whether it still
+  supports the "best across all generations" framing is the driver's call.
+- `timeline_screen.py` has at least one further unguarded `self.frames[idx]`
+  (line 811) beyond the one in the brief.

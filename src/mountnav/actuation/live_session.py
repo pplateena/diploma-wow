@@ -22,6 +22,7 @@ from time import perf_counter, sleep
 from typing import Callable
 
 from mountnav import fields as F
+from mountnav.in_race import STOP, InRaceGate
 from mountnav.actuation.base import Actuator
 from mountnav.actuation.live_input import LiveInputMonitor
 from mountnav.perception.base import Detector
@@ -42,7 +43,7 @@ def run_live_control(
     pitch_sign: float = 1.0,
     steer_on_fresh_detection_only: bool = True,
     record_dir: Path | None = None, record_manifest_extra: dict | None = None,
-    stop_event: threading.Event | None = None,
+    stop_event: threading.Event | None = None, in_race_gate: bool = True,
     status_interval_s: float = 1.0, on_status: Callable[[dict], None] | None = None,
     on_log: Callable[[str], None] | None = None,
 ) -> dict | None:
@@ -90,6 +91,12 @@ def run_live_control(
     tick_count = 0
     last_status_t = perf_counter()
     writer: EpisodeWriter | None = None
+    gate = InRaceGate(in_race_gate)
+    # Start disarmed, always. The UI reuses one monitor across flights, so a
+    # session could otherwise inherit the previous one's arm latch and begin
+    # steering the moment it started (owner, 2026-09-16).
+    if hasattr(monitor, "disarm"):
+        monitor.disarm()
     manifest: dict | None = None
     try:
         while not _should_stop():
@@ -116,6 +123,14 @@ def run_live_control(
             telem = decoded.telem if decoded is not None else None
             seq = decoded.seq if decoded is not None else -1
             cropped = image[F.BLOCK_PX:]
+
+            # -- in-race gate (2026-09-16) ---------------------------------
+            # The gate only ever takes control AWAY: a race ending stops
+            # steering and recording, a race starting does not begin them.
+            # Arming stays the operator's (owner).
+            if gate.update(telem) == STOP:
+                _log("race over - stopping steering and recording")
+                break
 
             frame = Frame(seq=seq, t_capture=t_capture, image=cropped, telem=telem)
             perception = detector.detect(frame)

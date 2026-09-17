@@ -33,11 +33,19 @@ hyperparameters, atlas data. It is **not yet comparable** to the hybrid
 survivors — `g3_pass_split`, `g5_bigdata`, `g5_gen3clean` — on this holdout:
 the two g5 policies trained on `wild_preserve_stalom`, and `g3_pass_split`'s
 exposure cannot be verified. Those three load **by explicit path**; there is no
-cross-stage fallback. Atlas has no detector of its own.
+cross-stage fallback. `g6_clean_dag`, `g6_clean_dag_w30` and `g6_clean_dag_w50`
+are the clean+DAgger atlas policies — the same recipe, DAgger at its natural
+share (9.7%) and oversampled to 30% and 50%. **`g6_clean_dag_w30` is the current
+reference** (owner, 2026-09-17). `g6_clean_retrain` reproduces `g6_baseline`
+bit-for-bit on the current code; `g6_default_only` / `g6_reverse_only` are the
+single-mode ablations. Atlas has no detector of its own.
 
 **Frozen**: `docs/RECORDER_FREEZE.md` is binding. The join anchor is
-`game_time`; never `seq`, never row position. Its §2 `frames_index` and §3
-sparse storage are **not built** — every episode is dense. **Raw frames are
+`game_time`; never `seq`, never row position. DAgger episodes (±10 frames)
+and eval flights (±30) are pruned after recording to their takeover spans and are
+sparse: frames bind
+to ticks through `frames_index.json`, and `read_episode` serves them by tick.
+Recording itself is still dense. **Raw frames are
 retained** (owner, 2026-09-10, overruling §5); compression waits on a test of
 labelling at 960 px.
 
