@@ -129,14 +129,15 @@ from mountnav.policy.training_gen5 import (
     DEFAULT_SEGMENT_SECTIONS, DETECTIONS_ROOT, ContaminatedSelection,
     MixUnachievable, apply_mix, assemble_features, build_episode_matrices,
     collect_samples, composition, default_purge_ticks, detections_dir,
-    detections_provenance, fit_normalization, format_composition, frame_cache_report,
-    format_state_filter, mixed_composition, normalize_all, parse_mix,
-    restrict_to_exact_state, segment_holdout, select_episodes,
+    balance_turns, detections_provenance, fit_normalization, format_composition,
+    frame_cache_report, format_state_filter, mixed_composition, normalize_all,
+    parse_mix, restrict_to_exact_state, segment_holdout, select_episodes,
 )
 # gate resolution is imported, not recopied, so the two generations cannot
 # drift: `gate_columns` resolves columns BY NAME and hard-errors when a gate
 # column is absent or z-scored (the gate multiplies the feature tensor
 # directly and needs [0, 1]).
+from mountnav.policy.losses import chunk_jerk
 from mountnav.policy.training_v2 import GATES, gate_columns
 from mountnav.recorder.session import git_sha
 from mountnav.stages import active_stage, default_stage, get_stage
@@ -285,6 +286,29 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--loss", default="smooth_l1", choices=("mse", "l1", "smooth_l1"))
+    ap.add_argument("--allow-holdout-course", action="store_true",
+                    help="train on episodes from the HOLDOUT's course. Refused "
+                         "by default: the holdout exists to be unseen terrain, "
+                         "and since eval flights became selectable by name "
+                         "(they carry no plan row) a wildStalom eval flight is "
+                         "one typo away from the training set. Recorded in the "
+                         "checkpoint when used")
+    ap.add_argument("--balance-turn", nargs="*", default=None,
+                    choices=("yaw", "pitch"), metavar="AXIS",
+                    help="oversample the training chunks so each named axis "
+                         "turns each way equally often (see "
+                         "training_gen5.balance_turns). No argument means both "
+                         "axes. Applied AFTER --mix, so the section shares it "
+                         "delivered are disturbed - both outcomes are printed")
+    ap.add_argument("--smooth-weight", type=float, default=0.0, metavar="W",
+                    help="penalise the chunk's own jerk: W * mean((d2 pred)^2) "
+                         "over the horizon, added to the loss. 0 disables it "
+                         "(the default, and what every checkpoint before "
+                         "2026-09-18 was trained with). Yaw reversals per second "
+                         "rose from 0.65-0.75 at 0%% DAgger to 1.05-1.43 at 30%%, "
+                         "and instability is the owner's main complaint about the "
+                         "high-DAgger models; this targets it in the loss rather "
+                         "than by changing the data")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--num-workers", type=int, default=4)
     ap.add_argument("--eval-every", type=int, default=0)
@@ -405,9 +429,19 @@ def main(argv: list[str] | None = None) -> None:
     print(f"selected {len(sel.train)} train / {len(sel.holdout)} holdout "
           f"episodes; {len(sel.skipped)} on disk not selected")
     if sel.course_overlap:
-        print(f"  WARNING: {len(sel.course_overlap)} course(s) appear in BOTH "
-              f"train and holdout: {list(sel.course_overlap)} — the holdout is "
-              f"only held out by episode, not by course")
+        if not args.allow_holdout_course:
+            raise SystemExit(
+                f"\nREFUSING TO TRAIN — {len(sel.course_overlap)} course(s) appear "
+                f"in BOTH train and holdout: {list(sel.course_overlap)}.\n"
+                f"  The holdout is unseen TERRAIN, not just unseen episodes.\n"
+                f"  Training episodes on that course: "
+                f"{[r.name for r in sel.train if r.course in set(sel.course_overlap)]}\n"
+                f"  Pass --allow-holdout-course to do it anyway (recorded in the "
+                f"checkpoint).")
+        print("=" * 72)
+        print(f"  HOLDOUT COURSE OVERRIDE — {list(sel.course_overlap)} is in both "
+              f"train and holdout; this model is NOT an unseen-terrain result.")
+        print("=" * 72)
 
     # ---- chunks + composition, printed BEFORE anything is loaded or trained
     require_in_race = not args.no_require_in_race
@@ -485,6 +519,18 @@ def main(argv: list[str] | None = None) -> None:
         print()
         train_chunks = mixed_composition(train_chunks, train_samples)
         print(format_composition("TRAINING SET (after mix)", train_chunks))
+
+    balance_outcome = None
+    if args.balance_turn is not None:
+        axes = tuple(args.balance_turn) or ("yaw", "pitch")
+        train_samples, balance_outcome = balance_turns(train_samples, axes=axes,
+                                                       seed=args.seed)
+        print()
+        print(balance_outcome.format())
+        train_chunks = mixed_composition(train_chunks, train_samples)
+        print()
+        print(format_composition("TRAINING SET (after balance)", train_chunks,
+                                 per_episode=False))
 
     holdout_samples = [s for ec in holdout_chunks for s in ec.samples]
     print(f"\ntotal: {len(train_samples)} train / {len(holdout_samples)} "
@@ -568,6 +614,7 @@ def main(argv: list[str] | None = None) -> None:
     loss_fn = {"mse": torch.nn.MSELoss, "l1": torch.nn.L1Loss,
                "smooth_l1": torch.nn.SmoothL1Loss}[args.loss]()
 
+
     for epoch in range(args.epochs):
         policy.train()
         t0, total, n = time.perf_counter(), 0.0, 0
@@ -575,6 +622,8 @@ def main(argv: list[str] | None = None) -> None:
             optimizer.zero_grad()
             out = policy(batch[0].to(device), batch[1].to(device))
             loss = loss_fn(out, batch[-1].to(device))
+            if args.smooth_weight:
+                loss = loss + args.smooth_weight * chunk_jerk(out)
             loss.backward()
             optimizer.step()
             total += loss.item()
@@ -671,6 +720,14 @@ def main(argv: list[str] | None = None) -> None:
         "horizon": args.horizon, "stride": args.stride,
         "target_shift": args.target_shift, "max_gap_s": args.max_gap_s,
         "require_in_race": require_in_race, "require_source": "human",
+        "smooth_weight": args.smooth_weight,
+        "allow_holdout_course": args.allow_holdout_course,
+        "balance_turn": None if balance_outcome is None else {
+            "axes": [r[0] for r in balance_outcome.axis_rows],
+            "deadband_deg": balance_outcome.deadband,
+            "before": balance_outcome.before, "after": balance_outcome.after,
+            "rows": [{"axis": a, "neg": n, "pos": p, "straight": s, "after": af}
+                     for a, n, p, s, af in balance_outcome.axis_rows]},
         "epochs": args.epochs, "lr": args.lr,
         "weight_decay": args.weight_decay, "batch_size": args.batch_size,
         "loss": args.loss, "seed": args.seed,

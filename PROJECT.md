@@ -1428,6 +1428,44 @@ is at the end.
   failures (Vakthros eval16). Verify pitch before any altitude or smoothness work
   that leans on it.
 
+- **V20.** *Do the eval flights' own takeovers pay, on courses that are not the
+  holdout?* Every eval flight recorded the operator rescuing a policy, and
+  `require_source="human"` already keeps only those ticks. The Emberflow,
+  Vakthros and Uktulut eval flights are on TRAINING courses, so using them costs
+  no holdout exposure and no new recording — they are simply DAgger data nobody
+  has trained on. (The wildStalom eval flights are the holdout course and belong
+  to V14, not here.) Needs: eval flights carry no plan row by design, so the
+  trainer's selection has to reach them the way `gen5_common.select_rows` now
+  does, by synthesising the section from the name.
+- **V21.** *Does a smoothness penalty buy back the weaving?* Yaw reversals rise
+  with DAgger weight (0.65–0.75/s at 0% to 1.05–1.43/s at 30%), and the owner's
+  reviews name instability as `w50`'s main fault. The chunk target is a sequence,
+  so a penalty on its second difference is a loss change, not a data change.
+  Cheap to try, and it directly targets the one complaint that grew with the
+  recovery behaviour.
+- **V22.** *Which executor settings actually shape the flight?* The temporal
+  ensemble (decay 0.3, max 8 plans), `plan_tick_s`, and the sliding gate's alpha
+  0.1 / tau 0.30 were never swept against a trained policy. They change live
+  behaviour without retraining anything, so a sweep is flights, not GPU hours —
+  the cheapest experiment on this list and the one most likely to be confounding
+  the model comparisons.
+- **V23.** *Is 30% the right DAgger weight, or is the peak between 30 and 50?*
+  0 → 9.7% → 30% improved the live result and 50% overshot (aggressive, unstable,
+  "doesn't remember the course"). 40% is one training run on existing data. Worth
+  it only after V15 doubles the unique DAgger chunks; at 6,315 unique chunks the
+  difference between 30% and 40% is mostly how many times each is repeated.
+
+### What is trainable today, with no new recording or labelling
+
+V13 (direction balance), V17 (last-seen screen position), V18 (history /
+recurrence / unfreezing), V20 (eval takeovers on training courses), V21
+(smoothness penalty), V23 (mix ratio) need only the data on disk. V22 needs
+flights but no training. V14 needs the holdout eval flights' detections, which
+now exist, and buys holdout exposure — it must carry its own control.
+
+V15 (a second DAgger round) and V16's label work need new recording or
+labelling and are therefore not in this round.
+
 ---
 
 ## 8. Conventions

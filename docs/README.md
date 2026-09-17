@@ -1,6 +1,6 @@
 # docs/
 
-Eighteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
+Nineteen live documents, in four groups. **`PROJECT.md`** (repo root) is the
 source of truth for scope, architecture and current phase; nothing here
 overrides it.
 
@@ -41,6 +41,7 @@ Followed at the keyboard, with the game running.
 | `LABELING.md` | The labelling contract. Axis A (occlusion) is live; **axis B (traversability) is parked** — see the note in the file before investing in it |
 | `EVAL_PROTOCOL.md` | Eval runs: minimal, identical intervention so the measurement is about the policy, not the pilot |
 | `DAGGER_PROTOCOL.md` | DAgger runs: maximal useful intervention to manufacture recovery states. **Recording only** — its training recipe was removed as unsafe |
+| `STORAGE.md` | **Storage optimisation options, measured 2026-09-18 and not yet applied.** Where the 1.1 TiB is, what 960-wide and lossless video cost, what must stay at full resolution, and what to verify before converting the dataset |
 
 **Never mix eval and DAgger runs in one analysis.** They want opposite
 behaviour by design; that is the whole reason both documents exist.
@@ -92,7 +93,7 @@ rather than a thing. Prefer a devlog entry.
 
 These live flat rather than in per-group directories. The grouping above is the
 boundary; promote it to real folders when `docs/` next passes ~20 files. At
-eighteen, an index costs nothing and a move costs another reference-repair pass
+nineteen, an index costs nothing and a move costs another reference-repair pass
 — of which this cleanup already needed four.
 
 ## Instructions to Claude are not documents

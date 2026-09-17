@@ -72,6 +72,7 @@ from mountnav.policy.features_v2 import (
 )
 from mountnav.policy.frame_cache import load_frame_cache
 from mountnav.recorder.plan import SECTIONS_KNOWN as PLAN_SECTIONS
+from mountnav.recorder.plan import course_key, parse_run_hint, plannable
 from mountnav.recorder.writer import SparseFrames, read_episode
 
 #: gen5 keeps its own roots (`scripts/gen5/gen5_common.py`), one directory
@@ -257,11 +258,31 @@ def select_episodes(
             f"  declared: {sorted(PLAN_SECTIONS)}\n"
             f"  in this plan: {sorted(plan_sections)}")
 
+    # Eval flights are deliberately absent from the plan (`plan.PLAN_EXCLUDED`):
+    # they measure a policy rather than being recordings the plan tracks. Their
+    # HUMAN takeover ticks are still demonstration data - `require_source`
+    # keeps only those - so an explicitly named eval flight gets its section and
+    # course from its own name. Nothing else does: an episode the plan does not
+    # know stays `unknown` and is refused, which is the guard the 40.5%
+    # contamination audit put here.
+    plan_courses = {r.get("course", "") for r in plan.values() if r.get("course")}
+    by_key = {course_key(c, among=plan_courses): c for c in plan_courses}
+
+    def _from_name(name: str) -> dict:
+        parsed = parse_run_hint(name)
+        if parsed is None or plannable(name):
+            return {}
+        return {"section": parsed.section,
+                "course": by_key.get(parsed.course_key, parsed.course_key),
+                "mode": parsed.mode}
+
     def section_of(name: str) -> str:
-        return plan.get(name, {}).get("section", UNKNOWN_SECTION)
+        row = plan.get(name) or _from_name(name)
+        return row.get("section", UNKNOWN_SECTION)
 
     def course_of(name: str) -> str:
-        return plan.get(name, {}).get("course", "")
+        row = plan.get(name) or _from_name(name)
+        return row.get("course", "")
 
     doors: dict[str, list[str]] = {}
     paths: dict[str, Path] = {}
@@ -504,6 +525,71 @@ def parse_mix(text: str) -> tuple[tuple[str, float], ...]:
     if not pairs:
         raise ValueError(f"mix {text!r} names no sections")
     return tuple(pairs)
+
+
+#: A chunk counts as a TURN on an axis when its net commanded rotation over
+#: the horizon exceeds this, in degrees. Below it the chunk is flying more or
+#: less straight and its sign is noise, not a decision - balancing over those
+#: would drown the actual turns.
+TURN_DEADBAND_DEG = 1.0
+
+
+@dataclass(frozen=True)
+class BalanceOutcome:
+    axis_rows: tuple[tuple[str, int, int, int, int], ...]   # axis, neg, pos, straight, after
+    before: int
+    after: int
+    deadband: float
+
+    def format(self) -> str:
+        lines = [f"turn balance (oversample, deadband {self.deadband:g} deg): "
+                 f"{self.before} -> {self.after} chunks",
+                 f"  {'axis':<6} {'left/down':>10} {'right/up':>10} "
+                 f"{'straight':>9} {'after':>8}"]
+        for axis, neg, pos, straight, after in self.axis_rows:
+            lines.append(f"  {axis:<6} {neg:>10} {pos:>10} {straight:>9} {after:>8}")
+        return "\n".join(lines)
+
+
+def balance_turns(samples: list[ChunkSample], axes=("yaw", "pitch"),
+                  deadband: float = TURN_DEADBAND_DEG, seed: int = 0
+                  ) -> tuple[list[ChunkSample], BalanceOutcome]:
+    """Oversample so each axis turns left as often as it turns right.
+
+    Every g6 model has a default direction it turns when the ring is lost, and
+    the direction flips between runs: `g6_clean_dag_w30` went right on 68% of
+    stable dropout events, `g6_clean_dag` and `_w50` left (41%, 26%), while all
+    of them turn toward the true ring on only 56-69% of losses. A course is
+    not symmetric and neither is the set of recordings, so the training mix has
+    a handedness the policy is free to absorb - this removes it as an
+    explanation before anything else is blamed.
+
+    **Oversampling, not subsampling**: with 6,315 unique DAgger chunks, throwing
+    the majority side away would cost more than the imbalance does. Nothing is
+    discarded; the minority side is repeated.
+
+    Only chunks whose NET rotation over the horizon exceeds `deadband` are
+    counted or repeated - straight flight has no side to balance. The axes are
+    balanced one after the other, so the second pass can slightly disturb the
+    first; the achieved counts are measured after both and printed, never
+    assumed.
+    """
+    rng = np.random.default_rng(seed)
+    out = list(samples)
+    rows = []
+    for axis in axes:
+        col = 0 if axis == "yaw" else 1
+        net = np.array([float(s.target[:, col].sum()) for s in out])
+        neg = [s for s, v in zip(out, net) if v <= -deadband]
+        pos = [s for s, v in zip(out, net) if v >= deadband]
+        straight = len(out) - len(neg) - len(pos)
+        if neg and pos:
+            short, long_n = (neg, len(pos)) if len(neg) < len(pos) else (pos, len(neg))
+            need = long_n - len(short)
+            if need:
+                out = out + [short[i] for i in rng.integers(0, len(short), need)]
+        rows.append((axis, len(neg), len(pos), straight, len(out)))
+    return out, BalanceOutcome(tuple(rows), len(samples), len(out), deadband)
 
 
 def apply_mix(chunks: list[EpisodeChunks], mix: tuple[tuple[str, float], ...],
@@ -888,7 +974,7 @@ def build_episode_matrices(chunks: list[EpisodeChunks], spec: FeatureSpec,
 #: was last detected, not only on tick t. Everything else in the vector is
 #: either instantaneous (`cur.uv.0`, `.present`) or reads telemetry, which is
 #: recorded on every tick of a pruned episode (`@facing_rate`, `@glide_decel`).
-STRICT_MEMORY = ("age", "log_age", "last_size", "seen")
+STRICT_MEMORY = ("age", "log_age", "last_size", "seen", "last_u", "last_v")
 
 #: A recency column `exp(-age / tau)` has decayed below 1% once `age` exceeds
 #: `ln(100) * tau`, so a detection it cannot see that far back cannot move it by

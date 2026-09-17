@@ -237,3 +237,30 @@ closest approach is 23.3 yd, the widest of the twelve):
 - `w50` holdout, |yaw| above `w30`'s: **held** on eval17 (43.76), **wrong** on
   eval18 (26.93, level with eval9's 27.01).
 - `w50` holdout, yaw reversals above 1.05/s: **held** (1.29, 1.37).
+
+---
+
+## 2026-09-19 — G6 levers: does anything beat `w30`, and is the turn bias fixable — stage: atlas
+
+Six flights, three models, holdout course. **`g6_clean_dag_w30` is re-flown in
+the same session as the control**: eval9/eval10 were flown with much later
+rescues (race 130 s against the usual 73–91 s), so their takeover% is not
+comparable to a normal session. Fix one rescue rule for all six — suggested:
+take over once the ring has been behind the aircraft for ~2 s, or on a wall —
+and keep the plan course field blank so nothing registers in the plan.
+
+| policy | record name | what to look for | expected |
+|---|---|---|---|
+| `g6_clean_dag_w30` | `g6_wildStalom_default_eval20` | The control for this session's rescue rule. Does it repeat eval9/eval10's recovery at a normal rescue distance? | Takeover 7–13%, above eval9/10's 7.0/7.1 because rescues come sooner; \|yaw\| 27–31, yaw reversals ≥ 1.0/s; recovery attempts present but weaving on straights. |
+| `g6_clean_dag_w30` | `g6_wildStalom_default_eval21` | Same as eval20, second flight. | Same as eval20. |
+| `g6_w30_hist4` | `g6_wildStalom_default_eval22` | Four ticks of feature history instead of one. Does the extra context steady it without losing the recovery? | Takeover at or below `w30`'s, yaw reversals BELOW `w30`'s, and recovery still attempted. Offline it is the only lever that recovered the clean baseline's error (0.728 vs 0.766) while keeping recovery-sized amplitude (0.69). If it flies smoother and still recovers, it is the new reference. |
+| `g6_w30_hist4` | `g6_wildStalom_default_eval23` | Same as eval22, second flight. | Same as eval22. |
+| `g6_w30_lastuv` | `g6_wildStalom_default_eval24` | It is told where the ring was last seen on screen. When it loses the ring, does it turn the RIGHT way more often? | The direction it turns after a loss should follow the ring's last side rather than a fixed hand. `w30` went right on 68% of stable dropout events regardless of where the ring went; anything near 50/50 by direction but higher by correctness is the win. Takeover similar to `w30`. |
+| `g6_w30_lastuv` | `g6_wildStalom_default_eval25` | Same as eval24, second flight. | Same as eval24. |
+
+Not flown on this card, and why: `g6_w30_balanced` (balancing added only 983
+chunks of 83,620 — the mix was barely lopsided, so there is little to see),
+`g6_w30_evaltko` (the eval takeovers are 0.9% of the mix), `g6_w30_smooth`
+(worth flying only if `hist4` does NOT fix the weaving — they target the same
+complaint, and one axis at a time), `g6_clean_dag_w40` (the 30 → 50% trend is
+already judged; 40% adds a point, not an answer).

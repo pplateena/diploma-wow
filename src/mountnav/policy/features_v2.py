@@ -372,6 +372,48 @@ class LastSize(Derived):
         return self._size
 
 
+class LastUV(Derived):
+    """Screen position of the last detection of this class, held, one axis.
+
+    **The recovery-direction column** (2026-09-18). Measured over 123 holdout
+    takeovers, the g6 models turn toward the true ring on only 56-69% of
+    detection losses, and their default direction flips per model:
+    `g6_clean_dag_w30` right on 68% of stable dropout events, `g6_clean_dag`
+    and `g6_clean_dag_w50` left (41%, 26%). Nothing in `LIVE_BASELINE` says
+    where the ring went: `@cur.recency` and `@cur.log_age` say *how long ago*,
+    `@cur.last_size` says *how big*, and `cur.uv.*` is zero the moment it is
+    gone. So the policy is guessing a direction, and each training run lands
+    on a different bias.
+
+    v2 dropped v1's held position deliberately (see the `age` note in the spec
+    below): with a detector that declines often, a stale position invites the
+    policy to coast on a target that is no longer there. That objection was
+    about FOLLOWING a stale target. This is about which way to LOOK after the
+    ring is gone, which is exactly the case the DAgger data now covers - so it
+    is worth measuring rather than assuming, as its own A/B.
+
+    Held at the last seen value (not zeroed, not decayed): the sign is the
+    information. Pairs with `@<cls>.recency`, which says how much to trust it.
+    """
+    #: u is [-1, 1] from screen centre; a zero mean is not meaningful, and
+    #: z-scoring it would move the "dead ahead" point off zero.
+    continuous = False
+
+    def __init__(self, cls: str, axis: int) -> None:
+        self.cls, self.axis = cls, int(axis)
+
+    def reset(self) -> None:
+        self._uv = 0.0
+
+    def read(self, t: float, det, telem) -> float:
+        b = _block(det, self.cls)
+        if b and b.get("present"):
+            uv = b.get("uv")
+            if uv is not None and len(uv) > self.axis:
+                self._uv = float(uv[self.axis])
+        return self._uv
+
+
 class EverSeen(Derived):
     """1.0 once this class has been detected at least once this episode.
 
@@ -682,6 +724,8 @@ for _alias, _cls in CLASS_ALIAS.items():
     DERIVED[f"@{_alias}.log_age"] = (lambda c=_cls: LogSinceSeen(c))
     DERIVED[f"@{_alias}.last_size"] = (lambda c=_cls: LastSize(c))
     DERIVED[f"@{_alias}.seen"] = (lambda c=_cls: EverSeen(c))
+    DERIVED[f"@{_alias}.last_u"] = (lambda c=_cls: LastUV(c, 0))
+    DERIVED[f"@{_alias}.last_v"] = (lambda c=_cls: LastUV(c, 1))
 
 #: Derived columns that take a numeric argument, named `@name.<value>`.
 #: The argument belongs in the NAME so a window length is swept by editing a
