@@ -285,10 +285,43 @@ def distinct_values(plan: list[PlanEntry], field: str) -> list[str]:
     return sorted(seen, key=str.lower)
 
 
+#: A name carrying this is an evaluation flight and does NOT belong in the
+#: course plan (owner, 2026-09-18). The plan is the recording registry - what
+#: was flown to be trained on, and what still has to be flown. An eval flight
+#: is a measurement of a policy: it is named after the course it was flown on,
+#: but it is not a course the plan is asking anyone to record, it is never
+#: training data, and letting it in makes "how much of the plan is recorded"
+#: answer a question nobody asked. They were registered up to eval6, then
+#: stopped by leaving the course field blank; this makes the rule the code's
+#: rather than the operator's memory.
+PLAN_EXCLUDED = ("eval",)
+
+
+def plannable(run_hint: str) -> bool:
+    """Whether `run_hint` may be registered in the course plan at all."""
+    return not any(marker in run_hint.lower() for marker in PLAN_EXCLUDED)
+
+
+class NotPlannable(ValueError):
+    """Raised when something tries to register an eval flight in the plan."""
+
+
+def refuse_unplannable(run_hint: str) -> None:
+    if not plannable(run_hint):
+        raise NotPlannable(
+            f"{run_hint!r} is an evaluation flight and does not belong in the "
+            f"course plan - eval flights are measurements of a policy, not "
+            f"recordings the plan tracks. Record it with the plan course field "
+            f"blank.")
+
+
 def upsert_entry(entry: PlanEntry, path: Path = DEFAULT_PLAN_PATH) -> list[PlanEntry]:
     """Replace the entry for `entry.run_hint`, or append it. Reloads from disk
     first so a concurrent hand-edit is not clobbered - the same care
-    `recorder.ui._add_to_plan_if_new` takes."""
+    `recorder.ui._add_to_plan_if_new` takes.
+
+    Refuses an eval flight (`refuse_unplannable`)."""
+    refuse_unplannable(entry.run_hint)
     plan = [e for e in load_plan(path) if e.run_hint != entry.run_hint]
     plan.append(entry)
     plan.sort(key=lambda e: (e.kind, e.run_hint))

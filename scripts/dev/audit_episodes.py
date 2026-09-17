@@ -130,8 +130,14 @@ def main() -> int:
 
         if parsed is None:
             probs.append("name does not parse back")
-        if row is None:
+        # An eval flight is deliberately absent from the plan
+        # (`plan.PLAN_EXCLUDED`): it measures a policy, it is not a recording
+        # the plan tracks. Having a row is the finding, not lacking one.
+        is_eval = not P.plannable(name)
+        if row is None and not is_eval:
             probs.append("no plan row")
+        if row is not None and is_eval:
+            probs.append("eval flight registered in the plan - remove the row")
         if not man:
             probs.append("no manifest.json")
 
@@ -190,7 +196,11 @@ def main() -> int:
 
         if parsed:
             coverage[(parsed.course_key, parsed.section)].append(parsed.mode)
-            numbering[(parsed.course_key, parsed.mode, parsed.section)].append(parsed.n)
+            # Eval flights are not plan-managed (plan.PLAN_EXCLUDED): they are
+            # numbered in one global sequence across every course, so a hole in
+            # a course's eval numbers is the normal state, not a finding.
+            if parsed.section != "eval":
+                numbering[(parsed.course_key, parsed.mode, parsed.section)].append(parsed.n)
 
     # -- orphan plan rows ----------------------------------------------------
     on_disk = {d.name for d in dirs}

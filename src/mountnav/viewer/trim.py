@@ -103,6 +103,14 @@ def trim_episode(episode_dir: Path, start_idx: int, end_idx: int,
             f"not a mechanical remap. Delete the route file(s) first if the marks "
             f"are to be redone.")
     manifest = json.loads((episode_dir / "manifest.json").read_text())
+    if manifest.get("frames_pruned"):
+        raise ValueError(
+            f"refusing to trim {episode_dir}: it is PRUNED - `frames.bin` holds "
+            f"only the frames around its takeover spans and `frames_index.json` "
+            f"binds them to ticks. Trimming rewrites frames and ticks positionally "
+            f"and knows nothing about that index, so it would leave the binding "
+            f"pointing at the wrong rows. (It already failed here, but on the "
+            f"tick-count check and with a misleading message.)")
     n = manifest["n_frames"]
     if not (0 <= start_idx <= end_idx < n):
         raise ValueError(f"trim range [{start_idx}, {end_idx}] invalid for {n} frames")

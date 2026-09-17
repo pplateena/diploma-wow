@@ -25,6 +25,10 @@ from __future__ import annotations
 import queue
 import types
 
+import numpy as np
+
+from mountnav.recorder.writer import SparseFrames
+
 from mountnav.viewer.timeline_screen import TimelineScreen
 
 
@@ -99,6 +103,10 @@ class _Stub:
     _frame_delay_ms = TimelineScreen._frame_delay_ms
     _lead_frames = TimelineScreen._lead_frames
     _lead_target = TimelineScreen._lead_target
+    _nav = TimelineScreen._nav
+    step = TimelineScreen.step
+    step_raw = TimelineScreen.step_raw
+    _on_timeline_seek = TimelineScreen._on_timeline_seek
     _note_detect_ms = TimelineScreen._note_detect_ms
     _request_detection = TimelineScreen._request_detection
     _chase_detection = TimelineScreen._chase_detection
@@ -111,7 +119,11 @@ class _Stub:
     _redraw_rich_detections = TimelineScreen._redraw_rich_detections
     _rich_stats = TimelineScreen._rich_stats
 
-    def __init__(self, n=200, fps=30.0, review_only=False):
+    _refuse_without_frame = TimelineScreen._refuse_without_frame
+
+    def __init__(self, n=200, fps=30.0, review_only=False, stored=None):
+        """`stored`: tick indices that have a frame, for a PRUNED episode.
+        `None` means dense, which is what every other test here assumes."""
         self._root = _Root()
         self._q: queue.Queue = queue.Queue()
         self.canvas = _Canvas()
@@ -120,6 +132,18 @@ class _Stub:
         self.idx = 0
         self.n = n
         self.playing = False
+        if stored is None:
+            self.frames = np.zeros((n, 2, 2, 3), dtype=np.uint8)
+        else:
+            rows = np.full(n, -1, dtype=np.int64)
+            for row, tick in enumerate(stored):
+                rows[tick] = row
+            self.frames = SparseFrames(np.zeros((len(stored), 2, 2, 3), np.uint8), rows)
+        self.sparse = stored is not None
+        self._stored = list(stored or [])
+        self._stored_pos = {tick: i for i, tick in enumerate(self._stored)}
+        if stored:
+            self.idx = self._stored[0]
         self._review_only = review_only
         self._base_delay_ms = 1000.0 / fps
 

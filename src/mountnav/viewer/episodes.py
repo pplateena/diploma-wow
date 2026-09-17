@@ -59,6 +59,10 @@ class EpisodeInfo:
     kind: str = "unknown"
     compacted: bool = False
     policy: str = ""
+    #: Pruned: `frames.bin` holds only the frames around the takeover spans,
+    #: bound to ticks by `frames_index.json`. `n_frames` above is still the
+    #: TICK count, so a share of it is not a share of stored frames.
+    sparse: bool = False
 
     @property
     def badge(self) -> str:
@@ -113,7 +117,12 @@ def discover_episodes(root: Path = DEFAULT_EPISODES_ROOT,
 
             infos.append(EpisodeInfo(
                 path=d, course=_pick("course"), mount=_pick("mount"),
-                n_frames=int(manifest["n_frames"]),
+                # TICKS, not stored rows: `prune_takeover_frames.py` rewrites
+                # `n_frames` to the kept count and records the tick count as
+                # `n_ticks`. Everything here - coverage %, the label pool, the
+                # timeline axis - is in tick space.
+                n_frames=int(manifest.get("n_ticks") or manifest["n_frames"]),
+                sparse=bool(manifest.get("frames_pruned")),
                 kind=reg.kind if reg else "unknown",
                 # the manifest is authoritative for compaction even if the
                 # registry has not been synced since

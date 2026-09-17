@@ -303,7 +303,7 @@ def test_real_tk_entry_classes_are_in_the_guard_list(root):
 def _screen(tmp_path, focused: str | None, episode_dir, marks=()):
     """A duck-typed `TimelineScreen` carrying only what the key handlers
     touch - the same stand-in shape `test_timeline_playback_lag.py` uses."""
-    return types.SimpleNamespace(
+    screen = types.SimpleNamespace(
         prompt=types.SimpleNamespace(active=False),
         _root=_Root(focused),
         canvas=types.SimpleNamespace(clear_pending=lambda: None,
@@ -321,7 +321,14 @@ def _screen(tmp_path, focused: str | None, episode_dir, marks=()):
         _refresh_gt_overlay=lambda: None,
         label_status=types.SimpleNamespace(configure=lambda **kw: None),
         _rebuild_route_rows=lambda: None,
+        # Dense stand-in: every tick has a frame. The real screen refuses to
+        # CREATE anything on a tick whose frame was pruned away
+        # (`_refuse_without_frame`), which these handlers now go through.
+        frames=np.zeros((6, 2, 2, 3), dtype=np.uint8),
     )
+    screen._refuse_without_frame = types.MethodType(
+        TimelineScreen._refuse_without_frame, screen)
+    return screen
 
 
 def test_typing_in_an_entry_does_not_write_a_no_ring_label(tmp_path):

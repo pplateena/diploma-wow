@@ -24,6 +24,8 @@ import queue
 import threading
 from dataclasses import replace
 
+import numpy as np
+
 import tkinter as tk
 from pathlib import Path
 from time import perf_counter
@@ -41,7 +43,7 @@ from mountnav.recorder.plan import (
     load_plan,
     upsert_entry,
 )
-from mountnav.recorder.writer import read_episode
+from mountnav.recorder.writer import has_frame, read_episode, stored_ticks
 from mountnav.schemas import Frame
 from mountnav.stages import default_model, default_stage, kind_dir
 from mountnav.viewer.canvas import FrameCanvas, to_uv
@@ -172,6 +174,22 @@ def format_action_text(action) -> str:
     )
 
 
+def stored_ranges(ticks) -> list[tuple[int, int]]:
+    """Contiguous runs of stored ticks as inclusive `(lo, hi)` pairs.
+
+    The timeline bar paints one strip per run rather than one per tick: a
+    pruned episode keeps ~1,500 ticks in ~16 runs, and the bar's redraw is
+    already an O(width x frames) loop."""
+    runs: list[tuple[int, int]] = []
+    for tick in ticks:
+        tick = int(tick)
+        if runs and tick == runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], tick)
+        else:
+            runs.append((tick, tick))
+    return runs
+
+
 class TimelineScreen:
     def __init__(self, parent, episode_dir: Path, labels_path: Path,
                  on_back: Callable[[], None], stage: str | None = None,
@@ -200,9 +218,22 @@ class TimelineScreen:
         with phase("timeline: read_episode", f"({episode_dir.name})"):
             self.manifest, self.frames, self.ticks = read_episode(episode_dir)
         self.n = len(self.ticks)
-        log(f"timeline: {self.n} ticks, frames {self.frames.shape}")
+        # A PRUNED episode stores frames only around its takeover spans, so
+        # most ticks have no pixels and - in 52 of the 55 pruned episodes on
+        # disk - tick 0 is one of them. Opening on tick 0 raised
+        # `FrameNotStored` inside this constructor, i.e. the screen did not
+        # open at all. Everything else about a tick (telemetry, action,
+        # takeover, route marks) is complete either way, because pruning
+        # rewrites only `frames.bin`.
+        self._stored = [int(i) for i in stored_ticks(self.frames)]
+        self.sparse = bool(self.manifest.get("frames_pruned"))
+        log(f"timeline: {self.n} ticks, "
+            f"{len(self._stored)} with frames" if self.sparse
+            else f"timeline: {self.n} ticks, frames {self.frames.shape}")
 
-        self.idx = 0
+        self.idx = self._stored[0] if (self.sparse and self._stored) else 0
+        self._stored_pos = {tick: i for i, tick in enumerate(self._stored)}
+        self._placeholder_img: np.ndarray | None = None
         self.playing = False
         self._last_action: tuple[float, float, str, bool, bool] | None = None
         self._fade_ability: str | None = None
@@ -575,6 +606,8 @@ class TimelineScreen:
         self._root = self.frame.winfo_toplevel()
         self._root.bind("<Left>", lambda _e: self.step(-1))
         self._root.bind("<Right>", lambda _e: self.step(1))
+        self._root.bind("[", lambda _e: self.step_raw(-1))
+        self._root.bind("]", lambda _e: self.step_raw(1))
         self._root.bind("<space>", lambda _e: self.toggle_play())
         self._root.bind("<Tab>", self._on_key_toggle_boxes)
         if not self._review_only:
@@ -590,7 +623,7 @@ class TimelineScreen:
 
         with phase("timeline: start _poll loop"):
             self._poll()
-        with phase("timeline: first _render", "(decodes + shows frame 0)"):
+        with phase("timeline: first _render", "(decodes + shows the first frame)"):
             self._render(self.idx)
         log("timeline: __init__ finished")
 
@@ -608,6 +641,8 @@ class TimelineScreen:
             self._root.after_cancel(self._poll_job)
         self._root.unbind("<Left>")
         self._root.unbind("<Right>")
+        self._root.unbind("[")
+        self._root.unbind("]")
         self._root.unbind("<space>")
         self._root.unbind("n")
         self._root.unbind("u")
@@ -646,6 +681,9 @@ class TimelineScreen:
         boxed = frozenset(idx for idx, boxes in self.gt_boxes.items() if boxes)
         labelled_empty = frozenset(idx for idx, boxes in self.gt_boxes.items() if not boxes)
         self.timeline_bar.set_labels(boxed, labelled_empty)
+        # Only a pruned episode passes ranges; a dense one passes none and
+        # the bar keeps its original two-strip layout.
+        self.timeline_bar.set_stored(stored_ranges(self._stored) if self.sparse else ())
         self._policy_log = load_policy_log(self.episode_dir)
         self.timeline_bar.set_takeover(
             frozenset(idx for idx, row in (self._policy_log or {}).items()
@@ -746,12 +784,12 @@ class TimelineScreen:
         lead = self._lead_frames(ms)
         if lead == 0:
             return idx
-        if self._review_only:
-            if not self._labeled_idxs:
-                return idx
-            pos = self._labeled_pos.get(idx, 0)
-            return self._labeled_idxs[min(len(self._labeled_idxs) - 1, pos + lead)]
-        return max(0, min(self.n - 1, idx + lead))
+        nav = self._nav()
+        if nav is None:
+            return max(0, min(self.n - 1, idx + lead))
+        idxs, pos_of = nav
+        pos = pos_of.get(idx, 0)
+        return idxs[min(len(idxs) - 1, pos + lead)]
 
     def _note_detect_ms(self, ms: float) -> None:
         """Called from the detection worker thread - one float assignment,
@@ -783,6 +821,11 @@ class TimelineScreen:
             return
         self._draw_pred()
         want = self._lead_target(idx, self._detect_ms)
+        # A pruned tick has no pixels. While playing, the lead routinely
+        # crosses out of a stored island, so this fires often on a pruned
+        # episode - and launching there would raise inside the worker.
+        if not has_frame(self.frames, want):
+            return
         if (self._detector_epoch, want) in self._perception_cache:
             return
         self._latest_wanted_idx = want
@@ -799,11 +842,15 @@ class TimelineScreen:
         want = self._latest_wanted_idx
         if want is None or self._detect_in_flight or self._detector is None:
             return
+        if not has_frame(self.frames, want):
+            return                      # pruned tick: no pixels to detect on
         if (self._detector_epoch, want) in self._perception_cache:
             return
         self._launch_detection(want)
 
     def _launch_detection(self, idx: int) -> None:
+        if not has_frame(self.frames, idx):
+            return                      # no pixels to detect on (pruned tick)
         self._detect_in_flight = True
         key = (self._detector_epoch, idx)
         detector = self._detector
@@ -847,6 +894,13 @@ class TimelineScreen:
         until the next result lands.
         """
         perception = self._perception_cache.get((self._detector_epoch, self.idx))
+        if not has_frame(self.frames, self.idx):
+            # A pruned tick has no pixels, so it has no detection either. The
+            # stale-result fallback below would draw a ring measured on
+            # ANOTHER tick's frame over a placeholder - the wrong-frame
+            # failure this module exists to avoid.
+            self.canvas.set_pred(None)
+            return
         if perception is None:
             latest = self._latest_perception
             if latest is None or latest[0] != self._detector_epoch:
@@ -976,12 +1030,21 @@ class TimelineScreen:
         if key in self._cmp_cache:
             self._apply_comparison(pipeline.id, self._cmp_cache[key])
             return
+        # A feature-only pipeline needs no pixels and stays useful across a
+        # pruned episode; one that reads frames is skipped on a pruned tick.
+        if getattr(pipeline, "needs_frame", True) and not has_frame(self.frames, idx):
+            return
         self._cmp_wanted[pipeline.id] = idx
         if pipeline.id in self._cmp_in_flight:
             return
         self._launch_comparison(pipeline, idx)
 
     def _launch_comparison(self, pipeline, idx: int) -> None:
+        # A feature-only pipeline needs no pixels and stays useful across a
+        # pruned episode; one that reads frames is skipped on a pruned tick
+        # rather than failing inside the worker once per frame.
+        if getattr(pipeline, "needs_frame", True) and not has_frame(self.frames, idx):
+            return
         self._cmp_in_flight.add(pipeline.id)
         key = (pipeline.id, idx)
         episode_dir, ticks, frames = self.episode_dir, self.ticks, self.frames
@@ -1333,6 +1396,8 @@ class TimelineScreen:
         every pipeline (a redraw per pipeline per frame is the same
         picture drawn N times over during playback)."""
         want = self._lead_target(idx, getattr(pipeline, "last_ms", None))
+        if not has_frame(self.frames, want):
+            return
         if (pipeline.id, want) in self._rich_cache:
             return
         self._rich_wanted[pipeline.id] = want
@@ -1341,6 +1406,8 @@ class TimelineScreen:
         self._launch_rich(pipeline, want)
 
     def _launch_rich(self, pipeline, idx: int) -> None:
+        if not has_frame(self.frames, idx):
+            return
         self._rich_in_flight.add(pipeline.id)
         key = (pipeline.id, idx)
         episode_dir, ticks, frames = self.episode_dir, self.ticks, self.frames
@@ -1523,9 +1590,30 @@ class TimelineScreen:
     def _route_marked_idxs(self) -> list[int]:
         return [int(r["frame_idx"]) for r in self._route_marks]
 
+    def _refuse_without_frame(self, what: str) -> bool:
+        """True (and says so) when the current tick has no stored frame.
+
+        Every label is keyed by TICK and judged from PIXELS. On a pruned
+        episode most ticks have neither, and the screen shows a placeholder
+        rather than a neighbour's frame - so a label created here would
+        describe an image the operator never saw. Creating one is refused;
+        DELETING a label is not, because removing something wrong must stay
+        possible on any tick."""
+        if has_frame(self.frames, self.idx):
+            return False
+        self.label_status.configure(
+            text=f"tick {self.idx}: no frame stored - cannot {what} here",
+            fg=_FAIL)
+        return True
+
     def _on_key_mark_ring(self, _event=None) -> None:
         """'r' - this frame is where the player passed through a ring."""
         if self.prompt.active or text_input_focused(self._root):
+            return
+        # The mark is telemetry-derived, but the operator decides "the ring
+        # passed HERE" from the picture; on a placeholder that judgement has
+        # nothing behind it.
+        if self._refuse_without_frame("mark a ring"):
             return
         telem = self.ticks[self.idx].telem
         if telem is None or telem.x is None or telem.y is None:
@@ -1666,7 +1754,7 @@ class TimelineScreen:
             mount=self.manifest.get("mount") or "unknown",
             run_hint=name,
             mode=self._mode,
-            n_frames=int(self.manifest.get("n_frames", self.n)),
+            n_frames=self.n,
             compacted="compacted_from" in self.manifest)
 
         win = tk.Toplevel(self.frame)
@@ -1725,7 +1813,7 @@ class TimelineScreen:
                 run_hint=name, section=vals["section"] or "manual",
             mode=vals["mode"] or self._mode, kind=vals["kind"],
                 compacted=vals["compacted"].strip().lower() in ("true", "1", "yes"),
-                policy=vals["policy"], n_frames=int(self.manifest.get("n_frames", self.n)),
+                policy=vals["policy"], n_frames=self.n,
                 note=vals["note"])
             try:
                 upsert_entry(entry)
@@ -1921,22 +2009,44 @@ class TimelineScreen:
         index (the bar shows the full episode, color strip and all, even in
         review mode). Review mode snaps to whichever labeled frame is
         actually nearest, since those are the only legal positions there."""
-        if self._review_only:
-            if not self._labeled_idxs:
-                return
-            idx = min(self._labeled_idxs, key=lambda li: abs(li - idx))
+        nav = self._nav()
+        if nav is not None:
+            idx = min(nav[0], key=lambda li: abs(li - idx))
+        elif self._review_only:
+            return
         if idx != self.idx:
             self._render(idx, update_bar=False)
 
-    def step(self, delta: int) -> None:
+    def _nav(self) -> tuple[list[int], dict[int, int]] | None:
+        """The ticks navigation moves over, or `None` for every tick.
+
+        Review mode walks labeled frames; a PRUNED episode walks the ticks
+        that have a frame, because at ~28% density raw stepping spends most
+        presses on placeholders. `[` / `]` still step raw ticks, so a
+        placeholder stays reachable deliberately."""
         if self._review_only:
-            if not self._labeled_idxs:
-                return
-            pos = self._labeled_pos.get(self.idx, 0)
-            new_pos = max(0, min(len(self._labeled_idxs) - 1, pos + delta))
-            self._render(self._labeled_idxs[new_pos])
-        else:
+            return (self._labeled_idxs, self._labeled_pos) if self._labeled_idxs else None
+        if self.sparse and self._stored:
+            return self._stored, self._stored_pos
+        return None
+
+    def step(self, delta: int) -> None:
+        nav = self._nav()
+        if nav is None:
+            if self._review_only:
+                return              # review mode with nothing labeled
             self._render(max(0, min(self.n - 1, self.idx + delta)))
+            return
+        idxs, pos_of = nav
+        pos = pos_of.get(self.idx)
+        if pos is None:             # between islands: land on the nearest
+            pos = min(range(len(idxs)), key=lambda i: abs(idxs[i] - self.idx))
+            delta = 0 if idxs[pos] != self.idx else delta
+        self._render(idxs[max(0, min(len(idxs) - 1, pos + delta))])
+
+    def step_raw(self, delta: int) -> None:
+        """One tick, stored or not - the deliberate way onto a placeholder."""
+        self._render(max(0, min(self.n - 1, self.idx + delta)))
 
     def toggle_play(self) -> None:
         self.playing = not self.playing
@@ -1962,13 +2072,15 @@ class TimelineScreen:
         self._drain_queue()
         if not self.playing:
             return          # a drained message (e.g. a reload) stopped playback
-        if self._review_only:
-            pos = self._labeled_pos.get(self.idx, -1)
-            if pos < 0 or pos >= len(self._labeled_idxs) - 1:
+        nav = self._nav()
+        if nav is not None:
+            idxs, pos_of = nav
+            pos = pos_of.get(self.idx, -1)
+            if pos < 0 or pos >= len(idxs) - 1:
                 self.playing = False
                 self.play_btn.configure(text="Play [space]")
                 return
-            next_idx = self._labeled_idxs[pos + 1]
+            next_idx = idxs[pos + 1]
         else:
             if self.idx >= self.n - 1:
                 self.playing = False
@@ -1982,12 +2094,32 @@ class TimelineScreen:
         delay_ms = max(1, round(self._base_delay_ms / mult - render_cost_ms))
         self._play_job = self._root.after(delay_ms, self._play_tick)
 
+    def _placeholder(self) -> np.ndarray:
+        """A blank frame at the episode's own shape, for a tick whose pixels
+        were pruned away.
+
+        Deliberately NOT the nearest stored frame. `SparseFrames` raises
+        rather than serving a neighbour (RECORDER_FREEZE section 2) precisely
+        so a wrong frame cannot reach a label, and showing one here would put
+        that back - the operator would be judging pixels from another tick.
+        A real array (not None) keeps the canvas' fit-scale and click
+        geometry defined."""
+        if self._placeholder_img is None:
+            h, w, c = self.manifest.get("frame_shape", (1072, 1920, 3))
+            img = np.zeros((int(h), int(w), int(c)), dtype=np.uint8)
+            img[:] = 24
+            self._placeholder_img = img
+        return self._placeholder_img
+
+    def _image_for(self, idx: int) -> np.ndarray:
+        return self.frames[idx] if has_frame(self.frames, idx) else self._placeholder()
+
     def _render(self, idx: int, update_bar: bool = True, fast: bool = False) -> None:
         self.idx = idx
         if update_bar:
             self.timeline_bar.set_position(idx)
 
-        self.canvas.show_image(self.frames[idx], fast=fast or self.playing)
+        self.canvas.show_image(self._image_for(idx), fast=fast or self.playing)
         self._refresh_gt_overlay()
         self._request_detection(idx)
         self._request_comparisons(idx)
@@ -2083,6 +2215,8 @@ class TimelineScreen:
     def _on_click(self, event, cls: str = CURRENT) -> None:
         if self.prompt.active:
             return
+        if self._refuse_without_frame("draw a box"):
+            return
         # drag past the frame edge to box a partly-off-screen ring; the
         # corner is clamped in normalized space below (boxes_geom)
         px_py = self.canvas.image_coords(event, allow_outside=True)
@@ -2133,6 +2267,8 @@ class TimelineScreen:
         is training signal, unlike an unlabelled frame."""
         if self.prompt.active or text_input_focused(self._root):
             return
+        if self._refuse_without_frame('label "no ring"'):
+            return
         self.canvas.clear_pending()
         tick = self.ticks[self.idx]
         set_label(self.labels_path, str(self.episode_dir), self.idx, tick.seq, [])
@@ -2165,6 +2301,8 @@ class TimelineScreen:
                  traversable: str | None) -> None:
         """Adds one classified box. `current` replaces an existing current;
         `next` boxes accumulate (see labels_io.add_box)."""
+        if self._refuse_without_frame("add a box"):
+            return
         self.canvas.clear_pending()
         tick = self.ticks[self.idx]
         labels = add_box(self.labels_path, str(self.episode_dir), self.idx, tick.seq,

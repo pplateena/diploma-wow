@@ -48,7 +48,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from mountnav.recorder.plan import SECTIONS_KNOWN
+from mountnav.recorder.plan import SECTIONS_KNOWN, parse_run_hint, plannable
 
 #: Read-only here. Another process owns this file; gen5 never writes it. It is
 #: the ARCHIVED plan as of 2026-09-08 - the recorder writes
@@ -139,6 +139,17 @@ def resolve_course(name: str, plan: list[PlanRow]) -> str:
     raise SystemExit(f"ambiguous course {name!r}: matches {', '.join(hits)}")
 
 
+def _eval_row(name: str) -> PlanRow | None:
+    """A PlanRow for an eval flight, from its name alone. `None` if the name
+    does not parse, so a typo is refused rather than silently observed."""
+    parsed = parse_run_hint(name)
+    if parsed is None:
+        return None
+    return PlanRow(course=parsed.course_key, run_hint=name,
+                   section=parsed.section, kind=parsed.section,
+                   note="not in the plan: eval flight, row synthesised from the name")
+
+
 def select_rows(plan: list[PlanRow], courses: list[str] | None = None,
                 episodes: list[str] | None = None,
                 sections: list[str] | None = None) -> list[PlanRow]:
@@ -147,6 +158,14 @@ def select_rows(plan: list[PlanRow], courses: list[str] | None = None,
     An explicitly named episode still has to be in the plan. That is the whole
     point: `--add-episodes` is what let 40.5% of gen4's training set in past
     the section filter, so there is no escape hatch here.
+
+    **One exception, and only for named episodes: eval flights** (owner,
+    2026-09-18). They are deliberately absent from the plan
+    (`plan.PLAN_EXCLUDED`) because they measure a policy rather than being
+    recordings the plan tracks - but their frames still have to be observed to
+    produce detections. A row is synthesised from the name for those, and for
+    nothing else: discovery by `--course`/`--section` still cannot reach them,
+    and a non-eval name absent from the plan is still refused.
     """
     rows = plan
     if courses:
@@ -160,6 +179,9 @@ def select_rows(plan: list[PlanRow], courses: list[str] | None = None,
     if episodes:
         by_name = {r.run_hint: r for r in rows}
         missing = [e for e in episodes if e not in by_name]
+        synthetic = {e: _eval_row(e) for e in missing if not plannable(e)}
+        by_name.update({k: v for k, v in synthetic.items() if v is not None})
+        missing = [e for e in missing if e not in by_name]
         if missing:
             in_plan = {r.run_hint for r in plan}
             why = ["not in the gen5 plan" if e not in in_plan

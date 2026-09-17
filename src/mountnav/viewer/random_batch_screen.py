@@ -58,7 +58,7 @@ import tkinter as tk
 from pathlib import Path
 from typing import Callable
 
-from mountnav.recorder.writer import read_episode
+from mountnav.recorder.writer import has_frame, read_episode
 from mountnav.schemas import Frame
 from mountnav.viewer.boxes_geom import clamp_box, is_degenerate
 from mountnav.viewer.canvas import FrameCanvas, to_uv
@@ -268,6 +268,27 @@ class RandomBatchScreen:
     def _current(self) -> tuple[Path, int] | None:
         return self.samples[self.idx] if self.idx < len(self.samples) else None
 
+    def _frame_is_stored(self) -> bool:
+        """Whether the displayed sample has pixels at all.
+
+        A pruned episode keeps frames only around its takeover spans, and the
+        pool is built over tick indices, so a sample can land on a tick whose
+        frame is gone. Labelling it would key a box to an image nobody saw."""
+        cur = self._current()
+        if cur is None:
+            return False
+        path, frame_idx = cur
+        _manifest, frames, _ticks = self._episode(path)
+        return has_frame(frames, frame_idx)
+
+    def _refuse_without_frame(self) -> bool:
+        if self._frame_is_stored():
+            return False
+        self.status.configure(
+            text="no frame stored for this tick (pruned episode) - "
+                 "press space to skip it", fg=_FAIL)
+        return True
+
     def _frame_boxes(self) -> list[dict]:
         cur = self._current()
         if cur is None:
@@ -291,6 +312,14 @@ class RandomBatchScreen:
             return
         path, frame_idx = cur
         _manifest, frames, ticks = self._episode(path)
+        if not has_frame(frames, frame_idx):
+            # Pruned tick: show nothing rather than a neighbour's pixels, and
+            # say so. Skipping is the operator's key, not ours.
+            self.canvas.set_gt_boxes([])
+            self.status.configure(
+                text=f"{path.name} tick {frame_idx}: no frame stored "
+                     f"(pruned episode) - press space to skip", fg=_FAIL)
+            return
         self.canvas.show_image(frames[frame_idx])
 
         # one read for both lookups below - `_frame_boxes()` re-reads on its
@@ -352,6 +381,8 @@ class RandomBatchScreen:
         Results carry the sequence they were requested at, so a fast walk
         through frames discards stale proposals rather than drawing them on
         the wrong image."""
+        if not self._frame_is_stored():
+            return                  # pruned tick: no pixels to run on
         cur = self._current()
         if self._assist is None or cur is None or not self.assist_var.get():
             self._assist_boxes = []
@@ -618,6 +649,8 @@ class RandomBatchScreen:
         self.canvas.update_preview(event)
 
     def _on_click(self, event, cls: str) -> None:
+        if self._refuse_without_frame():
+            return
         if self.prompt.active or self._current() is None:
             return
         if self._pending is not None and not self.canvas.has_pending_corner:
@@ -722,6 +755,8 @@ class RandomBatchScreen:
         cur = self._current()
         if cur is None:
             return
+        if self._refuse_without_frame():
+            return
         path, frame_idx = cur
         _manifest, _frames, ticks = self._episode(path)
         add_box(self.labels_path, str(path), frame_idx, ticks[frame_idx].seq,
@@ -761,6 +796,8 @@ class RandomBatchScreen:
         unlike a frame that was simply never labeled. Finishes the frame, so
         it advances."""
         if self.prompt.active:
+            return
+        if self._refuse_without_frame():
             return
         self._clear_review()
         cur = self._current()

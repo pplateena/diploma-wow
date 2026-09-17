@@ -1,18 +1,24 @@
 # Where we are — read this first after a compaction
 
 **Stage `atlas`, generation `g6`. The first DAgger round is complete and evaluated.**
-Last updated 2026-09-17.
+Last updated 2026-09-18.
 
 ## State
 - **DAgger data**: 36 g6 DAgger episodes over 18 courses, a `correction` and a
-  `failure` run each, pruned at pad 10. The 7 legacy `dag_*` plan rows are unused.
+  `failure` run each, pruned at pad 10. The 7 pre-g6 `dag_*` episodes were retired
+  on 2026-09-18: never trained on, never observed, no labels — their frames were
+  deleted (51.6 GiB), `ticks.jsonl` / `policy.jsonl` kept, `frames_deleted` in each
+  manifest.
 - **Policies** (`data/models/atlas/policies/`): `g6_baseline` (clean only; bit-identical
   to `g6_clean_retrain`), `g6_clean_dag` (9.7% DAgger), `g6_clean_dag_w30` (DAgger
   oversampled to 30%), `g6_clean_dag_w50` (50%).
   **`g6_clean_dag_w30` is the current reference** (owner, 2026-09-17). `w50` is
   unproven: one clean holdout flight, rated "very unstable".
-- **Eval flights**: eval1–17 pruned at pad 30; eval18/19 dense. From eval7 on, eval
-  flights are **not** registered in the plan (the course field is left blank).
+- **Eval flights**: all 19 pruned at pad 30, detections emitted (the variant now
+  covers 93 episodes). They are **not in the course plan** — `plan.plannable()`
+  refuses any name containing `eval`, and the six rows for eval1–6 were removed.
+  The gen5 selection synthesises a row from the name for a *named* eval flight so
+  observe/emit can still reach them; discovery cannot.
 
 ## Next, as proposed (not yet decided)
 Fix the capture stall, then a second DAgger round flown by `w30` and pruned at pad
@@ -21,12 +27,19 @@ Fix the capture stall, then a second DAgger round flown by `w30` and pruned at p
 ## Known problems
 - **Capture stalls on a nearly full disk.** The frame write is synchronous in the
   live loop (`policy/live_chunked.py:615`) and blocked for up to 488 ms on eval17.
-  Not fixed. **Keep ≥ ~50 GB free when recording.**
-- **The label view does not handle pruned episodes.** `viewer/timeline_screen.py`
-  reads `self.frames[idx]` for every tick and raises `FrameNotStored` on a tick
-  without a stored frame. That covers all 36 DAgger and 17 eval episodes.
-- Deferred owner request: live control's plan course field should default to blank
-  for eval flights.
+  The loop is unchanged; `mountnav.disk_guard` now refuses to START a recording
+  below 50 GB free, which is the case that hurt. A background writer thread
+  remains the real fix.
+- **The label view on pruned episodes** (fixed 2026-09-18, needs a live test):
+  it opens on the first stored tick, shows a blank placeholder where a frame
+  was pruned away — never a neighbour's pixels — and **refuses to create a
+  label on a tick with no frame** (deleting one is still allowed anywhere).
+  Arrows walk stored ticks, `[` / `]` step raw ticks, scrubbing snaps to a
+  stored tick, and playback runs takeover span to takeover span. Trim refuses
+  on a pruned episode, and the timeline bar grows a third strip showing which
+  ticks still have a frame (dense episodes keep the old two-strip layout).
+  Open: whether the random-batch labeller should sample DAgger/eval flights at
+  all — a data-composition decision.
 
 ## Sources of truth
 | what | where |

@@ -15249,3 +15249,472 @@ From `t_capture` gaps in `policy.jsonl`. It is dense on all three flights
   supports the "best across all generations" framing is the driver's call.
 - `timeline_screen.py` has at least one further unguarded `self.frames[idx]`
   (line 811) beyond the one in the brief.
+
+## 2026-09-18 [00:25] — The 7 pre-g6 `dag_*` episodes retired (51.64 GiB of frames deleted) — but they were **not** unobserved: 13,839 hybrid-stage observation and detection rows exist for them, written before compaction; eval flights are now refused by the course plan (90 → 84 rows), a 50 GiB free-space floor guards both recording start paths, and the eval set's 19 flights are pruned and detected (17,921 frames, current 35.8% / next 15.9%)
+
+Follows [2026-09-17 14:15]. Written 00:25 at `HEAD` `ed41bde` with a dirty
+tree (the round's code is uncommitted). Everything below was re-derived
+between 00:05 and 00:25 from: the 7 `dag_*` and 19 `g6_*eval*` manifests,
+`ticks.jsonl` and `policy_full.jsonl`; `data/observations/{hybrid,atlas}`
+and `data/detections/{hybrid,atlas}`; `data/labels/hybrid/`;
+`data/vision/index.jsonl`; the 7 atlas policy checkpoints' `meta`;
+`data/course_plan_atlas.json` at `HEAD` and now; the working-tree diffs of
+`plan.py`, `ui.py`, `gen5_common.py`, `audit_episodes.py`; and re-runs of
+the full test suite, `audit_episodes.py` and `audit_truth_sources.py`.
+**No `frames.bin` was opened** (file sizes only), and nothing here was run
+under Tk.
+
+### 1. Retirement of the 7 pre-g6 `dag_*` episodes (owner)
+
+Owner: *"They weren't used at all, correct if not -- extract data, delete
+frames, devlog retirement of it"*. What the "used at all" check actually
+found, re-run here:
+
+| check | result |
+|---|---|
+| in any atlas policy's `meta.train_episodes` / `holdout_episodes` | **0 of 7**, across all 7 checkpoints (n_train 36/72/72/72/36/18/18, n_holdout 2 each); no `dag_` substring anywhere in their `meta` |
+| in `data/labels/hybrid/ring_bboxes.json` | **0 of 7**. That file is 1,387 records over 37 episodes |
+| in `data/vision/` | **0 of 7**. That store is 1,364 frames over 34 episodes, lifted out before an earlier retirement |
+| in `data/labels/hybrid/targets/` | **7 of 7**, `dag_*.json`, 30 frames each = 210 records. Unlabelled worklists: top-level `name`/`generated`/`criteria`/`frames`, and every frame record has exactly the keys `episode`, `frame_idx`, `why` — no box, no label |
+| in `data/observations/atlas` / `data/detections/atlas` | **0 of 7** |
+| **in `data/observations/hybrid` / `data/detections/hybrid`** | **7 of 7 — see below** |
+
+So nothing had to be extracted into `data/vision/`, and the "never trained
+on, no labels" part holds. **"Never observed" does not.**
+
+**The frame deletion, as recorded on disk.** `frames.bin` gone from all 7;
+`ticks.jsonl`, `policy.jsonl`, `policy_full.jsonl` and `manifest.json` kept;
+each manifest carries `frames_deleted` {`at`, `original_n_frames`, `bytes`,
+`why`}, stamped 2026-09-18T00:12:13–00:12:14.
+
+| episode | frames deleted | bytes | ticks = policy | `policy_full` |
+|---|---:|---:|---:|---:|
+| `dag_archive_ambit` | 1,536 | 9,484,369,920 | 1,536 | 2,341 |
+| `dag_emerald_gardens` | 870 | 5,372,006,400 | 870 | 1,464 |
+| `dag_flowing_forest` | 1,508 | 9,311,477,760 | 1,508 | 2,234 |
+| `dag_frostland_flyover` | 1,634 | 10,089,492,480 | 1,634 | 2,253 |
+| `dag_iskaara_tour` | 1,440 | 8,891,596,800 | 1,440 | 2,399 |
+| `dag_river_rapids` | 816 | 5,038,571,520 | 816 | 1,364 |
+| `dag_vakthros` | 1,176 | 7,261,470,720 | 1,176 | 1,784 |
+| **total** | **8,980** | **55,448,985,600** | **8,980** | **13,839** |
+
+- 55,448,985,600 B = **51.64 GiB** (55.45 GB). Every row is
+  `frames × 6,174,720 B` exactly, the same per-frame size as [14:15].
+- All 7 carry `compacted_from` = themselves and `compacted_pad`; one
+  (`dag_river_rapids`) also has `compacted_segments`. These are **compacted**
+  episodes, so `policy.jsonl` is the rewritten file and `policy_full.jsonl`
+  the original — the [2026-09-16 13:51] trap applies to them and not to the
+  eval flights below, which are frame-pruned only.
+- `read_episode(Path('data/episodes/dag_vakthros'))` now raises
+  `FileNotFoundError: .../frames.bin`. Confirmed by running it.
+- Their 7 plan rows remain in `data/course_plan_atlas.json` (6 `section:
+  dagger`, 1 `takeover` for `dag_archive_ambit`), untouched by this round.
+
+**The observations and detections that do exist.** All 7 have a full
+hybrid-stage observation set (`grids.f32`, `grids.json`, `meta.json`,
+`observations.jsonl`; 88 MB total) and a detections file under
+`data/detections/hybrid/density_lb050_p098_pk050_cur020_nex040/`:
+
+- **13,839 observation rows and 13,839 detection rows**, per episode
+  2,341 / 1,464 / 2,234 / 2,253 / 2,399 / 1,364 / 1,784.
+- Those counts equal each episode's **`policy_full.jsonl`** line count
+  exactly, and exceed the surviving tick count (8,980 total). The perception
+  pass therefore ran on the **pre-compaction** episode; the caches are 4,859
+  rows wider than the ticks that survive, and were already stale before this
+  round.
+- The atlas stage has none of them, so nothing on the current generation's
+  training path reads these files.
+- `frames_deleted.why` in all 7 manifests says "Never trained on, never
+  observed, and carried no labels". **The "never observed" clause disagrees
+  with the two directories above.** Not edited — this entry records the
+  measurement; the wording is the driver's call.
+
+### 2. Eval flights out of the course plan (owner)
+
+Owner: *"while eval flights are done they should not interfere in any way
+with course plan. It's different responsibilities. Don't allow to insert into
+course plan with '\*eval\*' in name"* and *"remove evals from atlas course
+plan rows"*.
+
+- `recorder/plan.py:297` `PLAN_EXCLUDED = ("eval",)`, with `plannable()`
+  (substring, case-folded), `NotPlannable`, `refuse_unplannable()`, and
+  `upsert_entry` calling the refusal before it touches the file.
+- `actuation/ui.py:747` `_register_in_plan` returns early and logs
+  "`… is an eval flight - not registered in the plan`".
+- `data/course_plan_atlas.json`: **90 rows at `HEAD`, 84 now**. The 6 removed
+  are exactly `g6_wildStalom_default_eval1..6`, all `section: eval`,
+  `course: wild_preserve_stalom`. **0 rows now match `eval`.**
+- `scripts/dev/audit_episodes.py` exempts a non-plannable name from the "no
+  plan row" finding, adds the inverse finding ("eval flight registered in the
+  plan - remove the row"), and drops `section == "eval"` from the run-number
+  continuity check. Re-run: **exit 0, "no conflicts: every episode agrees with
+  its plan row and its manifest"**.
+
+### 3. Disk guard (owner: "guard refuse on low disk")
+
+`src/mountnav/disk_guard.py`, new: `MIN_FREE_BYTES = 50 * 1024**3`,
+`FLIGHT_BYTES = 25 * 1024**3`, `free_bytes()` walking up to the nearest
+existing parent (the episode dir does not exist yet at the call), `check_free()`
+returning `None` or the refusal string. Wired into **both** recording start
+paths in `actuation/ui.py` (lines 984 and 1111), before the session thread,
+logged as "REFUSING TO START - …".
+
+This covers the case that cost eval17 and the two deleted flights — starting
+a recording onto a nearly empty disk. **The live loop is unchanged**: the
+synchronous `writer.write` in `live_chunked.py:615` still runs inline, so the
+everyday 40–90 ms / 128 MiB hiccups of [14:15] are untouched.
+
+### 4. The eval set pruned, observed and detected
+
+Owner: *"compact them"*, *"run detections after compaction"*. Both flights
+were **pruned** (`frames_pruned`, pad 30) — `ticks.jsonl` and `policy.jsonl`
+untouched — not compacted in the `dag_*` sense:
+
+| flight | kept | original | kept % | spans |
+|---|---:|---:|---:|---:|
+| `g6_uktulut_default_eval19` | 728 | 4,031 | 18.06 | 6 |
+| `g6_wildStalom_default_eval18` | 901 | 4,955 | 18.18 | 8 |
+
+- **All 19 g6 eval flights are now pruned at pad 30: 17,921 of 81,716 frames
+  kept (21.93%)**, every one with `frames_index.json`, and
+  **0 byte mismatches** — `frames.bin` size is `kept × 6,174,720` exactly on
+  all 19.
+- All 19 observed into `data/observations/atlas`: **17,921 frames**, one
+  observation set (`yolo_2class.pt` md5 `2628146a…`, the same current/next
+  DINO heads across all 19), written 00:14:41. **12.03 ms/frame**
+  frames-weighted (per-episode range 11.49–13.50).
+- Emitted into
+  `data/detections/atlas/density_lb050_p098_pk050_cur020_nex040`, written
+  00:18:38. Its `meta.episodes` now lists **93 episodes**, 19 of them eval;
+  93 episode directories on disk, matching.
+
+**Detection presence over the eval set**, re-derived by counting
+`classes[].present` over all 19 `detections.jsonl`:
+
+- **current 6,413 / 17,921 = 35.8%**
+- **next 2,847 / 17,921 = 15.9%**
+
+Per flight, current ranges 104/728 (`eval19`, 14.3%) to 725/1,393
+(`eval15`, 52.0%).
+
+**Join check.** Every detection row's `game_time` was looked up against the
+same episode's `ticks.jsonl` `telem.game_time`: **17,921 of 17,921 matched
+exactly one tick, 0 unmatched, 0 ambiguous, over 19 flights.** `seq == -1`
+appears on **0** rows and was not used in the join.
+
+To reach a flight with no plan row, `scripts/gen5/gen5_common.py::select_rows`
+synthesises a `PlanRow` from `parse_run_hint(name)` — **only** for a name
+explicitly passed in `--add-episodes` **and** failing `plannable()`, and only
+if the name parses. Discovery by `--course`/`--section` still cannot reach an
+eval flight, and a non-eval name absent from the plan is still refused. The
+gen4 escape-hatch that let in 40.5% of a training set is not reopened.
+
+### 5. Tests and audits, re-run here
+
+- `tests/test_recording_guards.py` is new: 16 test functions, **23 tests
+  collected** (parametrised) — the disk floor, the exact refusal text, both UI
+  call sites, `plannable`/`upsert_entry`, "the real atlas plan has no eval
+  rows", and the four selection cases.
+- **Full suite: 1,331 passed, 3 skipped in 27.78 s, exit 0.**
+- `scripts/dev/audit_episodes.py`: exit 0, no conflicts.
+- `scripts/dev/audit_truth_sources.py`: **0 findings across 0 documents**,
+  29 live documents, exit 0.
+- `docs/SESSION_HANDOVER.md` updated in the same pass.
+
+### 6. Owner rulings, quoted
+
+- **`w50` gets no more flights**: *"W50 given very aggressive steering, bad
+  passage, unstable, very snappy, don't have memory of train courses. We use
+  it as experience moving forwards"*.
+- **The live-control review-note suggestion is dropped as a task**: *"not a
+  prioriry rn, everything fine there"*.
+- **The label view** is *"currently bugged to hell on dag and compacted
+  episodes"*; a fix is being designed, nothing implemented. The underlying
+  defect is [14:15]'s unguarded `self.frames[idx]`, which now covers 36
+  DAgger + 19 eval pruned episodes and, since today, 7 episodes with no
+  `frames.bin` at all.
+
+These three are quotes relayed through the brief. **They could not be
+re-derived from any artifact** — no file on disk records them.
+
+### Limits
+
+- **Nothing here is a flight result.** No model was trained, flown or scored
+  this round; no takeover%, RMSE or ring measure changed.
+- **The retirement checks are absence checks against the stores that exist
+  now.** They cannot show that the 7 episodes were never used by a
+  since-deleted artifact or a pre-atlas policy; the atlas checkpoints are the
+  only ones with episode lists that were read.
+- **The pixels are gone and unrecoverable.** Anything those 8,980 frames
+  could have answered — including re-observing them at a different detector
+  stage — can no longer be asked. The 13,839 hybrid observation rows are what
+  survives of them, and they are pre-compaction.
+- **The disk guard was tested only against a monkeypatched `disk_usage`**, not
+  against a real full disk, and not against a disk that fills *during* a
+  recording — the failure mode it does not cover.
+- **`12.03 ms/frame` is what the observer wrote into its own `meta.json`**;
+  it is not an independent timing, and it excludes the emit pass.
+- **35.8% / 15.9% detection presence is over pruned frames**, i.e. the pad-30
+  neighbourhoods of takeover, not the whole flight. It is not comparable to a
+  presence rate over a dense episode, and no such figure was computed here.
+- No ground truth exists for these eval frames, so presence is the detector's
+  own claim, not accuracy.
+
+### Where the brief disagreed with the data
+
+- **"no observations, no detections" for the `dag_*` episodes is wrong.** All
+  7 have hybrid-stage observations and detections, **13,839 rows each side**,
+  matching their `policy_full.jsonl` counts. The atlas stage has none, which
+  is presumably what was checked. The manifests' `frames_deleted.why` repeats
+  the claim as "never observed".
+- **Observation speed `~11.6 ms/frame` → `12.03 ms/frame`** frames-weighted
+  over the 19 `meta.json`. 11.49 is the fastest single episode; no episode is
+  at 11.6 and the slowest is 13.50.
+- **"Compaction" for eval18/19 → pruning.** On disk they carry
+  `frames_pruned` (pad 30, ticks and policy rows untouched), not
+  `compacted_from`/`compacted_pad` + `policy_full.jsonl`. The distinction is
+  the one that decides whether the `takeover_pct` trap applies: it does not
+  here, and it does on the `dag_*` episodes.
+- **`51.6 GiB` → `51.64 GiB`** (55,448,985,600 B), from summing
+  `frames_deleted.bytes`.
+- **Target-file record keys**: `criteria` and `frames` are the file's
+  top-level keys; each frame record has `episode`, `frame_idx`, `why`.
+- Matched exactly: 0 of 7 in all 7 checkpoints; 1,387 ring_bbox records over
+  37 episodes with no `dag_*`; 1,364 vision frames over 34 episodes; 30
+  target frames each; `frames.bin` deleted from all 7 with `ticks`/`policy`/
+  `manifest` kept; `FileNotFoundError` from `read_episode`; plan rows
+  remaining at `dagger`/`takeover`; `PLAN_EXCLUDED`/`plannable`/
+  `NotPlannable`/`refuse_unplannable` and their wiring; 90 → 84 rows with
+  eval1–6 removed and 0 eval rows left; `MIN_FREE_BYTES` 50 GiB and
+  `FLIGHT_BYTES` 25 GiB, both start paths; 728/4,031 = 18.1% and
+  901/4,955 = 18.2%, pad 30, 0 byte mismatches; 17,921 frames; 6,413 (35.8%)
+  and 2,847 (15.9%); 93 episodes; the join, 0 problems over 19 flights;
+  `select_rows`' named-eval-only exception; 23 tests; 1,331 passed / 3
+  skipped; `audit_truth_sources` 0 findings.
+
+### Flagged, not acted on
+
+- **The `frames_deleted.why` text says "never observed" and the disk says
+  otherwise.** Whether to correct the 7 manifests, and what to do with the
+  13,839 stale hybrid rows now that their frames are gone, is the driver's
+  call. Not touched.
+- **`audit_episodes.py`'s mode-coverage table still walks eval sections**:
+  the run now prints `uktulut / vakthros / wildStalom  eval  default
+  MISSING: reverse`. Eval flights are exempt from the plan-row and numbering
+  checks but not from coverage, so the table asks for reverse-mode eval
+  flights nobody plans to fly. Informational only; the audit still exits 0.
+- **The 7 `dag_*` plan rows carry stale `n_frames`** — 2,341 / 1,464 / 2,234 /
+  2,253 / 2,399 / 1,364 / 1,784, the pre-compaction counts, against manifest
+  `n_frames` of 1,536 / 870 / 1,508 / 1,634 / 1,440 / 816 / 1,176. Pre-existing,
+  not caused by this round, and not flagged by `audit_episodes.py`.
+- **`disk_guard`'s refusal text says "GB" for values divided by 1024³**, i.e.
+  it reports GiB labelled GB. Cosmetic; it makes the message read ~7% lower
+  than a true GB figure.
+
+## 2026-09-18 [01:03] — The label view never opened on 52 of the 55 pruned episodes: `TimelineScreen.__init__` rendered tick 0 and 52 of them store no frame there; opening on the first stored tick, a placeholder instead of a neighbour's pixels, and write guards on every create path — suite 1,354 passed / 3 skipped
+
+Follows [2026-09-18 00:25]. Written 01:03 at `HEAD` `ed41bde` with a dirty
+tree (this round's code is uncommitted, and so is the previous round's).
+Everything below was re-derived between 00:55 and 01:03 from: the 103
+`manifest.json` and 55 `frames_index.json` under `data/episodes/`; the
+working-tree diffs of `timeline_screen.py`, `timeline_bar.py`,
+`random_batch_screen.py`, `episodes.py`, `trim.py` and the three test files;
+`scripts/prune_takeover_frames.py`; `data/course_plan_atlas.json`; the
+directory listings of `data/observations/hybrid` and
+`data/detections/hybrid`; and a full test-suite run. **No `frames.bin`
+pixels were read** (existence and `frames_index.json` only), and nothing was
+run under Tk beyond the headless suite.
+
+Owner: the label view is *"currently bugged to hell on dag and compacted
+episodes"*. A research pass produced the plan; it was implemented in one
+round; the owner has since live-tested it — *"works good on compacted
+episodes."* That live test is the owner's report, not a measurement here.
+
+### 1. The shape of the problem, counted on disk
+
+103 episode directories carry a manifest. Split by what is actually stored:
+
+| | count |
+|---|---:|
+| **pruned** (`frames_index.json` present) | **55** |
+| dense (`frames.bin`, no index) | **41** |
+| no `frames.bin` at all (the 7 retired `dag_*` of [00:25]) | **7** |
+
+Over the 55 pruned episodes:
+
+- **61,296 stored frames against 228,990 ticks = 26.77%.** Per-episode kept
+  fraction: **median 0.2821**, range 0.1088–0.4874.
+- Stored frames sit in disjoint islands around the takeover spans:
+  **median 16 islands**, range 4–28.
+- **52 of the 55 have no frame at tick 0.**
+
+That last row is the whole of the visible bug. `TimelineScreen.__init__` set
+`self.idx = 0` and ended with a `_render`, so `self.frames[0]` raised
+`FrameNotStored` **inside the constructor** — the screen did not open, on 52
+of 55 pruned episodes. `SparseFrames` raising rather than serving a
+neighbour is deliberate (`RECORDER_FREEZE` §2), and it is what made the
+failure loud.
+
+**The quieter half, which had not fired yet.** Every label in this screen is
+keyed by **tick** and judged from **pixels**. Nothing was mis-bound only
+because the frame lookup raised first; the obvious repair — "show the
+nearest stored frame" — would have converted a crash into silent wrong
+labels on ~73% of ticks. It was not taken: `_placeholder()` builds a flat
+array at the episode's own `manifest["frame_shape"]`, and `_image_for()`
+serves it whenever `has_frame()` is false. All 103 manifests carry
+`frame_shape` and all 103 are `(1072, 1920, 3)`, so the hardcoded fallback
+shape in `_placeholder()` is unreachable on today's data.
+
+### 2. `n_frames` means two things, and three readers had the wrong one
+
+`scripts/prune_takeover_frames.py:204` sets `man["n_frames"] = len(keep)`
+and `:212` adds `man["n_ticks"] = len(ticks)`. **All 55 pruned manifests have
+`n_frames != n_ticks`.** Downstream, three places read `n_frames` as ticks:
+
+- `viewer/episodes.py` → `EpisodeInfo.n_frames`, which feeds the picker's
+  `n_labeled/n_frames` coverage column (`picker.py:424`, `:465`) and the
+  random-batch pool (`sampling.py:27`, `:307`). Now
+  `int(manifest.get("n_ticks") or manifest["n_frames"])`, plus a new
+  `EpisodeInfo.sparse`.
+- `timeline_screen`'s "Edit plan" save wrote `self.manifest["n_frames"]`
+  into `data/course_plan_atlas.json`, where the field has always meant
+  ticks. Now `n_frames=self.n` (= `len(self.ticks)`) at both call sites.
+
+**The correction makes the label pool bigger, not smaller**: across the 55
+pruned episodes the candidate set goes from 61,296 to 228,990 ticks, of
+which **167,694 (73.2%) have no stored frame**. That is why the random-batch
+screen needed its own guards rather than just a corrected count.
+
+Not fixed and pre-existing: the plan rows still hold stale counts for the 7
+retired episodes — e.g. `dag_archive_ambit` has `n_frames: 2341` in the plan
+against manifest `n_frames: 1536`. Same finding as [00:25]; untouched here.
+The plan is 84 rows, unchanged by this round.
+
+### 3. What was implemented, verified against the working tree
+
+1. **Opening and rendering** (`timeline_screen.py`): `self._stored =
+   stored_ticks(self.frames)`, `self.sparse =
+   manifest.get("frames_pruned")`, `self.idx = self._stored[0]` when sparse.
+   `_image_for()` / `_placeholder()` as above.
+2. **Nothing launches work on a tick with no pixels**: early returns in
+   `_request_detection`, `_chase_detection`, `_request_comparison` and
+   `_request_rich`/`_launch_*`. The two comparison paths honour
+   `getattr(pipeline, "needs_frame", True)`, so a feature-only pipeline
+   still runs across a pruned episode. `_draw_pred` short-circuits with
+   `canvas.set_pred(None)` — without it the stale-result fallback would have
+   painted a ring measured on another tick over the placeholder, which is
+   exactly the wrong-frame failure the placeholder exists to prevent.
+3. **Write guards**: `_refuse_without_frame()` gates `_on_click`,
+   `_on_key_none`, `_add_box`, `_on_key_mark_ring`. `_on_key_clear`
+   (delete) is deliberately **ungated** — removing a wrong label must stay
+   possible on any tick. Same shape in `random_batch_screen.py`
+   (`_on_click`, `_save_box`, `_on_key_none`, `_request_assist`), and its
+   `_render` shows "no frame stored for this tick (pruned episode) - press
+   space to skip" instead of raising.
+4. **Navigation**: one `_nav()` returns the tick subset — labeled frames in
+   review mode, stored ticks on a pruned episode, `None` for dense — used by
+   `step`, `_lead_target`, `_play_tick` and `_on_timeline_seek`. Arrows walk
+   stored ticks; playback runs island to island and stops at the last stored
+   tick; scrubbing snaps to the nearest stored tick; a new `step_raw` on
+   `[` / `]` is the deliberate way onto a placeholder.
+5. **`trim.py`** now refuses a pruned episode by name and says why
+   (`frames_index.json`); it previously failed on the tick-count check with
+   a misleading message.
+6. **`timeline_bar.py`**: a third strip showing which ticks still have a
+   frame, fed merged inclusive `(lo, hi)` ranges from `stored_ranges()`.
+   Drawn only when ranges are passed, so a dense episode keeps its original
+   two-strip layout and fractions. `_any_stored` is a `bisect_right` over
+   ~16 ranges per output column because `_redraw_track` is already an
+   O(width × frames) Python loop. The bar stays in **tick** space, not
+   compressed to stored frames — the gaps are the measurement.
+
+### 4. Tests
+
+- `tests/test_labelview_sparse.py`, new: 20 test functions, **23 tests
+  collected**.
+- `tests/test_timeline_playback_lag.py`'s `_Stub` gained a real frame store
+  (`SparseFrames` when `stored=` is passed, dense `ndarray` otherwise) and
+  the sparse navigation state; `tests/test_viewer_course_routes.py`'s
+  `SimpleNamespace` stand-in gained a dense frame store, because its key
+  handlers now go through `_refuse_without_frame`.
+- The three touched files collect **78 tests**.
+- **Full suite: 1,354 passed, 3 skipped in 47.51 s, exit 0.** Run headless;
+  `MOUNTNAV_TK_POPDOWN_TEST` was not set.
+
+### 5. The orphaned hybrid caches of the 7 retired episodes, deleted (owner)
+
+[00:25] flagged that the 7 retired `dag_*` episodes had hybrid-stage
+observations and detections while their manifests said "never observed".
+The owner ruled to delete the caches.
+
+State now, re-derived: **0 `dag_*` entries in `data/observations/hybrid`
+and 0 in each of the three `data/detections/hybrid/density_*` variants.**
+The four unrelated `eval_dag_*` caches survive in all four places.
+The 7 manifests' `frames_deleted.why` was rewritten and now states the
+episodes were observed in the hybrid stage before compaction.
+
+**Could not be re-derived**: the 100.2 MiB figure, and "7 episodes × 3
+variants" — the bytes are gone, and [00:25] measured detections for these 7
+in only one variant (`…cur020_nex040`), having counted rows there. What is
+verifiable now is absence.
+
+### Limits
+
+- **No model, flight or metric changed this round.** No takeover%, RMSE or
+  ring number in this entry.
+- **"Works good on compacted episodes" is the owner's live report**, on an
+  unrecorded number of episodes, with no artifact behind it. Nothing here
+  re-derives it.
+- **The repair was exercised only headlessly by me**, through the suite and
+  through duck-typed stand-ins. I opened no Tk window.
+- **The 7 frameless episodes are still unopenable in the label view**:
+  `read_episode(Path('data/episodes/dag_vakthros'))` raises
+  `FileNotFoundError: …/frames.bin`, before any of this code runs. This
+  round fixes *pruned*, not *frameless*.
+- **Nothing measured how many labels the placeholder path will actually
+  block in use.** 73.2% of pruned-episode ticks have no frame, but which
+  ticks an operator visits is not known.
+- The island and kept-fraction statistics are over the 55 pruned episodes as
+  a set; they mix the 36 DAgger and 19 eval flights, which were pruned at
+  different times but the same pad 30.
+
+### Where the brief disagreed with the data
+
+- **"55 pruned vs 48 dense" → 55 pruned, 41 dense, 7 with no `frames.bin`.**
+  The 48 folds in the 7 retired episodes, which have neither an index nor a
+  frame file. The same 48 is written into a comment in `timeline_bar.py`
+  ("the 48 episodes that have every frame"); left as found, flagged below.
+- **"median kept fraction ~0.28" → 0.2821**, and the set total is 26.77%
+  (61,296 / 228,990). **"median ~16 islands" → exactly 16.**
+- Matched exactly: 52 of 55 with no frame at tick 0; `n_frames` rewritten to
+  the kept count and `n_ticks` added by `prune_takeover_frames.py` (lines
+  204 and 212), and `n_frames != n_ticks` on all 55; every code change in
+  §3 as described, including the ungated `_on_key_clear` and the
+  `needs_frame` check; 23 tests in the new file; 1,354 passed / 3 skipped.
+
+### Flagged, not acted on
+
+- **The 7 manifests' corrected `frames_deleted.why` now describes files that
+  no longer exist**: it says the hybrid observations and detections "still
+  hold rows … those caches are stale and orphaned", written before the same
+  round deleted them. Present tense, now false. Not edited.
+- **`random_batch_screen._request_assist`'s guard was inserted above the
+  docstring**, so the string is now a bare expression and
+  `RandomBatchScreen._request_assist.__doc__` is `None`. Confirmed by
+  importing it. Behaviour unaffected.
+- **`timeline_bar.py`'s "48 episodes that have every frame"** is the brief's
+  count, not the disk's (41).
+
+### Deliberately not done, at the owner's call
+
+- **Whether the random-batch labeller should sample DAgger and eval
+  flights** — a data-composition decision. Owner: *"not a priority"*. The
+  pool change in §2 is a count correction only; it does not add or remove
+  episodes.
+- **Moving the frame write off the control loop.** Owner: *"keep as idea for
+  later"*. The disk guard of [00:25] covers the disaster case only; the
+  40–90 ms per-128 MiB hiccup of [2026-09-17 14:15] is still on every
+  flight.
+
+Both quotes are relayed through the brief and **could not be re-derived from
+any artifact.**

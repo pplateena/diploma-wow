@@ -67,11 +67,13 @@ from mountnav.actuation.prefs import load_prefs, restorable, save_prefs
 from mountnav.recorder.plan import (
     DEFAULT_MODE, DEFAULT_PLAN_PATH, MODES, SECTIONS_ATLAS,
     distinct_values, load_plan, next_run_hint, normalize_name, recorded_runs,
+    plannable,
 )
 from mountnav.actuation.speed_control import (
     SpeedControlConfig, SpeedController)
 from mountnav.actuation.speed_session import run_speed_test
 from mountnav.actuation.tk_fields import bind_name_typeahead, bind_text_editing
+from mountnav.disk_guard import check_free
 from mountnav.actuation.uinput_actuator import COUNTS_PER_DEGREE, UInputActuator
 from mountnav.capture.factory import make_grabber
 from mountnav.perception.dino_head import default_device
@@ -742,6 +744,11 @@ class LiveControlApp:
         fields = self._plan_fields()
         if not fields:
             return
+        if not plannable(run_hint):
+            # An eval flight is a measurement, not a plan row (plan.PLAN_EXCLUDED).
+            # The recording still happens and still carries its manifest.
+            self._log(f"{run_hint} is an eval flight - not registered in the plan")
+            return
         try:
             rows = json.loads(DEFAULT_PLAN_PATH.read_text())
             if any(r.get("run_hint") == run_hint for r in rows):
@@ -973,6 +980,13 @@ class LiveControlApp:
             self._log(f"{record_dir} already exists and is not empty - refusing to overwrite",
                       error=True)
             return
+        # Before the session, never during it: the frame write is inline in the
+        # control loop, so a full disk stalls capture mid-race (disk_guard).
+        if record_dir is not None:
+            short = check_free(record_dir.parent)
+            if short:
+                self._log(f"REFUSING TO START - {short}", error=True)
+                return
         # Say so loudly. "Blank = don't record" is the documented behaviour and
         # the field starts blank, so the default outcome of pressing Start is
         # silently keeping nothing - and a live flight cannot be recovered
@@ -1093,6 +1107,13 @@ class LiveControlApp:
             self._log(f"{record_dir} already exists and is not empty - refusing to overwrite",
                       error=True)
             return
+        # Before the session, never during it: the frame write is inline in the
+        # control loop, so a full disk stalls capture mid-race (disk_guard).
+        if record_dir is not None:
+            short = check_free(record_dir.parent)
+            if short:
+                self._log(f"REFUSING TO START - {short}", error=True)
+                return
         # Say so loudly. "Blank = don't record" is the documented behaviour and
         # the field starts blank, so the default outcome of pressing Start is
         # silently keeping nothing - and a live flight cannot be recovered
