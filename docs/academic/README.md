@@ -48,5 +48,11 @@ source of truth for anything about the system.
 
 ## Contents
 
-<!-- Structure lands once the requirements for demo3, the practice review and
-     the diploma sections are known. -->
+| folder | what |
+|---|---|
+| `templates/` | the empty 2026 blanks as received from the practice supervisor — the title page, the «Завдання та Результати» sheet and the defence presentation. Reference only; never edited |
+| `practice/` | **the practice deliverable.** `PRACTICE_SOURCE.md` is the fact base everything is cut from; `TERMINOLOGY.md` bridges the English working text to the Ukrainian documents; the numbered files are the deliverables themselves. Its `README.md` has the state of each one and what is waiting on the owner |
+
+demo3 and the opening diploma sections have no folder yet. The practice
+material is written so they can draw on the same source rather than restate
+it — that is the whole point of the arrangement.
