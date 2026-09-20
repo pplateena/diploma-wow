@@ -1117,29 +1117,108 @@ consumer GPU.
 ## 11. Readiness — what the defence is actually assessing
 
 The supervisor's letter requires the report to reflect **95–100% readiness** of
-the МКР, and the presentation to give a completion percentage per chapter.
+the МКР and the presentation to give a completion percentage per chapter.
 
-**The chapter structure of the МКР does not exist yet in any document in this
-repository.** Slides 7, 10 and 14 (per-chapter results and percentage) cannot be
-filled until it does. This is the second blocking gap, after §10.
+**The МКР chapter structure does not exist in any document in this repository.**
+Until it does, slides 7, 10 and 14 have no denominator. §11.4 proposes one.
 
-What can be said about readiness on the engineering side:
+### 11.1 Built, working, and measured
 
-- **Built and working:** capture, telemetry decode, recorder (frozen format),
-  perception, chunked policy, actuation, speed controller, live control UI,
-  evaluation apparatus, ring-map metrics.
-- **Measured:** everything in §§6–8.
-- **Deliberately not built:** traversability head; A→B point-to-point mode;
+| subsystem | state | the evidence |
+|---|---|---|
+| capture | done | 40–46 Hz sustained, PipeWire/portal [?] |
+| telemetry without an API | done | 11 fields, 33 blocks, 0 decode failures on the atlas set [?]; layout verified §3.3 |
+| recorder | **frozen format** | `docs/RECORDER_FREEZE.md` is binding; `game_time` is the join anchor |
+| perception | done | mAP50 0.9612 verified; two classes, 1,241 labelled frames |
+| policy | done | 14 atlas checkpoints, all holdout metrics verified |
+| sliding gate | done | α 0.10 / τ 0.30, verified in every g6 checkpoint |
+| actuation | done | 0.1253°/count verified in source |
+| speed rule | done | 12 thresholds verified; 2.42 presses/race against a human 15.3 |
+| evaluation apparatus | done | `score_eval.py`, `takeover_map.py`, `ring_eval.py` |
+| ring-map metrics | done | 25-ring route, DP passage, all 12 flights pass all 25 rings |
+| flight-card pre-registration | **standing practice** | 4 cards, 27 verdicts, 17 held |
+
+### 11.2 Trained but not yet flown — the immediate next step
+
+Six checkpoints exist on disk that no flight has scored. They are the current
+round, and the flight card for them is **written and dated 2026-09-19** but not
+executed:
+
+| checkpoint | the open question it tests | holdout rmse |
+|---|---|---|
+| `g6_w30_hist4` | V18 — does four ticks of feature history steady it without losing recovery? | **0.7282** — the only lever that recovers the clean baseline's error while keeping recovery-sized amplitude |
+| `g6_w30_lastuv` | V17 — does holding the ring's last screen position fix the recovery *direction*? | 0.7575 |
+| `g6_w30_smooth` | V21 — does a smoothness penalty buy back the weaving? | 0.7639 |
+| `g6_w30_balanced` | V13 — does a direction-balanced set remove the turn bias? | 0.7703 |
+| `g6_w30_evaltko` | V20 — do eval-flight takeovers on training courses pay? | 0.7714 |
+| `g6_clean_dag_w40` | V23 — is the DAgger peak between 30% and 50%? | 0.7980 |
+
+The card also records **why three of them are not being flown yet**, which is
+itself good methodology to show: `balanced` adds only 983 chunks of 83,620,
+`evaltko`'s eval takeovers are 0.9% of the mix, and `smooth` is worth flying
+only if `hist4` fails to fix the weaving — *one axis at a time*.
+
+**Six flights are planned** (eval20–25), including a **re-flight of
+`g6_clean_dag_w30` as a session control**, because eval9/10 were rescued far
+later than eval1–6 and their takeover% is therefore not comparable (§7.2).
+Designing the control into the round is the fix for the confound §8(a) found.
+
+### 11.3 Open, and honest about it
+
+**Twelve numbered questions are open** (`PROJECT.md` §7, V10–V23). The ones
+that matter to a defence:
+
+- **V16 — how much of the failure is actually detection?** Measured over 123
+  holdout takeover onsets: **54% begin with the ring behind and never
+  approached, 19% with the ring ahead but undetected, 11% are close misses.**
+  Detection is implicated in **at most ~45%**; the rest is control and recovery.
+  The supporting gap: `current` presence is **72.4% on clean-optimal frames
+  against 40.7% on DAgger frames** — the off-route states recovery happens in.
+  The detector was trained on 2,271 hybrid-stage labels, **none from atlas
+  courses** [?].
+- **V19 — is pitch trustworthy at all?** Yaw's counts-per-degree was confirmed
+  against telemetry; **pitch's constant and sign never were.** From 30% DAgger
+  share upward, holdout pitch error is **worse than predicting zero** (`w30`
+  0.669, `w50` 0.707 against 0.649) [?]. Anything that leans on altitude
+  behaviour is unsafe until this closes. **This is the most important open item
+  and the report should say so.**
+- **V22 — the executor settings were never swept against a trained policy.**
+  The temporal ensemble decay, the plan tick, and the gate's α/τ change live
+  behaviour with no retraining, so a sweep costs flights rather than GPU hours
+  — *"the cheapest experiment on this list and the one most likely to be
+  confounding the model comparisons."*
+- **V12 — there is no structural record of a flight's outcome**, so every
+  ranking rests on free-text notes plus the command-stream metrics that survive
+  compaction.
+- Never built: per-frame → task-completion correlation (§6.3); a
+  `FallbackDetector` ablation; A→B point-to-point mode; the traversability head;
   ground-mount generalisation.
-- **Known open:** per-frame → task-completion correlation (§6);
-  `FallbackDetector`'s benefit over either detector alone — no ablation exists
-  [?]; whether `p/hY` becomes a ranking metric and at what sample size [?].
-- **The honest headline:** the system flies every course under bounded human
-  rescue, and no model yet completes the holdout course unaided. The evidence
-  criterion the project adopted is duration under rescue, not completion, and
-  §8(c) is the measurement that justifies it.
 
----
+### 11.4 A proposed chapter mapping — **needs the supervisor's confirmation**
+
+| розділ | content | source sections | min pages |
+|---|---|---|---|
+| 1. Аналіз предметної області | the task, why vision-only, the analogues and the gap | §§1, 2, 10 | 10 |
+| 2. Проєктування та реалізація | capture, telemetry without an API, perception, the policy and the gate, actuation, the speed rule | §§3, 5 | 15 |
+| 3. Експериментальні дослідження | the metric work, the pre-registered predictions, the results | §§4, 6, 7, 8, 9 | 15 |
+
+On that mapping the source material already carries substantially more than
+40 pages of content, and the binding constraint is **selection and Ukrainian
+drafting, not missing material** — with two exceptions: chapter 1 needs the
+literature read properly (§10's five ★ works), and chapter 3's final numbers
+want the eval20–25 round flown.
+
+### 11.5 The honest headline
+
+**The system flies every course under bounded human rescue, and no model
+completes the holdout course unaided.** The evidence criterion the project
+adopted is duration under rescue rather than completion, and §8(c) is the
+measurement that justifies it: a DNF and a finish *of the same policy* differ
+no more than two finishes do.
+
+`docs/registration/PROGRAM_DESCRIPTION_SOURCE.md` §8 forbids claiming full
+autonomous completion, and that prohibition carries here unchanged
+(`TERMINOLOGY.md`).
 
 ## 12. Open — needs the owner
 
@@ -1148,7 +1227,9 @@ What can be said about readiness on the engineering side:
    практика.** The template asks about those specifically; §9 proposes three
    from the evidence, but if a different three were registered, those are what
    the defence will ask about.
-3. **The МКР chapter structure** — needed for the per-chapter slides (§11).
+3. **The МКР chapter structure** — §11.4 proposes a three-chapter mapping
+   that the source material already fills; it needs the supervisor's
+   confirmation, or their own structure to re-map onto.
 4. **The literature** — §10 now exists (9 works, an analogue table). Every
    citation needs checking against the paper itself, and the five marked ★
    need reading properly before the report claims what they say.
