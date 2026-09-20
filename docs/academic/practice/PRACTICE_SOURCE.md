@@ -349,7 +349,7 @@ so it trains on far fewer samples than an ungated hybrid would.
 a standalone method, in Ukrainian, vetted for the copyright filing. **Reuse that
 wording rather than inventing new terminology.**
 
-### 3.9 The deterministic half — the speed rule
+### 3.8 The deterministic half — the speed rule
 
 `actuation/speed_control.py`. **All twelve thresholds verified in the source on
 2026-09-20**, and they match what the registration material states: `SLOW_SPEED
@@ -397,7 +397,7 @@ would remove 9% and belongs on `IMPACT` instead — *being slow and being in a
 crash are near-disjoint.* Only `ascent` and `surge` are ever emitted; no path
 produces `whirl` or `brake`.
 
-### 3.10 Temporal ensemble — why the commands are smooth [?]
+### 3.9 Temporal ensemble — why the commands are smooth [?]
 
 Each forward pass yields a plan eight ticks ahead, and new plans arrive faster
 than old ones expire, so several overlapping plans cover any given tick. They
@@ -409,7 +409,7 @@ The sizing argument is the good part: **spurious control deviations last about
 so they cancel. The cost is reaction latency, which is why the decay constant is
 exposed in the interface rather than fixed.
 
-### 3.11 An architectural claim that is not yet a measured result
+### 3.10 An architectural claim that is not yet a measured result
 
 Both the race mode and the point-to-point mode emit a common `NavTarget`, so
 the planner is target-agnostic. The unification is built and flyable on the
@@ -765,7 +765,7 @@ Holdout metrics, `meta["holdout_metrics"]["policy"]`, all at `horizon = 8`:
 
 Source: `docs/FLIGHT_CARDS.md`, append-only, **four completed rounds and
 15 recorded flights**, counted 2026-09-20. Every row's prediction was written
-*before* the flight and is never edited afterwards (§9.6).
+*before* the flight and is never edited afterwards (§9.5).
 
 **All flights on the holdout course `wild_preserve_stalom`, default mode:**
 
@@ -983,7 +983,7 @@ intuition, and a clean refutation.
 | M8 | Takeovers are caused by the detector losing the ring. | **split — rule-order confounded** | in 42 of 65 onsets the target ring is already behind the aircraft, but the classifier tests "behind" before "undetected", and 21 of those 42 had the ring detected less than half the time in the second before closest approach [?] |
 
 | M9 | Failure is mostly the detector losing the ring. | **refuted as "mostly"** | over **123 holdout onsets**: 54% begin with the ring behind and never approached, 19% ahead but undetected, 11% close misses — detection is implicated in **at most ~45%** [?] |
-| M10 | The project's own pre-registered predictions are usually right. | **held 63% of the time — and that is the point** | 4 cards, 15 flights, 20 registered expectations, **27 verdicts: 17 held, 10 wrong** (§9.6) |
+| M10 | The project's own pre-registered predictions are usually right. | **held 63% of the time — and that is the point** | 4 cards, 15 flights, 20 registered expectations, **27 verdicts: 17 held, 10 wrong** (§9.5) |
 
 ### 9.4 System feasibility
 
@@ -995,7 +995,7 @@ intuition, and a clean refutation.
 | S4 | A deterministic rule can manage the energy budget as well as a human. | **supported, and better than "as well as"** | **2.42 ability presses per race** over 31 clean runs against a human mean of **15.3** — and fewer presses is the better flying, since the runs labelled `optimal` were the worst in the set at 30.4 [?] |
 | S5 | Pitch can be trusted the way yaw can. | **open, and leaning refuted** | yaw's counts-per-degree was confirmed against telemetry; pitch's constant and sign never were, and above 30% DAgger share holdout pitch error is **worse than predicting zero** (0.669 / 0.707 against 0.649) [?] |
 
-### 9.6 The project already pre-registers its hypotheses — and this is the answer to the slide
+### 9.5 The project already pre-registers its hypotheses — and this is the answer to the slide
 
 **This is the most defensible methodological fact available, and it was in the
 repository the whole time.** `docs/FLIGHT_CARD_FORMAT.md` (fixed 2026-08-27)
@@ -1043,7 +1043,7 @@ number" already exists for this project as a standing practice, not as
 something assembled for the defence. If the supervisor asks *when* the
 hypotheses were formulated, the answer is dated and in the repository.
 
-### 9.7 How to pick three
+### 9.6 How to pick three
 
 Three considerations, for when the decision is made:
 
