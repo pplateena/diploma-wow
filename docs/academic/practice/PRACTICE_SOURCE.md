@@ -379,78 +379,144 @@ line [?].
 
 ---
 
-## 9. Three hypotheses — candidates
+## 9. Hypothesis pool
 
-The presentation template requires exactly three, each confirmed or refuted
-**with a number**. These are drafts; the owner must confirm which three were
-actually declared at the earlier (проектно-технологічна) practice, because the
-defence asks specifically about those.
+**Not a selection.** The presentation template requires exactly three, each
+confirmed or refuted with a number, and the defence asks about the three
+declared at the earlier проектно-технологічна практика. Which three go on the
+slide is deferred (owner, 2026-09-20). This section is the pool they get picked
+from: every claim the project has actually tested, with the number attached and
+the verdict as the evidence currently stands.
 
-**H1. A learned per-frame detector that scores well on a held-out set is
-sufficient to navigate a route.**
-*Refuted.* YOLO reaches **mAP50 = 0.961** on an episode-disjoint holdout and
-cannot pass a route on its own [?]. Per-frame localisation and temporal
-sustain are different problems, and only the first was being measured.
+Status vocabulary: **refuted** / **supported** / **split** (evidence points both
+ways) / **open** (the measurement does not exist yet).
 
-**H2. Offline holdout error ranks policies for live flight.**
-*Refuted, repeatedly and on clean data.* Six documented occasions where the
-ranking inverted [?], plus the g6 result verified here: offline error rises
-monotonically with DAgger share (0.7258 → 0.8161), while the owner's live
-reference model is `g6_clean_dag_w30`, which is offline-worse than both the
-baseline and the natural-share model it is meant to improve on. The trivial `repeat_prev` predictor beats every trained policy offline
-(0.6876 vs 0.7258) and cannot fly at all.
+### 9.1 Perception
 
-**H3. Remaining failures are a property of the model, so a better model fixes
-them.**
-*Refuted.* `own%` ≈ 0 across every generation: of 13 failure clusters at
-40–105 yd resolution over 21 models, **not one is owned by a single model**,
-and the same holds ring-indexed (5–15% by ring, 0% by cluster) [?]. Failures
-are course-intrinsic; the actionable output is target coordinates for data
-collection, not another architecture.
+| # | hypothesis | status | the number |
+|---|---|---|---|
+| P1 | A per-frame detector that scores well on a held-out set is sufficient to navigate a route. | **refuted** | YOLO mAP50 **0.961** on an episode-disjoint holdout, and cannot pass a route on its own [?] |
+| P2 | Replacing the perception stack end-to-end (v1 → `perception_v2`) improves flight outcome. | **split** | v2 is *smoother, not better*; the devlog records a split verdict where the forward half was settled by analysis and the rest was not [?] |
+| P3 | More labelling closes the detection blackouts. | **refuted** | the blackouts are mostly *empty frames* — labelling does not fix them; 1,844 targets were then sampled from blackouts rather than along the timeline [?] |
+| P4 | `FallbackDetector` beats either detector alone. | **open** | no ablation exists [?] |
+| P5 | Per-frame detection quality predicts task completion. | **open** | never built; named in `METRICS.md` §8 as the exact measurement the perception argument needs [?] |
 
-**A note on how to present three refuted hypotheses.** All three are negative
-results, and that is a strength, not a weakness, provided they are framed as
-what they are: each one is a measurement that redirected the work, and each has
-a number attached. The alternative framing — H2 restated positively as "a
-metric measured during operator intervention separates policies where
-`takeover%` cannot" — is available if the supervisor prefers a confirmed
-hypothesis among the three; the supporting number is the permutation validation
-(share by policy 0.52, p = 0.003, split-half r = 0.61) against `sgnY%`'s
-split-half r = −0.00 [?].
+**P1 is the strongest single item in the pool** — one number, an obvious
+intuition, and a clean refutation.
 
----
+### 9.2 Policy and training
 
-## 10. Analogues — **THE REAL GAP**
+| # | hypothesis | status | the number |
+|---|---|---|---|
+| T1 | Offline holdout error ranks policies for live flight. | **refuted, repeatedly** | six documented occasions [?]; the α/τ square reproduced the same offline ordering on contaminated *and* on clean data while the live ordering disagreed both times [?]; and the g6 series **verified here** — offline error rises monotonically with DAgger share (0.7258 → 0.7390 → 0.7659 → 0.7980 → 0.8161 at 0/9.7/30/40/50%) while the live reference is the middle model |
+| T2 | A trained policy beats trivial predictors on the offline holdout. | **refuted** | `repeat_prev` **0.6876** against the best policy's **0.7258**; the policy only beats the degenerate `zero`/`train_mean` (0.9028) |
+| T3 | Adding recovery (DAgger) data reduces live intervention. | **split — confounded** | takeover 14.8/12.6% (`g6_baseline`) → 7.0/7.1% (`g6_clean_dag_w30`), but under a later-rescue regime that roughly doubled race time, with 1–3 policy-attributed losses per flight against 0 [?] |
+| T4 | Chunked-plus-ensemble execution improves outcome over single-step. | **refuted** | same checkpoint, course and session: yaw reversals **2.80 → 1.02**, race time **106.1 → 105.7 s** (unchanged), takeover **12.3 → 15.8%** (worse) [?] |
+| T5 | The policy commits as hard as the operator at the moments that matter. | **refuted (standing finding)** | `p/h` is **under 1.0 everywhere**, every generation; gen3/4/5 under-commit *more* than v1 did [?] |
+| T6 | Training on one flight mode only costs generality. | **measured, unsettled** | `g6_default_only` 0.7380 and `g6_reverse_only` 0.7466 against the both-modes 0.7258 offline; live, the mode models rank *opposite to the owner's judgement* on `commit`, and `takeover%` cannot separate baseline from reverse-only [?] |
+| T7 | Training is reproducible. | **supported** | `g6_clean_retrain` reproduces `g6_baseline` bit-for-bit — 126 of 126 state-dict tensors, max difference 0 [?]; verified here to the extent that both checkpoints report identical holdout metrics to four decimals |
 
-The presentation template requires two tables: «Огляд наукових робіт» (works
-used, what was taken from each) and «Порівняння аналогів» (competing systems
-against 5 characteristics including cost).
+### 9.3 Evaluation and methodology
 
-**The repository contains no bibliography.** Searched: `PROJECT.md`,
-`docs/*.md`, `docs/registration/*`. There are component names (DINOv2, YOLO,
-ACT-style chunked policies, DAgger, behavioural cloning) but no citations, no
-reference list, and no comparison of competing systems.
+| # | hypothesis | status | the number |
+|---|---|---|---|
+| M1 | `takeover%` measures the policy. | **refuted** | a change in *operator instructions* moved the median **48.0 → 43.5 → 12.8%**, a **3.8× shift**; variance explained by run type 0.51 for `takeover%` against 0.01 for `sgnY%` [?] |
+| M2 | Completing the course carries information about the policy. | **refuted** | permutation test, 25 discordant same-policy pairs, 2,000 draws: a DNF and a finish of the same policy differ no more than two finishes do, p = **0.57–0.74** across four metrics [?] |
+| M3 | Remaining failures are a property of the model. | **refuted** | 13 clusters, 330 onsets, 33 flights, 21 models at 40–105 yd resolution: **not one single-model cluster**, minimum 5 of 21 models, median 13; `own%` ≈ 0 and the conclusion is stable from 40 to 120 yd bandwidth [?] |
+| M4 | Failures happen at the geometrically hard turns. | **refuted** | turn sharpness does not track takeovers, ρ ≤ **+0.26**; the sharpest turn on the route, **97°**, is followed by a segment with no takeover at all [?] |
+| M5 | Losing detection biases the policy's recovery to the right. | **refuted** | 11/12, 14/10, 15/13 right/left per model; the owner's eval6 impression is not reproduced (stable 6/7) [?] |
+| M6 | Per-ring offline error locates where live flights fail. | **refuted** | per-ring Spearman \|ρ\| ≤ **0.28**, permutation p ≥ **0.17**, over 25 rings [?] |
+| M7 | A metric measured during operator intervention separates policies where `takeover%` cannot. | **supported, with a stated limit** | `p/hY`: share by policy 0.52, p = **0.003**, split-half r = **0.61**; orthogonal to `takeover%` (Spearman +0.17). The limit belongs on the same slide: `sgnY%` split-half within a flight is r = **−0.00**, so **a single flight is never quotable as a model's value** [?] |
+| M8 | Takeovers are caused by the detector losing the ring. | **split — rule-order confounded** | in 42 of 65 onsets the target ring is already behind the aircraft, but the classifier tests "behind" before "undetected", and 21 of those 42 had the ring detected less than half the time in the second before closest approach [?] |
 
-This is the one part of the practice report that cannot be assembled from the
-repository. It needs a literature pass. Candidate axes for the analogue
-comparison, from the shape of the work:
+### 9.4 System feasibility
 
-| candidate class | examples to find | axis where MountNav differs |
-|---|---|---|
-| API-based game agents | bot frameworks reading game memory / API | MountNav is pixels-only, no API |
-| End-to-end RL agents in games | Atari / VizDoom / MineRL lineage | MountNav is imitation, not RL; explicit non-goal |
-| Visual UAV gate navigation | autonomous drone racing | same problem shape, real cameras, has ground truth |
-| Imitation / chunked action policies | ACT, diffusion policies | the direct methodological ancestor |
-| Commercial game automation | input-macro tools | no perception, no generalisation |
+| # | hypothesis | status | the number |
+|---|---|---|---|
+| S1 | Vision-only navigation runs in real time on one consumer GPU. | **supported** | sustained **40–46 Hz** capture-to-actuation on an RTX 3070 (8 GB) in real recording sessions [?] |
+| S2 | Ground truth can be obtained without an environment API. | **supported** | the addon's pixel strip decodes with **0 checksum failures** across every recording and 0 decode failures on the 38-episode atlas set [?] |
+| S3 | The policy holds a human-quality line when it holds at all. | **supported** | on unaided segments the policy tracks the human line to **3.3–3.6 yd** mean deviation, against 32–38 yd on segments with a takeover — at 13–27% slower than the reference [?] |
 
-Characteristics for the comparison table: pixels-only input (yes/no), needs
-environment API (yes/no), real-time on consumer hardware (yes/no), transfers
-to an unseen course (yes/no), cost.
+### 9.5 How to pick three
 
-**Owner's decision needed:** do the literature search here, or supply the
-reading list already gathered for the МКР.
+Three considerations, for when the decision is made:
 
----
+1. **The template asks for the hypotheses declared at the earlier practice.** If
+   a registered set exists, it wins over anything in this pool, and the pool's
+   job becomes supplying each one's number.
+2. **A defensible set spans the three subsystems**, because that is the actual
+   shape of the project's finding — the evaluation measured the wrong thing in
+   perception (P1), in execution (T4), and in policy selection (T1). That is
+   `METRICS.md`'s own "spine" and it is the most coherent story available.
+3. **At least one supported hypothesis** is worth including if the supervisor
+   reacts badly to three refutations — M7 or S1 both carry numbers. The
+   refutations are stronger material, but they need framing: each one is a
+   measurement that redirected the work, not a thing that went wrong.
+
+## 10. Literature and analogues
+
+Compiled 2026-09-20 from publication listings. **Citation details — authors,
+venue, year, arXiv id — come from those listings, not from reading each paper
+end to end. Verify every entry against the paper itself before the reference
+list is final**, and read at least the five marked ★ properly: they are the ones
+the report makes claims about.
+
+The repository itself contains no bibliography; this section is the first one
+the project has.
+
+### 10.1 «Огляд наукових робіт» — works used, and what was taken
+
+| № | work | what is used in the МКР | comment |
+|---|---|---|---|
+| 1 ★ | Zhao T. Z., Kumar V., Levine S., Finn C. **Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware** (ACT). RSS 2023, arXiv:2304.13705 | The chunked action policy: predict a sequence of future actions rather than one action per step, to shorten the effective horizon and stop errors compounding. MountNav's policy is this idea at `horizon = 8`, `stride = 2` | Direct methodological ancestor. ACT uses a CVAE plus transformer over images and joint angles; MountNav's policy consumes detector output and telemetry, `img_embed = 0` — no image embedding. Adaptation, not reimplementation |
+| 2 ★ | Ross S., Gordon G., Bagnell J. A. **A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning** (DAgger). AISTATS 2011 | The recovery-data protocol: run the learner, let the expert correct it, aggregate those corrections into the training set. `docs/DAGGER_PROTOCOL.md` is this, with the intervention recorded as takeover spans | Addresses exactly the covariate shift MountNav suffers — a behaviour-cloned policy leaving the demonstrated distribution and not knowing how to return. The g6 DAgger-share series (§7.1) is the experiment |
+| 3 ★ | Pearce T., Zhu J. **Counter-Strike Deathmatch with Large-Scale Behavioural Cloning**. IEEE CoG 2022, arXiv:2104.04258 | The closest precedent for the whole setup: an agent playing a commercial game **from pixels with no API**, trained by behavioural cloning, running in real time | Their own framing — no API is available, so algorithms must train and run in real time, which precludes many RL algorithms — is MountNav's constraint verbatim, and it is the strongest external justification for the non-goal "no end-to-end RL". Their two-stage structure (95 h of scraped public play, then 190 k frames of clean expert demonstration) is the same shape as MountNav's clean-optimal set plus DAgger mix |
+| 4 ★ | Oquab M., Darcet T., Moutakanni T. et al. **DINOv2: Learning Robust Visual Features without Supervision**. arXiv:2304.07193, 2023 | The frozen backbone the perception heads sit on. Used without fine-tuning; the project's own sanity check confirmed the features separate ring from non-ring on this renderer before anything was built on them [?] | The de-risking step, not an architectural commitment |
+| 5 | Redmon J., Divvala S., Girshick R., Farhadi A. **You Only Look Once: Unified, Real-Time Object Detection**. CVPR 2016, arXiv:1506.02640 | The single-pass detection formulation behind the two-class ring detector | Used through a modern implementation, not the 2016 network. Cite the lineage, and cite the actual version used for the numbers |
+| 6 ★ | Schäfer L. et al. **Visual Encoders for Data-Efficient Imitation Learning in Modern Video Games**. arXiv:2312.02312, ALA @ AAMAS 2025 | External evidence for the exact design choice MountNav made: pre-trained encoders such as DINOv2 against task-specific end-to-end training, in Minecraft, CS:GO and Minecraft Dungeons | The most directly comparable methodology paper found. Their finding — end-to-end training works with low-resolution images and minutes of demonstration, but pre-trained encoders help depending on the game — is the question MountNav answered by choosing frozen DINOv2 |
+| 7 | Baker B., Akkaya I., Zhokhov P. et al. **Video PreTraining (VPT): Learning to Act by Watching Unlabeled Online Videos**. NeurIPS 2022, arXiv:2206.11795 | Precedent for obtaining action labels at scale without instrumented recording, via an inverse dynamics model over ~70 k h of filtered video | **Contrast, not use.** MountNav gets labels from the in-game telemetry strip and from `evdev` capture of the operator's real input, so labels are exact rather than inferred — at the cost of a dataset measured in tens of episodes rather than tens of thousands of hours |
+| 8 | Kaufmann E., Bauersfeld L., Loquercio A. et al. **Champion-level drone racing using deep reinforcement learning** (Swift). *Nature* 620, 982–987 (2023) | The real-world counterpart of the same task: fly a vehicle through an ordered sequence of gates, faster than a human | **Contrast.** Swift is RL trained in simulation plus a residual model for the reality gap, with onboard state estimation. MountNav is imitation from human demonstration with no simulator and no state estimate. Both reach the same problem from opposite directions |
+| 9 | Hanover D., Loquercio A., Bauersfeld L. et al. **Autonomous Drone Racing: A Survey**. IEEE T-RO 2024, arXiv:2301.01755 | The framing of gate-based visual navigation as a research area, and the standard decomposition into perception, planning, control and state estimation | The survey's own statement that deep-learning gate detection is the de facto standard in drone racing places MountNav's detector in an established lineage rather than an ad-hoc choice |
+
+**Reading order, if time is short:** 3 (the setup), 1 (the policy), 2 (the data
+protocol), 6 (the encoder choice), 8 (the ambition).
+
+### 10.2 «Порівняння аналогів»
+
+Five analogues against six characteristics. The axis that matters is the
+combination in the last two columns: nobody else in this table both works
+pixels-only without an API **and** learns from human demonstration on one
+consumer GPU.
+
+| характеристика | Swift (Kaufmann 2023) | CS:GO BC (Pearce 2022) | VPT (Baker 2022) | API/memory-reading bots | input macros | **MountNav** |
+|---|---|---|---|---|---|---|
+| Pixels as the primary input | − (state estimate + gates) | + | + | − | − | **+** |
+| Works without an environment API | + (real world) | + | + | − | − | **+** |
+| Learns from human demonstration | − (RL in simulation) | + | + | − | − | **+** |
+| Real time on consumer hardware | + (onboard) | + | − (training scale) | + | + | **+** (40–46 Hz, RTX 3070 8 GB) |
+| Generalises to an unseen course | + | + (maps) | + | − | − | **not demonstrated** — see §5 |
+| Cost | very high (hardware, track, team) | high (95 h scraped + 190 k expert frames) | very high (~70 k h video, industrial compute) | low | very low | **low** (one GPU, solo, tens of episodes) |
+
+**Where MountNav is genuinely weaker, and the report should say it plainly:**
+
+- **Generalisation to unseen terrain is not demonstrated.** The holdout course
+  shares terrain with a training course (§5); it is a leak guard, not a
+  transfer test. Both drone-racing analogues and the CS:GO agent do better on
+  this axis.
+- **Data scale is three orders of magnitude smaller** than VPT or the CS:GO
+  pre-training set. 38 episodes / 124,313 ticks [?] against 5.5 M frames and
+  ~70 k h respectively.
+- **No unaided completion yet.** Swift beat human champions; MountNav flies
+  under bounded human rescue.
+
+**Where MountNav is genuinely stronger:**
+
+- **Exact action labels without an inverse dynamics model.** The telemetry
+  strip plus `evdev` capture gives ground truth that VPT has to infer and that
+  the CS:GO work labels by automated heuristics.
+- **The evaluation apparatus.** None of the analogues addresses the problem
+  §8 addresses — that under human-rescued evaluation the obvious metric
+  measures the operator. That is where the thesis's own contribution sits.
 
 ## 11. Readiness — what the defence is actually assessing
 
@@ -487,7 +553,9 @@ What can be said about readiness on the engineering side:
    from the evidence, but if a different three were registered, those are what
    the defence will ask about.
 3. **The МКР chapter structure** — needed for the per-chapter slides (§11).
-4. **The literature** — §10, the only part that cannot come from the repository.
+4. **The literature** — §10 now exists (9 works, an analogue table). Every
+   citation needs checking against the paper itself, and the five marked ★
+   need reading properly before the report claims what they say.
 5. **Whether `wild_preserve_stalom` may be called a holdout at the defence**
    without the terrain-sharing caveat. Recommended: state the caveat; a reviewer
    who finds it unaided is worse than one who is told.
