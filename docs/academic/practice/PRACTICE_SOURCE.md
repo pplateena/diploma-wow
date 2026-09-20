@@ -210,9 +210,9 @@ built by the bug it would have caught.
   over a frozen DINOv2 backbone, with **selection as a pure function over stored
   raw evidence** [?]. That purity is what lets a selection policy be re-run
   offline against recorded evidence instead of re-recorded.
-- **Policy.** Chunked behavioural cloning. Verified from the checkpoints:
-  `horizon = 8`, `stride = 2`, `vec_embed = 64`, **`img_embed = 0`** — the
-  policy consumes the detector's output and telemetry, not image features.
+- **Policy.** Chunked behavioural cloning over two branches — a frozen
+  ResNet18 on the frame and an 18-column feature vector — fused through a
+  measured gate. Full architecture in §3.6, the gate in §3.7.
 - **Abilities.** A deterministic four-rule proprioceptive controller
   (`actuation/speed_control.py`), **not** a learned policy.
 - **Actuation.** `UInputActuator` over `evdev`/`uinput`, at
@@ -255,7 +255,89 @@ The "hybrid planner" claim survives the swap: one half is closed-form and one
 half is learned, and **each ended up on the side the data supports**. That
 sentence is a defence answer.
 
-### 3.6 An architectural claim that is not yet a measured result
+### 3.6 The policy architecture — verified from `policy/model.py` and the state dict
+
+`HybridPolicy`, and every layer width below was read out of
+`g6_baseline.pt`'s own tensors, not from a document.
+
+```
+frame 144×256 ──▶ ResNet18 (conv frozen) ──▶ 512 ──▶ [GATE] ──┐
+                                                              ├──▶ concat 576 ──▶ 256 ──ReLU──▶ horizon×2
+18 features ────▶ Linear(18→64) + ReLU ───▶ 64 ───────────────┘
+```
+
+| layer | shape | source |
+|---|---|---|
+| `vec_encoder.0.weight` | (64, 18) | 18 features → 64 |
+| `head.0.weight` | (256, **576**) | 512 image + 64 vector |
+| output | `horizon × 2` = 8 × (Δyaw, Δpitch) | degrees per tick |
+
+`freeze_backbone = True`, `target_shift = 1`, so one forward pass covers nine
+ticks.
+
+**Correction worth recording:** `img_embed = 0` in the checkpoint meta does
+**not** mean the image branch is absent. `img_dim = self.img_embed or
+BACKBONE_DIM` — zero selects `nn.Identity()`, i.e. the image features enter the
+head at their full 512 width with *no bottleneck*. The bottleneck is the opt-in.
+
+**The eighteen features, verified in order:**
+
+| # | column | what it is |
+|---|---|---|
+| 0–2 | `cur.uv.0`, `cur.uv.1`, `cur.present` | current ring, screen coordinates + presence |
+| 3–5 | `nxt.uv.0`, `nxt.uv.1`, `nxt.present` | next ring |
+| 6–8 | `telem.glide_speed`, `telem.is_gliding`, `telem.is_falling` | proprioception from the strip |
+| 9–10 | `@facing_rate`, `@facing_delta:0.50` | **measured turn rate** — see §4.4(a) |
+| 11–14 | `@cur.log_age`, `@cur.last_size`, `@cur.seen`, `@cur.recency:0.30` | how stale the current detection is |
+| 15 | `@nxt.recency:0.30` | same, next ring |
+| 16–17 | `@glide_decel`, `@boost` | derived energy state |
+
+Six of eighteen are raw detection, three are raw telemetry, **nine are derived**
+— and the derived ones include the single most valuable column in the set.
+
+### 3.7 The sliding gate — the mechanism most worth claiming as novel
+
+Verified from the checkpoint meta: `gate = sliding`, `gate_alpha = 0.1`,
+`gate_tau = 0.3`, `gate_cols = [14, 15]` — the two recency columns, i.e. *"has
+either ring been seen recently"*.
+
+The forward pass, verbatim in effect:
+
+```python
+present = vectors[:, gate_cols].max(dim=1, keepdim=True).values   # any ring detected
+img = img * (1.0 - (1.0 - gate_alpha) * present)                  # detected -> 0.1, lost -> 1.0
+```
+
+So the image branch is attenuated to **10%** while a ring is in view and runs at
+**full strength the moment detection is lost.**
+
+**Why it exists, and this is the argument that makes it a contribution.** The
+two branches were measured to win in *opposite* regimes:
+
+- as pixel influence rises, steering toward the ring falls **92.6% → 75.5%** —
+  an image of the course is an absolute position fix, and the policy prefers
+  **recalling the course** to reading the ring in front of it;
+- and yet the same branch is the **best available input when no ring is
+  visible** — rmse **0.891** against the detection-only policy's **1.068**.
+
+> Gating routes each branch to the regime it wins in rather than averaging the
+> two.
+
+This is the same course-memorisation failure as §4.4(b), but turned into a
+mechanism instead of being removed. It is a defensible novelty claim: not a new
+architecture, but a **measured, regime-switched fusion rule between a
+perception-derived signal and a raw-pixel signal, where the second is known to
+memorise.**
+
+**The honest cost, stated in the code's own docstring:** the image branch now
+receives gradient only from no-detection frames — **~13% of the training set** —
+so it trains on far fewer samples than an ungated hybrid would.
+
+`docs/registration/PROGRAM_DESCRIPTION_SOURCE.md` §2.6 already describes this as
+a standalone method, in Ukrainian, vetted for the copyright filing. **Reuse that
+wording rather than inventing new terminology.**
+
+### 3.8 An architectural claim that is not yet a measured result
 
 Both the race mode and the point-to-point mode emit a common `NavTarget`, so
 the planner is target-agnostic. The unification is built and flyable on the
@@ -473,8 +555,9 @@ identical architecture, identical holdout, only the replication factor of the
 recovery data changes (0 → 1 → 3.97× → …).
 
 **Hyperparameters, from the same `meta`:** `horizon = 8`, `stride = 2`,
-`epochs = 8`, `lr = 3e-4`, `batch_size = 64`, `vec_embed = 64`, `img_embed = 0`,
-perception `v2`, model `hybrid`.
+`epochs = 8`, `lr = 3e-4`, `batch_size = 64`, `vec_embed = 64`, `img_embed = 0`
+(no bottleneck — §3.6), `freeze_backbone = True`, `gate = sliding` at
+`alpha = 0.1` / `tau = 0.3`, perception `v2`, model `hybrid`.
 
 ### 5.3 Caveats that must travel with these numbers
 
