@@ -100,10 +100,22 @@ supervisor's approval — they are proposals, not settled wording.**
   capture, perception, policy, actuation — that runs on one consumer GPU
   (RTX 3070, 8 GB) in real time at 40–46 Hz, plus a measurement apparatus that
   is reusable for any agent evaluated by human-rescued flight.
-- **Наукова новизна (novelty).** See §8. The defensible novelty is **not** the
-  architecture; it is the finding that the evaluation metrics normally used for
-  this class of agent measure the operator and the course rather than the
-  policy, and the construction of metrics that do not.
+- **Наукова новизна (novelty).** Two candidates, and the report can carry
+  both — they are independent.
+  1. **A measured, regime-switched fusion rule (§3.7).** The image branch is
+     attenuated to 10% while a ring is in view and released to full strength
+     the moment detection is lost, because the two branches were *measured* to
+     win in opposite regimes — steering fidelity falls 92.6% → 75.5% as pixel
+     influence rises, yet the same branch beats the detection-only policy when
+     nothing is visible (rmse 0.891 vs 1.068). Not a new architecture: a fusion
+     rule derived from a measurement of where each modality is trustworthy.
+  2. **The evaluation result (§8).** The metrics normally used for this class
+     of agent measure the operator and the course rather than the policy, with
+     a number on each claim — and the replacement family that does not.
+
+  If only one may be claimed, (1) is the more conventional thesis novelty and
+  (2) is the stronger result. `docs/METRICS.md` states that metric selection
+  turned out to be the project's main scientific result [?].
 
 ---
 
@@ -337,7 +349,67 @@ so it trains on far fewer samples than an ungated hybrid would.
 a standalone method, in Ukrainian, vetted for the copyright filing. **Reuse that
 wording rather than inventing new terminology.**
 
-### 3.8 An architectural claim that is not yet a measured result
+### 3.9 The deterministic half — the speed rule
+
+`actuation/speed_control.py`. **All twelve thresholds verified in the source on
+2026-09-20**, and they match what the registration material states: `SLOW_SPEED
+35.0`, `SLOW_CLEAR_SPEED 45.0`, `SLOW_REARM_S 8.0`, `FALL_SPEED 20.0`,
+`ESCALATE_AFTER 2`, `RECHARGE_BELOW 3.0`, `min_charges 2.0`, `IMPACT_LOSS 50.0`,
+`LOSS_WINDOW_S 0.5`, `GROUND_HOLD_S 0.5`, `IMPACT_HOLD_S 1.0`, `COOLDOWN_S 1.5`.
+
+Five behaviours, driven **by telemetry alone** — no image, no detector, no
+network. Deliberately: if it misfires, a rule is to blame and the error is
+reproducible.
+
+| rule | emits | fires/race | what sized it |
+|---|---|---|---|
+| `GROUNDED` | ascent | 0.84 | 46 ground episodes, median 0.54 s; 54% exceed the 0.5 s hold, which is what separates *landed* from *clipped terrain* |
+| `SLOW` | surge | 1.00 | threshold 35, edge-triggered, re-arms only above 45 |
+| `FALLING` | surge | 0.58 | 53 fall episodes, median 0.46 s |
+| `RECHARGE` | recovery | — | charges below 3.0 |
+| `IMPACT` | *suppresses the others* | — | ≥50 speed lost within 0.5 s, on **0.393%** of ticks (median drop 82) — rare and clean |
+
+**The headline number: 2.42 presses per race over 31 clean runs, against a
+human mean of 15.3.** A 6.3× reduction — and §4.3 establishes that *fewer*
+presses is the better flying, since the episodes labelled `optimal` were the
+worst in the set at 30.4 presses per race. The deterministic rule lands on the
+right side of that relationship without being told to.
+
+**Three design points worth a paragraph each in the thesis:**
+
+1. **`IMPACT` suppresses rather than triggers.** Hitting terrain is
+   momentum-based; boosting into a wall you are still scraping wastes a charge
+   and pushes you further in. The rule waits for *"no further major loss for
+   `impact_hold_s`"* before allowing any press.
+2. **Escalation.** After two ineffective rescue attempts the action is upgraded
+   from surge to the stronger ability. Repeating an action that is not working
+   only spends a limited resource.
+3. **The absolute re-arm, which exists because hysteresis disabled the rule for
+   an entire race.** In the measured case median speed was 43.6 and never
+   crossed the clear threshold of 45, so `SLOW` fired once and the aircraft
+   spent **46.0 s — 41.2% of the race — below threshold with the rescue rule
+   switched off** [?]. `SLOW_REARM_S = 8.0` is the fix. This is a compact,
+   self-contained control-engineering anecdote and it is worth telling in full.
+
+**A measurement that redirected the design:** of ticks below speed 35, **91%
+are already calm** (loss under 10 over 0.5 s). So a speed-delta gate on `SLOW`
+would remove 9% and belongs on `IMPACT` instead — *being slow and being in a
+crash are near-disjoint.* Only `ascent` and `surge` are ever emitted; no path
+produces `whirl` or `brake`.
+
+### 3.10 Temporal ensemble — why the commands are smooth [?]
+
+Each forward pass yields a plan eight ticks ahead, and new plans arrive faster
+than old ones expire, so several overlapping plans cover any given tick. They
+are averaged with weights `w = exp(−0.3 · i)` in the plan's age `i`, at most
+eight plans held at once.
+
+The sizing argument is the good part: **spurious control deviations last about
+80 ms (90th percentile 175 ms), and the averaging window spans roughly 170 ms**,
+so they cancel. The cost is reaction latency, which is why the decay constant is
+exposed in the interface rather than fixed.
+
+### 3.11 An architectural claim that is not yet a measured result
 
 Both the race mode and the point-to-point mode emit a common `NavTarget`, so
 the planner is target-agnostic. The unification is built and flyable on the
