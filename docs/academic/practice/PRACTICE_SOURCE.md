@@ -962,6 +962,11 @@ intuition, and a clean refutation.
 | T4 | Chunked-plus-ensemble execution improves outcome over single-step. | **refuted** | same checkpoint, course and session: yaw reversals **2.80 → 1.02**, race time **106.1 → 105.7 s** (unchanged), takeover **12.3 → 15.8%** (worse) [?] |
 | T5 | The policy commits as hard as the operator at the moments that matter. | **refuted (standing finding)** | `p/h` is **under 1.0 everywhere**, every generation; gen3/4/5 under-commit *more* than v1 did [?] |
 | T6 | Training on one flight mode only costs generality. | **measured, unsettled** | `g6_default_only` 0.7380 and `g6_reverse_only` 0.7466 against the both-modes 0.7258 offline; live, the mode models rank *opposite to the owner's judgement* on `commit`, and `takeover%` cannot separate baseline from reverse-only [?] |
+| T8 | Two columns of measured turn rate are worth less than the nineteen detection and telemetry columns. | **refuted** | `facing_rate` buys −0.120 / −0.081 against the other nineteen columns' −0.074 / −0.052 — **~61% of the vector's whole contribution, 1.6× the rest combined**, reproduced on two holdouts [?] |
+| T9 | A frozen backbone prevents the image branch from memorising the course. | **refuted** | frozen trunk, `train_mse` still falls to **0.0357** — below anything the vector policy reaches (~0.098) — while holdout RMSE degrades monotonically 0.829 (epoch 10) → 0.896 (epoch 60), against a zero-output baseline of 0.908 [?] |
+| T10 | Attenuating the image branch while a ring is visible costs nothing and helps when it is lost. | **supported** | steering toward the ring falls **92.6% → 75.5%** as pixel influence rises, yet the same branch scores rmse **0.891** against the detection-only policy's **1.068** with no ring visible. The gate (α 0.10) routes each branch to its regime [?] |
+| T11 | More DAgger weight buys recovery. | **supported on the ring measure, at a cost** | takeover onsets fall **24 → 23 → 19 → 17** and the gap between them lengthens **4.6 → 6.7 → 8.1 → 9.2 s** with DAgger share; held segments rise to **1.98×** the reference time and drift from the human line **3.3 → 6.0 yd** |
+| T12 | The recovery turn bias is a property of the course or the architecture. | **refuted** | two models from the same recipe have opposite biases — `w30` turns right on **68%** of stable detection losses, `w50` on **26%**, and `w50`'s eval18 turned left on **11 of 12** |
 | T7 | Training is reproducible. | **supported** | `g6_clean_retrain` reproduces `g6_baseline` bit-for-bit — 126 of 126 state-dict tensors, max difference 0 [?]; verified here to the extent that both checkpoints report identical holdout metrics to four decimals |
 
 ### 9.3 Evaluation and methodology
@@ -977,6 +982,9 @@ intuition, and a clean refutation.
 | M7 | A metric measured during operator intervention separates policies where `takeover%` cannot. | **supported, with a stated limit** | `p/hY`: share by policy 0.52, p = **0.003**, split-half r = **0.61**; orthogonal to `takeover%` (Spearman +0.17). The limit belongs on the same slide: `sgnY%` split-half within a flight is r = **−0.00**, so **a single flight is never quotable as a model's value** [?] |
 | M8 | Takeovers are caused by the detector losing the ring. | **split — rule-order confounded** | in 42 of 65 onsets the target ring is already behind the aircraft, but the classifier tests "behind" before "undetected", and 21 of those 42 had the ring detected less than half the time in the second before closest approach [?] |
 
+| M9 | Failure is mostly the detector losing the ring. | **refuted as "mostly"** | over **123 holdout onsets**: 54% begin with the ring behind and never approached, 19% ahead but undetected, 11% close misses — detection is implicated in **at most ~45%** [?] |
+| M10 | The project's own pre-registered predictions are usually right. | **held 63% of the time — and that is the point** | 4 cards, 15 flights, 20 registered expectations, **27 verdicts: 17 held, 10 wrong** (§9.6) |
+
 ### 9.4 System feasibility
 
 | # | hypothesis | status | the number |
@@ -984,6 +992,8 @@ intuition, and a clean refutation.
 | S1 | Vision-only navigation runs in real time on one consumer GPU. | **supported** | sustained **40–46 Hz** capture-to-actuation on an RTX 3070 (8 GB) in real recording sessions [?] |
 | S2 | Ground truth can be obtained without an environment API. | **supported** | the addon's pixel strip decodes with **0 checksum failures** across every recording and 0 decode failures on the 38-episode atlas set [?] |
 | S3 | The policy holds a human-quality line when it holds at all. | **supported** | on unaided segments the policy tracks the human line to **3.3–3.6 yd** mean deviation, against 32–38 yd on segments with a takeover — at 13–27% slower than the reference [?] |
+| S4 | A deterministic rule can manage the energy budget as well as a human. | **supported, and better than "as well as"** | **2.42 ability presses per race** over 31 clean runs against a human mean of **15.3** — and fewer presses is the better flying, since the runs labelled `optimal` were the worst in the set at 30.4 [?] |
+| S5 | Pitch can be trusted the way yaw can. | **open, and leaning refuted** | yaw's counts-per-degree was confirmed against telemetry; pitch's constant and sign never were, and above 30% DAgger share holdout pitch error is **worse than predicting zero** (0.669 / 0.707 against 0.649) [?] |
 
 ### 9.6 The project already pre-registers its hypotheses — and this is the answer to the slide
 
