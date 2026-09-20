@@ -1,65 +1,84 @@
-# CLAUDE.md
+# CLAUDE.md — academic worktree
 
-MountNav — a master's thesis project: vision-based AI navigation for a dynamic
-3D environment, evaluated on World of Warcraft skyriding races. A CV pipeline
-locates the next checkpoint ring from raw screen pixels; a chunked action
-policy converts that into mouse input to fly the course.
+This is **`~/Projects/diploma-docs`, branch `docs-infra`**: the working tree
+for the written deliverables of the MountNav diploma — **demo3**, the
+**practice review**, and the **opening diploma sections**. It is the same
+repository as the development checkout at
+`~/Projects/git-cloned/diploma-wow` (branch `main`), checked out twice.
 
-## Sources of truth
+**No code is written here.** Scripts may be *run* here to verify a number; they
+are not edited here. Development happens in the other tree.
 
-This file holds rules. It does not hold facts — facts go stale here silently,
-because nothing re-reads them. **When a fact changes, update the source below
-and leave this file alone.** If one of these disagrees with the code, the code
-wins and the document is wrong.
-
-| what | where |
-|---|---|
-| scope, architecture, phase plan, empirical questions | `PROJECT.md` |
-| where we are right now, after a compaction | `docs/SESSION_HANDOVER.md` |
-| what stage and generation are active *now* | `docs/ACTIVE_STAGE.md` |
-| every live document, grouped, with what each covers | `docs/README.md` |
-| what was tried, the numbers, what was decided | `docs/devlog.md` (append-only) |
-| commands, scripts, where artifacts live | `docs/TRIVIA.md` |
-| the frozen episode format | `docs/RECORDER_FREEZE.md` |
-
-Read `PROJECT.md` and the recent devlog entries before making architectural
-changes or reporting on project status. Do not trust your own assumptions about
-"current best" thresholds, detector choice or datasets over what they say now.
+`docs/academic/README.md` says how the folder is meant to work: shared source
+material, separate outputs. Read it before starting a deliverable.
 
 ## Standing constraints
 
-- **Never `git add -A`, `git add .`, or `git add --all`.** This repo has had
-  20 GB of derived data one careless command away from history. Extend
-  `.gitignore` rather than silently skipping.
-- **Do not push without the user's authorisation**, and do not commit without
-  it either unless they have said to.
+- **Never merge `docs-infra` into `main`.** This branch deliberately carries a
+  different `CLAUDE.md` and `.claude/`; merging would overwrite the development
+  configuration with the document one. Merges go `main` → `docs-infra` only. If
+  document content ever needs to reach `main`, cherry-pick `docs/academic/**`
+  paths alone, never the config.
+- **Never touch the other tree's configuration.**
+  `~/Projects/git-cloned/diploma-wow/.claude/` and its `CLAUDE.md` are the
+  development rules and are not this tree's business. Two checkouts of one repo
+  are easy to confuse — the status line says which one you are in, and the
+  branch name is in it.
+- **Never `git add -A`, `git add .`, or `git add --all`.** Same repository, same
+  reason: ~1.27 TB of untracked derived data sits one careless command away from
+  history. Enforced by `.claude/hooks/guard_git_add.py`.
+- **`data/`, `runs/` and `.venv/` here are symlinks** into the development
+  checkout — the real files. Read them; never write, move or delete through
+  them. They are gitignored on this branch; keep them that way.
+- **Do not open anything under `data/episodes/*` unprompted.** If a claim needs
+  an episode, say which one and why, and ask.
+- **Do not commit or push without the owner's authorisation.**
 - **Never add a `Co-Authored-By: Claude` trailer or a `Claude-Session:` line.**
-- **Do not open anything under `data/episodes/*` unprompted**, not even as a
-  shortcut to answer something faster.
-- **A short "remove X" means `rm -rf` immediately** — no assessment, no
-  alternatives offered. Episode data only.
-- **The `.docx` files at the repo root are the user's registration paperwork.**
+- **The `.docx` files at the repo root are the owner's registration paperwork.**
   Do not stage them, do not open them.
 
-## Triggers
+## Where facts come from
 
-Work that fires on an event, not when someone remembers. Each is an agent; the
-agent definition carries the procedure.
+Facts flow **one way**: from the code and the development documents **into**
+this tree. A document here is never the source of truth for anything about the
+system, and nothing here is cited by the development side.
 
-| event | agent |
+| what | where (read-only, from this tree) |
 |---|---|
-| a pivot, a decision, or decision data landing (flight scores, holdout metrics, sweeps, audits) | `devlog-writer` — give it the real numbers and tell it to verify them |
-| a round of work tested and shown to work | `commit-preparer` |
-| the user explicitly asks, at a finalisation step | `handover-writer` |
-| the user asks for a cheatsheet or flight card | the `flight-card` skill |
-| a completed generation cycle | a maintenance round — docs, code and stored models, from the finished state, never mid-round |
+| scope, architecture, phase plan | `PROJECT.md` |
+| what stage and generation are active now | `docs/ACTIVE_STAGE.md` |
+| what was tried, the numbers, what was decided | `docs/devlog.md` |
+| the project's own document index | `docs/README.md` |
+| commands, scripts, where artifacts live | `docs/TRIVIA.md` |
+| the Ukrainian precedent for a written deliverable | `docs/registration/` |
+| the system itself | `src/`, `scripts/`, and the artifacts under `data/` |
+
+These are this branch's checkout of `HEAD`. Uncommitted work in the development
+tree is **not** visible here — when a number looks stale, check
+`~/Projects/git-cloned/diploma-wow` before concluding anything, and `git merge
+main` (that direction only) to bring this tree up to date.
+
+## The `[?]` convention
+
+Carried over from `docs/registration/`, which is the working precedent.
+
+- **Unmarked** = verified against the code or against artifacts on disk at the
+  time of writing.
+- **`[?]`** = taken from a project document and not re-checked.
+- **Every `[?]` must be resolved before a reviewer sees it.** A marker is a
+  debt, not a disclaimer.
+
+Marking is cheap and unmarking is the work. When in doubt, mark it.
 
 ## Rules
 
 `.claude/rules/` holds the rest, split by when it has to apply:
 
-- `scope.md`, `collaboration.md`, `execution.md` — resident every session.
-- `python.md`, `recorder.md`, `docs.md` — load when you open a matching file.
+- `sources.md` — resident every session: how a fact gets established here.
+- `writing.md` — loads when a file under `docs/academic/` is opened: document
+  conventions, Ukrainian terminology, the shape of a deliverable.
+- `verifying.md` — loads when a script or data file is opened: how to run a
+  check from this tree without disturbing the development side.
 
 Keep this file under 200 lines. When it grows, the answer is a new rule file or
 a better pointer, not another section here.

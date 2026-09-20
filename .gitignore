@@ -73,3 +73,25 @@ data/archive/
 # The user's registration paperwork, kept at the repo root. Never staged,
 # never opened by an agent.
 /*.docx
+
+# --- docs-infra branch only ---------------------------------------------
+# In this worktree the heavy untracked trees are symlinks into the
+# development checkout (~/Projects/git-cloned/diploma-wow). The rules above
+# end in "/" and so match directories only -- a symlink is a blob to git and
+# slips past them. Name each one again without the slash.
+# Never merge this branch into main; see CLAUDE.md.
+/.venv
+/runs
+/data/archive
+/data/detections
+/data/detections_arm2
+/data/detections_gen5
+/data/episodes
+/data/frame_cache
+/data/labels
+/data/models
+/data/observations
+/data/observations_gen5
+/data/policy_cache
+/data/vision
+/data/yolo

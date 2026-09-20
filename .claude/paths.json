@@ -1,10 +1,14 @@
 {
-  "_comment": "Where project artifacts live. The single place that knows. Agents and skills resolve through this file so a documentation reorganisation is one edit here, not a hunt through agent definitions. If a key is missing or its target does not exist, the consumer must STOP and ask -- never guess a path, never silently fall back.",
-  "devlog": "docs/devlog.md",
+  "_comment": "Read-only fact sources for the academic worktree (branch docs-infra). Facts flow one way -- from these into docs/academic/, never back. Nothing here is written from this tree. If a key is missing or its target does not exist, STOP and ask -- never guess a path, never silently fall back.",
   "project": "PROJECT.md",
-  "flight_card_format": "docs/FLIGHT_CARD_FORMAT.md",
+  "devlog": "docs/devlog.md",
+  "active_stage": "docs/ACTIVE_STAGE.md",
+  "docs_index": "docs/README.md",
+  "trivia": "docs/TRIVIA.md",
   "metrics": "docs/METRICS.md",
   "stages": "data/stages.json",
-  "ledger": ".claude/round-ledger.md",
-  "flight_cards": "docs/FLIGHT_CARDS.md"
+  "registration_precedent": "docs/registration/PROGRAM_DESCRIPTION_SOURCE.md",
+  "code_fragments_precedent": "docs/registration/CODE_FRAGMENTS.md",
+  "academic": "docs/academic/",
+  "academic_readme": "docs/academic/README.md"
 }

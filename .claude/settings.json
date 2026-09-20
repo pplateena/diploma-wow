@@ -25,43 +25,6 @@
         ]
       }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/check_py_syntax.py\"",
-            "timeout": 15,
-            "statusMessage": "parsing edited python"
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/round_ledger.py\"",
-            "timeout": 10,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "TaskCompleted": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/round_ledger.py\"",
-            "timeout": 10,
-            "async": true
-          }
-        ]
-      }
-    ],
     "InstructionsLoaded": [
       {
         "hooks": [

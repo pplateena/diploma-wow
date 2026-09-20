@@ -19,6 +19,12 @@ forbidden in this repo, so staging is deliberate and path-by-path, and a commit
 prepared by an agent sits staged awaiting review. Seeing `+22 ~5` means the
 review step has not happened yet.
 
+**Which tree this is.** This repository is checked out twice -- the development
+tree (`diploma-wow`, branch `main`) and this academic worktree
+(`diploma-docs`, branch `docs-infra`), which carries a deliberately different
+`CLAUDE.md` and `.claude/`. Editing the wrong one is the easy mistake, so the
+line opens with a standing `ACADEMIC` tag on top of the repo-root name.
+
 Input is the statusLine JSON on stdin; see
 https://code.claude.com/docs/en/statusline for every field. Everything is read
 defensively — a missing key drops its segment rather than killing the line,
@@ -170,7 +176,8 @@ def main():
     else:
         loc = f"{Y}{cwd or '?'}{X}"
 
-    parts = [f"{D}{Path(root).name if root else 'no-git'}{X} {loc}"]
+    M = "\033[35m"    # magenta -- the academic-worktree tag, nothing else
+    parts = [f"{B}{M}ACADEMIC{X} {D}{Path(root).name if root else 'no-git'}{X} {loc}"]
     if gitseg:
         parts.append(gitseg)
 
