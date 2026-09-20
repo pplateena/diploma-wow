@@ -216,7 +216,8 @@ built by the bug it would have caught.
 - **Abilities.** A deterministic four-rule proprioceptive controller
   (`actuation/speed_control.py`), **not** a learned policy.
 - **Actuation.** `UInputActuator` over `evdev`/`uinput`, at
-  **0.1253°/count (7.98 counts/degree)** [?]. The game runs under Wine/Proton;
+  **0.1253°/count (7.98 counts/degree)** — `DEG_PER_COUNT` in
+  `actuation/uinput_actuator.py:56`, verified. The game runs under Wine/Proton;
   no Windows actuator was ever written.
 
 ### 3.5 The eight design decisions — each with its rejected alternative
@@ -263,47 +264,156 @@ consumes `Detection` plus telemetry directly and **never constructs a
 `NavTarget`**. `PROJECT.md` §1 says so explicitly. It stands as an architectural
 claim only, and the report must not upgrade it.
 
-## 4. The path — what was built, in order
+## 4. The path — what was built, and what it cost
 
-History is legitimate material here and the report is expected to show it. Six
-generations of policy and three of perception [?]:
+History is legitimate material here; the report is expected to show the route,
+not just the destination. The record is `docs/devlog.md` — **127 entries,
+15,720 lines, 2026-08-02 to 2026-09-18** (counted). Everything in this section
+is sourced from it and carries `[?]` unless separately verified.
+
+### 4.1 The phases
 
 | phase | what | outcome |
 |---|---|---|
 | 0–2 | addon, decoder round-trip, recorder, replay harness | 0 checksum failures across every recording [?] |
-| 3 | loop skeleton, classical-CV perception | ceiling reached; classical CV could not hold a ring [?] |
-| 4 | auto-labelling from the CV detector | **superseded** — the CV detector was not good enough to label from [?] |
+| 3 | loop skeleton, classical-CV perception | **ceiling reached** 2026-08-07 — classical CV could not hold a ring [?] |
+| 4 | auto-labelling from the CV detector | **superseded** 2026-08-07 — you cannot bootstrap labels from a detector that is not good enough [?] |
 | 5 | learned perception: frozen DINOv2, trained head, then YOLO | met 2026-08-21 [?] |
-| 6 | traversability head | **deliberately not built** [?] |
-| 7 | live actuator | done 2026-08-21, brought forward at the owner's request [?] |
-| 8 | chunked action policy | built 2026-08-22, flies [?] |
+| 6 | traversability head | **deliberately not built** — no measurement existed that would have said whether it helped [?] |
+| 7 | live actuator | done 2026-08-21, **brought forward** at the owner's request [?] |
+| 8 | chunked action policy — the centrepiece | built 2026-08-22, flies [?] |
 | 9 | two-class perception, stages, labelling scheme | done 2026-08-23 [?] |
-| 10 | DAgger, eval protocol, policy generations | 2026-08-24 → 2026-08-26 [?] |
+| 10 | DAgger, eval protocol, the policy generations | 2026-08-24 → 08-26 [?] |
 | 11 | `perception_v2` | done 2026-08-26 [?] |
-| 12 | rule-based speed controller and ability actuation | done 2026-08-27 [?] |
+| 12 | rule-based speed controller, ability actuation | done 2026-08-27 [?] |
 | 13 | dataset rebuild, gen5 | superseded 2026-09-08 [?] |
-| 14 | **atlas / g6** — frozen recorder, clean recording set, matched baseline | current |
+| 14 | **atlas / g6** — frozen recorder, clean set, matched baseline | current, from 2026-09-08 |
 
-**Failures worth reporting, because they are what the work learned from:**
+### 4.2 The perception ladder, in order
 
-- **Phase 4 was superseded.** Auto-labelling from a weak detector produced
-  labels no better than the detector, so the dataset had to be hand-labelled [?].
-- **Phase 6 was never built**, deliberately: the traversability head had no
-  measurement that would have told anyone whether it helped [?].
-- **The clustering method was wrong for weeks.** Single-link clustering of
-  takeover coordinates chained: its largest "cluster" was 150 onsets smeared
-  along ~900 yards, with a centroid sitting in open air inside the loop where no
-  flight ever passed. **Every 2-D cluster figure produced before 2026-08-28 is a
-  chaining artifact and must not be quoted.** Replaced with Gaussian mean-shift
-  (bandwidth 55 yd), which resolves the blob into four genuine spots [?].
-- **A metric was wrong by 14×, undetected.** `takeover_pct` read from
+1. **Classical CV** — ceiling reached in five days. The devlog entry is titled
+   exactly that [?].
+2. **Frozen DINOv2, nearest-centroid** (`DinoRingDetector`, 2026-08-08). A
+   de-risking probe first: 20 gold-labelled positives against negatives, CLS
+   embeddings from `facebook/dinov2-small` on CPU, no fine-tuning — to establish
+   that a backbone pretrained on natural images says anything useful about a
+   game renderer *before* building on it [?]. It did.
+3. **A trained head** on frozen features (2026-08-18) — first real result,
+   beats nearest-centroid [?]. An `MlpHead` was tried and **not adopted: a real
+   negative result, recorded as one** [?].
+4. **YOLO, at the supervisor's direction** (2026-08-21) — and it won decisively
+   on the corrected dataset [?]. Verified metrics in §6.2.
+5. **`FallbackDetector`** (2026-08-21) — YOLO's precision with the trained
+   head's recall. Never ablated (§6.3) [?].
+6. **`perception_v2`** (2026-08-25/26) — the rebuilt four-stage stack [?].
+
+**A labelling bug worth telling:** a gold/blue ring-colour split that looked
+like a real visual class turned out to be **a sampling artifact** (2026-08-21).
+Four experiments were re-run on the corrected dataset [?]. This is the cheapest
+possible illustration of why the dataset, not the model, is where the errors
+live.
+
+### 4.3 The pivot — 2026-08-22
+
+The thesis direction settles on the **chunked action policy**: imitation, not
+pursuit. The reason is in the data, not the literature — the human's per-tick
+mouse deltas are slices of a motor program, so a chunk is the unit there is data
+for (§3.5, D3). Two days later the same reasoning inverts the ability side into
+a deterministic rule.
+
+**Behaviour cloning copies demonstration quality — confirmed live** (2026-08-22),
+which is why the g6 set is *clean-optimal* runs and why the dataset audit
+(2026-08-27) mattered: it found that the episodes labelled `optimal` were **the
+worst flying in the set**, at 30.4 ability presses per race against the good
+runs' 0–7 [?]. A label that says "optimal" is not evidence that it is.
+
+### 4.4 Two findings that belong in the thesis on their own merits
+
+**(a) Proprioception beats perception, by a measured factor** (2026-08-25).
+An input ablation, reproduced on two independent holdouts:
+
+| holdout | `u,v` only | `+facing_rate` (2 cols) | all 23 columns |
+|---|---|---|---|
+| new (846) | 2.862 | 2.742 | 2.668 |
+| old (553) | 1.799 | 1.718 | 1.666 |
+
+Decomposed: adding **two columns of measured yaw rate** buys −0.120 / −0.081,
+and adding **the other nineteen** buys −0.074 / −0.052. So `facing_rate`
+delivers **~61% of everything the full feature vector contributes and outweighs
+the entire detection-metadata and telemetry block by 1.6×** — reproduced
+independently on both holdouts [?].
+
+> It is the only input that tells the policy whether the character actually
+> turned.
+
+Two consequences the report should draw: feature engineering over *which
+detection columns to include* is a dead end (the other nineteen are mutually
+redundant to within 0.036), and the agent's own motion is a more valuable
+signal than any refinement of what it sees. **The missing cell is honest and
+should be stated:** dropping `facing_rate` alone from the full model was never
+run [?].
+
+**(b) The image branch memorises the course** (2026-08-24). Two hypotheses
+were registered and **both were falsified by the measurement**:
+
+- *stale inputs were the problem* — falsified: retraining with current inputs
+  left `train_mse` essentially unchanged (0.0476, holdout 0.813 against the
+  vector policy's 0.775);
+- *freezing the backbone stops the memorisation* — falsified: with a frozen
+  trunk, `train_mse` still falls to **0.0357, below anything the vector policy
+  ever reaches (~0.098)**, while holdout RMSE degrades **monotonically from
+  epoch 10 (0.829) to epoch 60 (0.896)** — against a zero-output baseline of
+  0.908 [?].
+
+> The memorising capacity is not the trunk. A frozen ImageNet ResNet18's 512-d
+> embedding is by itself expressive enough to fingerprint individual frames.
+
+This is why the shipped policy has **`img_embed = 0`** (§3.4, verified): the
+pixel branch was removed because it was measured to be a course-memory module,
+not because of a design preference. It is also a clean, textbook demonstration
+of overfitting with a registered prediction in front of it.
+
+### 4.5 The failures the project caught in itself
+
+These belong in the report. A reviewer trusts a project more for finding its own
+errors than for having none.
+
+- **A metric wrong by 14×, undetected for weeks.** `takeover_pct` read from
   `policy.jsonl` on a compacted episode: compaction rewrites that file keeping
   takeover runs plus padding, so the numerator survives and the denominator does
   not. Measured on `g3_h4_rearm_wild`: **26.44% against a true 1.84%** [?].
-- **A trainer would have trained on the held-out course** and called it the
-  previous generation; caught on 2026-09-10 before any result was drawn from it [?].
+- **A clustering method that chained.** The largest "cluster" was 150 onsets
+  smeared along ~900 yd with a centroid in open air *inside* the loop, where no
+  flight ever passed. **Every 2-D cluster figure before 2026-08-28 is an
+  artifact and must not be quoted.** Replaced with Gaussian mean-shift [?].
+- **A framing error in an ablation round.** A twelve-model round concluded "the
+  inputs do not matter" — because every model in it carried `facing_rate`. The
+  devlog records the correction as *"my error in framing the round, not a
+  property of the model"* [?].
+- **A trainer that would have trained on the held-out course** and called it the
+  previous generation — caught 2026-09-10, before any result was drawn from it [?].
+- **A recorder field that silently clamped 3.14% of in-race ticks** (§3.3).
+- **A UI bug hunted three times** before the real recurring trigger was found
+  (2026-08-23) [?].
 
----
+### 4.6 The retirements
+
+The project deletes its own history deliberately, and the amounts are worth
+quoting as a data-management result:
+
+- **2026-08-27:** labels-only compaction — 18 retired demonstrations, **257.6
+  GiB freed** [?].
+- **2026-09-05:** the retirement — **138 episodes and 107 checkpoints deleted**,
+  1,364 labelled frames lifted out first. The `mvp` stage is kept *declared* so
+  old references resolve to an honest answer rather than a `KeyError`; its
+  labels (1,582 records) survive but are **orphaned — every episode they point
+  at is gone.** Verified in `data/stages.json`.
+- **2026-09-18:** the 7 pre-g6 `dag_*` episodes retired, **51.64 GiB** of frames
+  deleted — but 13,839 observation and detection rows for them survive, written
+  before compaction [?].
+
+> Artifacts that cannot reach their own inputs only look reproducible.
+> — `data/stages.json`, on why the frozen `mvp` stage was deleted anyway
 
 ## 5. The data
 
@@ -391,20 +501,72 @@ lifting 1,364 labelled frames out first; labels-only compaction freed
 
 ## 6. Results — perception
 
-- **YOLO reaches mAP50 = 0.961** on an episode-disjoint holdout and *cannot
-  pass a route on its own* [?]. This pair is the single most useful result in
-  the whole project for the defence, and §8 explains why.
-- **Nothing measures temporal sustain or multi-ring disambiguation** — the two
-  things completing a race actually requires. The detector holdout measures
-  per-frame localisation only [?].
-- **Per-frame → task-completion correlation was never built.** It is the exact
-  measurement the perception argument needs, and its absence is an honest gap to
-  declare at the defence [?].
-- Detection rate on clean flights versus policy flights differs by ~20 pp; that
-  gap drove targeted labelling of 1,844 frames sampled from detection blackouts
-  rather than along the timeline [?].
+### 6.1 The detector dataset — verified 2026-09-20 by counting `data/yolo/`
 
----
+| set | classes | train | val | negatives | boxes |
+|---|---|---|---|---|---|
+| single-class (mvp, retired) | `ring` | 1,226 | 354 | — | — |
+| two-class `hybrid` | `ring_current`, `ring_next` | 1,010 | 131 | — | — |
+| two-class `hybrid_weighted` (current) | `ring_current`, `ring_next` | **1,109** | **132** | 68 train / 16 val | 1,009 + 622 train, 116 + 61 val |
+
+**Two things are worth saying about this table at a defence.**
+
+1. **The whole detector rests on ~1,240 hand-labelled frames.** That is the
+   real cost centre of the project — not GPU time. It is also the direct
+   consequence of D1 (§3.5): a frozen backbone with a small head is what 10³
+   labels can support, and an end-to-end policy is not.
+2. **6.1% of the training images are deliberate negatives** — frames with no
+   ring at all. They exist because of the blackout finding (§6.3): the frames
+   where the detector produced nothing turned out to be mostly frames with
+   nothing in them.
+
+The split is by frame, not by episode, in `hybrid_weighted`; the **episode-
+disjoint** evaluation that the 0.961 figure comes from is a separate
+arrangement [?].
+
+### 6.2 Detector metrics — verified from `runs/detect/*/results.csv`
+
+Model `yolo11n`, `imgsz = 960`, `batch = 8`.
+
+| run | epochs | best mAP50 | best mAP50-95 | final precision / recall |
+|---|---|---|---|---|
+| `yolo_e40_weighted` | 40 | **0.9612** | 0.8075 | 0.951 / 0.895 |
+| `yolo_e40-2` | 40 | 0.9406 | 0.7996 | — |
+| `yolo_hybrid-2` | 200 | 0.9950 | **0.8455** | 0.973 / 0.500 |
+| `yolo_hybrid-6` | 200 | 0.9572 | 0.8093 | 0.982 / 0.920 |
+| `yolo_lab2` | 40 | 0.8255 | 0.6820 | — |
+| `smoke_patience` | 2 | 0.6540 | 0.4970 | — |
+
+**`0.9612` corroborates the 0.961 quoted in `docs/METRICS.md`** — that marker
+is now resolved against the artifact. The document attributes it to an
+episode-disjoint holdout over `run20/run4/run22`; the run on disk that produces
+it is `yolo_e40_weighted`, so the *number* is confirmed and the *split it was
+computed on* still needs one check before it is quoted as episode-disjoint.
+
+**Read `yolo_hybrid-2` carefully before quoting it.** Its best mAP50 is 0.9950,
+and its final epoch reads precision 0.973 with **recall 0.500**. A model that
+finds half the rings with high confidence is not a better detector for this
+task; it is the exact failure mode the next section is about.
+
+### 6.3 What the detector cannot do, and it is the project's sharpest result
+
+- **YOLO wins every per-frame metric and cannot pass a route on its own** [?].
+  0.9612 mAP50 against zero completed courses on detection alone.
+- **Nothing in that metric measures temporal sustain or multi-ring
+  disambiguation** — the two capabilities completing a race actually
+  requires [?]. `mAP50` asks "is there a ring here, in this frame". The task
+  asks "is this the same ring as 400 ms ago, and is it the one I am supposed to
+  be flying at".
+- **Per-frame → task-completion correlation was never built.** `METRICS.md` §8
+  names it as the exact measurement the perception argument needs, and its
+  absence is an honest gap to declare rather than hide [?].
+- **More labelling does not close the blackouts, because the blackouts are
+  mostly empty.** The detection-rate gap between clean flights and policy
+  flights is ~20 pp; that drove targeted labelling of 1,844 frames sampled
+  *from the blackouts* rather than along the timeline, and the finding was that
+  most blackout frames contain no ring to find [?].
+- **`FallbackDetector`'s benefit over either detector alone has no ablation.**
+  Declared open in `METRICS.md` §8 [?].
 
 ## 7. Results — policy
 
@@ -569,7 +731,7 @@ ways) / **open** (the measurement does not exist yet).
 
 | # | hypothesis | status | the number |
 |---|---|---|---|
-| P1 | A per-frame detector that scores well on a held-out set is sufficient to navigate a route. | **refuted** | YOLO mAP50 **0.961** on an episode-disjoint holdout, and cannot pass a route on its own [?] |
+| P1 | A per-frame detector that scores well on a held-out set is sufficient to navigate a route. | **refuted** | YOLO mAP50 **0.9612** — verified in `runs/detect/yolo_e40_weighted/results.csv` — and cannot pass a route on its own [?] |
 | P2 | Replacing the perception stack end-to-end (v1 → `perception_v2`) improves flight outcome. | **split** | v2 is *smoother, not better*; the devlog records a split verdict where the forward half was settled by analysis and the rest was not [?] |
 | P3 | More labelling closes the detection blackouts. | **refuted** | the blackouts are mostly *empty frames* — labelling does not fix them; 1,844 targets were then sampled from blackouts rather than along the timeline [?] |
 | P4 | `FallbackDetector` beats either detector alone. | **open** | no ablation exists [?] |
