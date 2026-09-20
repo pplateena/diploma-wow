@@ -109,45 +109,159 @@ supervisor's approval — they are proposals, not settled wording.**
 
 ## 3. The system
 
-Four stages, each with a frozen contract [?]:
+### 3.1 Scale — verified 2026-09-20 by counting the tree
+
+| | count | lines |
+|---|---|---|
+| Python modules under `src/` | 110 | 28,352 |
+| Scripts under `scripts/` | 52 | 12,528 |
+| Test modules | 76 | 20,314 |
+| Lua (the in-game addon) | 4 files | 453 |
+| **total** | **242 files** | **~61,600 lines** |
+
+By package: `viewer` 11,918 (the labelling and review tool), `policy` 5,686,
+`actuation` 4,043, `recorder` 2,232, `perception` 1,861, `perception_v2` 1,116,
+`capture` 317, `replay` 220, `telemetry` 164, `tracking` 106, `loop` 71,
+`planning` 37.
+
+**The ratio worth quoting: 20,314 lines of tests against 28,352 lines of
+source — 0.72 test lines per source line.** Two of the project's worst
+incidents (§4) were metric errors that survived because nothing asserted the
+invariant; the test suite is where those assertions now live.
+
+### 3.2 The pipeline
 
 ```
 screen frame ──▶ perception ──▶ Detection ──▶ policy ──▶ action chunk ──▶ actuation
    PipeWire       YOLO + DINOv2   ring uv,     chunked      yaw/pitch      evdev/uinput
    40–46 Hz       two heads       presence     BC policy    deltas         hardware events
+        │
+        └──────▶ telemetry decoder ──▶ state dict (position, facing, speed, race flags)
 ```
 
-- **Telemetry addon.** An in-game addon renders a pixel strip carrying the
-  player's state (facing, position, glide speed, vigor charges, race flags) as
-  a checksummed 4-bit-per-channel ramp, which the recorder decodes from the
-  same frame it captured. This is how ground truth is obtained without an API.
-  `game_time` (the client's own clock) is the join anchor between the frame
-  stream and the telemetry stream; `seq` wraps in about 9 minutes and must never
-  be used for the join [?].
-- **Perception (`perception_v2`).** Two-class YOLO detector plus two heads over
-  a frozen DINOv2 backbone; the contract is `Frame → Observation → Decision →
-  Detection` [?]. Output per frame: the current ring's screen coordinates, the
-  next ring's coordinates, and presence flags.
-- **Policy.** A chunked behavioural-cloning policy: it consumes a feature vector
-  (detection coordinates and presence, telemetry, and derived temporal features)
-  and predicts a chunk of `horizon = 8` future camera-angle deltas at
-  `stride = 2`. **Verified from the checkpoints:** `vec_embed = 64`,
-  `img_embed = 0` — the policy does not consume image embeddings directly, only
-  the detector's output and telemetry.
-- **Actuation.** Camera-angle deltas converted to raw `evdev` counts at
-  **0.1253°/count (7.98 counts/degree)** — measured directly against the
-  addon's `facing` telemetry at two very different injection rates and confirmed
-  rate-independent [?]. Speed and abilities are driven by a separate rule-based
-  controller, not by the learned policy [?].
+Seven components, five online and two offline; the offline pair is the
+**recorder** (writes episodes) and the **replay harness + viewer**, which re-runs
+the whole online path against recorded episodes with no game running [?]. That
+is what makes every experiment in §§6–9 repeatable without the keyboard.
 
-**An architectural claim that is not yet a measured result**, and the report
-must say so: both the race mode and the point-to-point mode emit a common
-`NavTarget`, so the planner is target-agnostic. That unification is built and
-flyable on the pure-pursuit path, but the agent that actually flies is the
-chunked policy, which never constructs a `NavTarget`. It stands as an
-architectural claim only (`PROJECT.md` §1).
+### 3.3 Ground truth without an API — the pixel strip
 
----
+The single most transferable engineering idea in the project, and the one a
+reviewer is most likely to ask about.
+
+The environment exposes no programmatic interface to the player's state. The
+project's answer: an in-game addon **renders the state into the frame** as
+coloured blocks at a fixed screen position inside the capture region, and the
+recorder decodes them from *the same captured frame*.
+
+> Telemetry and pixels are synchronised by construction. No clock skew, no
+> interpolation, no inter-process communication. If a frame is dropped, its
+> telemetry is dropped with it — which is the correct behaviour.
+
+**Layout, verified against the generated `src/mountnav/fields.py`:**
+
+```
+[MAGIC] [CAL×16] [PAYLOAD×15] [CHECKSUM]     33 blocks of 8×8 px = 264×8 px
+```
+
+- `MAGIC = (15, 0, 15)` — a fixed colour the decoder uses to locate the strip;
+- `CAL×16` — a 16-level calibration ramp. The decoder builds a nearest-neighbour
+  map from observed to nominal levels, which **absorbs gamma, colour grading and
+  any post-processing** the client applies;
+- `PAYLOAD` — **4 bits per channel, 12 bits per block, 176 bits, 44 nibbles**.
+  Deliberately coarse: 8 bits per channel is not robust to the above;
+- `CHECKSUM` — payload nibbles summed mod 4096; on mismatch the frame's telemetry
+  is discarded rather than emitted corrupt.
+
+**The eleven fields**, verified from `FIELDS`:
+
+| field | bits | note |
+|---|---|---|
+| `seq` | 16 | frame counter, **wraps at 65535** — an equality key, never an ordering |
+| `x`, `y` | 24 each | fixed point, 0.01 yd |
+| `facing` | 16 | 0–360° over the full range |
+| `glide_speed` | 12 | 0.05 resolution, **offset −20** |
+| `ground_speed` | 12 | 0.05 resolution, offset 0 |
+| `charges` | 8 | 4 bits integer + 4 bits recharge fraction |
+| `flags` | 8 | `is_gliding`, `can_glide`, `is_flying`, `is_falling`, `in_race`, `race_starting`, 2 spare |
+| `race_time` | 16 | 0.01 s |
+| `ring_index` | 8 | **always 0** — see §6, the unmeasurable |
+| `game_time` | 32 | 0.001 s — the join anchor |
+
+**`FIELDS_SHA = '2ab4bd9c968b'`** is a content hash of that table, written into
+every recording's manifest, so a decoded episode always states which layout
+produced it. **It exists because of a real data loss:** `glide_speed` was
+originally unsigned at offset 0, so the entire negative stall regime clamped to
+a single 0.0 on **3.14% of in-race ticks**, with a near-empty gap at 1–6 that is
+the signature of a clamp. Re-biasing to −20 fixed new recordings and left 0.0
+meaning two different things across the corpus — which is exactly what the hash
+now records. **This is a good thesis anecdote**: the versioning mechanism was
+built by the bug it would have caught.
+
+### 3.4 The components
+
+- **Capture.** PipeWire via `xdg-desktop-portal` — the same stack GNOME Shell's
+  own recorder uses. The legacy X11 grab returns pure black frames here, because
+  GNOME Wayland blocks that path by design **and GNOME 49 removed the Xorg
+  session entirely**, so there is no fallback session to switch to. Sustained
+  **40–46 Hz** in real sessions [?].
+- **Perception (`perception_v2`).** Four stages with a frozen contract,
+  `Frame → Observation → Decision → Detection`: a two-class YOLO plus two heads
+  over a frozen DINOv2 backbone, with **selection as a pure function over stored
+  raw evidence** [?]. That purity is what lets a selection policy be re-run
+  offline against recorded evidence instead of re-recorded.
+- **Policy.** Chunked behavioural cloning. Verified from the checkpoints:
+  `horizon = 8`, `stride = 2`, `vec_embed = 64`, **`img_embed = 0`** — the
+  policy consumes the detector's output and telemetry, not image features.
+- **Abilities.** A deterministic four-rule proprioceptive controller
+  (`actuation/speed_control.py`), **not** a learned policy.
+- **Actuation.** `UInputActuator` over `evdev`/`uinput`, at
+  **0.1253°/count (7.98 counts/degree)** [?]. The game runs under Wine/Proton;
+  no Windows actuator was ever written.
+
+### 3.5 The eight design decisions — each with its rejected alternative
+
+`PROJECT.md` §2.1 states these as load-bearing, and they are the natural spine
+of the implementation chapter. Each is a decision *plus* what was rejected,
+which is the form a thesis wants.
+
+| # | decision | rejected alternative | why |
+|---|---|---|---|
+| D1 | Frozen backbone + small heads | end-to-end CNN/ViT policy | ~10⁵ frames from a handful of courses is far too few for end-to-end control and plenty for a head over frozen features; also yields **per-head metrics** instead of only a black-box success rate |
+| D2 | Two clocks, async inference, latest-frame-wins | single-threaded perceive→act | one 90 ms spike puts the agent into terrain, and perception rate becomes inseparable from control rate in experiments |
+| D3 | Steering deterministic, energy learned | — | **inverted in practice, and the inversion is itself a result** — see below |
+| D4 | Explicit safety/recovery state machine (`VISIBLE`/`LOST`/`STALLED`/`DISMOUNTED`/`ABORT`) | none | without it, failure runs produce garbage logs |
+| D5 | The actuator is an interface from day one | a concrete actuator | the entire system was developed and evaluated in replay mode **before a single keystroke was ever sent** |
+| D6 | Telemetry via the sanctioned addon API, embedded in the frame | memory reading, or a side channel | §3.3 |
+| D7 | Everything logged, every tick | sampling | an ablation then costs a replay, not a re-record |
+| D8 | One narrow, logged exception to D5 — a synthetic-input calibration probe | measuring by observation alone | pitch has no telemetry ground truth at all, so the constant could not be closed by observation; the probe's mechanism later **became** the real actuator |
+
+**D3 is the most interesting one for a defence, because it inverted.** The plan
+was deterministic steering (pure pursuit has a closed-form objective) and a
+learned energy policy. What shipped is the opposite, for reasons the data
+forced:
+
+- **Steering became learned** because the human's per-tick mouse deltas are
+  slices of a motor program, not per-tick decisions — a *chunk* is what there is
+  data for. This is the same argument ACT makes (§10.1, work 1), arrived at from
+  the data rather than from the paper.
+- **Abilities became deterministic** because the demonstrations disagree with
+  themselves: **19–39 ability presses per race in the early runs against 0–7 in
+  the late ones on the same course, with the low count being the better
+  flying** [?]. Behaviour cloning has no way to know which half to imitate.
+
+The "hybrid planner" claim survives the swap: one half is closed-form and one
+half is learned, and **each ended up on the side the data supports**. That
+sentence is a defence answer.
+
+### 3.6 An architectural claim that is not yet a measured result
+
+Both the race mode and the point-to-point mode emit a common `NavTarget`, so
+the planner is target-agnostic. The unification is built and flyable on the
+pure-pursuit path — but what actually flies is the chunked policy, which
+consumes `Detection` plus telemetry directly and **never constructs a
+`NavTarget`**. `PROJECT.md` §1 says so explicitly. It stands as an architectural
+claim only, and the report must not upgrade it.
 
 ## 4. The path — what was built, in order
 
@@ -193,27 +307,87 @@ generations of policy and three of perception [?]:
 
 ## 5. The data
 
-**The atlas (g6) recording set** [?]: 38 episodes, 124,313 ticks, 19 courses in
-both directions, 0 decode failures, 0 `game_time` faults.
+**Everything in 5.1 and 5.2 was verified on 2026-09-20** against
+`data/course_plan_atlas.json`, the episode directory listing, and the training
+checkpoints' own `meta`. No episode contents were opened.
 
-**Verified from the `g6_baseline` checkpoint** (`trained_at 2026-09-10
-17:32:47`, `git_sha 4671d15`):
+### 5.1 The atlas (g6) recording set — verified
 
-- 36 training episodes, **58,534 training chunks**, 2,529 holdout chunks;
-- holdout is by episode, on the course `wild_preserve_stalom` (both modes), with
-  `course_overlap_train_holdout: []` — **no course appears in both splits**;
-- `g6_clean_dag_w30` (`trained_at 2026-09-16 19:29:08`) trains on 72 episodes
-  and **83,620 chunks** against the same 2,529-chunk holdout.
+| set | episodes | courses | modes | note |
+|---|---|---|---|---|
+| clean-optimal | **38** | **19** | 19 default + 19 reverse | one human optimal run per course per direction |
+| DAgger | **36** | **18** | default | the 19th course is the holdout — it has none |
+| eval (policy flights) | **29** | 4 | — | 22 on the holdout course, 4 Emberflow, 2 Vakthros, 1 Uktulut |
+| **total g6 episodes on disk** | **103** | | | plus 11 legacy (g5, `dag_*`, `apex960`) |
 
-**The holdout is a leak guard, not an unseen-terrain test** — and the report
-must say so. `wild_preserve_stalom` shares terrain with the training course
-`wild_preserve_circuit` [?].
+The plan file agrees exactly: 84 rows — 38 clean-optimal, 42 DAgger, 1 takeover,
+3 archived — across 20 named courses, of which 19 carry a clean-optimal pair.
 
-**Storage scale**, useful as a "what this cost" figure: one uncompressed frame
-is 1072 × 1920 × 3 = **6.17 MB**, so the dataset grows fast; the DAgger pruning
-pass kept 8,919 of 31,019 frames (28.75%) and took 191.5 GB down to 55.1 GB [?].
+**Every course is recorded in both directions.** `default` and `reverse` are the
+game's own route modes, so the reverse run is the same terrain traversed the
+other way: different visual approach to every ring, same geometry. That is a
+free doubling of visual variety and it is the reason the `g6_default_only` /
+`g6_reverse_only` ablation exists (§9, T6).
 
----
+**The dataset also varies the agent's own appearance.** 26 distinct mounts
+across the plan (12 `quilan`, 8 `cobalt_netherwing_drake`, 8
+`icebound_frostbrood_vanquisher`, then a long tail of ones and twos). The mount
+occupies the lower-centre of every frame and occludes the view differently per
+model, so this is incidental augmentation of the one object guaranteed to be in
+shot.
+
+### 5.2 What the policies were actually trained on — verified from the checkpoints
+
+`g6_baseline` (`trained_at 2026-09-10 17:32:47`, `git_sha 4671d15`):
+
+- **36 training episodes, all clean-optimal, 18 courses, 58,534 chunks**;
+- holdout **2 episodes / 2,529 chunks** — `g6_wildStalom_default_opt1` and
+  `g6_wildStalom_reverse_opt1`;
+- `course_overlap_train_holdout: []` — **no course is in both splits**, and the
+  holdout course has no DAgger episode either.
+
+`g6_clean_dag_w30` (`trained_at 2026-09-16 19:29:08`): 72 episodes, 83,620
+chunks, against the same 2,529-chunk holdout.
+
+**The DAgger mix, exactly:**
+
+| | chunks | share |
+|---|---|---|
+| clean-optimal | 58,534 | 70.0% |
+| DAgger, available | 6,315 | **9.74% natural share** |
+| DAgger, delivered at w30 | 25,086 | 30.0% |
+
+So the w30 model oversamples each DAgger chunk **3.97×** per epoch. The series
+in §7.1 is therefore a clean single-variable experiment: identical clean data,
+identical architecture, identical holdout, only the replication factor of the
+recovery data changes (0 → 1 → 3.97× → …).
+
+**Hyperparameters, from the same `meta`:** `horizon = 8`, `stride = 2`,
+`epochs = 8`, `lr = 3e-4`, `batch_size = 64`, `vec_embed = 64`, `img_embed = 0`,
+perception `v2`, model `hybrid`.
+
+### 5.3 Caveats that must travel with these numbers
+
+- **The holdout is a leak guard, not an unseen-terrain test.**
+  `wild_preserve_stalom` shares terrain with the training course
+  `wild_preserve_circuit` [?]. Generalisation to genuinely unseen terrain is
+  **not** demonstrated by this split, and §10.2 lists that as the axis where
+  the analogues do better.
+- **22 of the 29 eval flights are on that same holdout course**, so the live
+  evidence is concentrated on one course in two modes. Emberflow, Vakthros and
+  Uktulut have 4, 2 and 1 flights.
+- **Tick and frame totals are not verified here.** `docs/devlog.md` records
+  124,313 ticks over the 38 clean-optimal episodes, 0 decode failures and 0
+  `game_time` faults [?]; confirming that means reading episode manifests,
+  which needs the owner's go-ahead.
+
+### 5.4 Storage, as a cost figure [?]
+
+One uncompressed frame is 1072 × 1920 × 3 = **6.17 MB**. The DAgger pruning
+pass kept **8,919 of 31,019 frames (28.75%)** and took **191.5 GB down to
+55.1 GB**; the 2026-09-05 retirement deleted 138 episodes and 107 checkpoints,
+lifting 1,364 labelled frames out first; labels-only compaction freed
+**257.6 GiB** across 18 retired demonstrations.
 
 ## 6. Results — perception
 
