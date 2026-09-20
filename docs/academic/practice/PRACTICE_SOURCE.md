@@ -761,24 +761,81 @@ Holdout metrics, `meta["holdout_metrics"]["policy"]`, all at `horizon = 8`:
    state-dict tensors, maximum difference 0 [?]. Reproducibility is
    demonstrated, not asserted.
 
-### 7.2 Live (from the flight record) [?]
+### 7.2 Live — the flight record
 
-On the `wild_preserve_stalom` holdout course, two flights per model:
+Source: `docs/FLIGHT_CARDS.md`, append-only, **four completed rounds and
+15 recorded flights**, counted 2026-09-20. Every row's prediction was written
+*before* the flight and is never edited afterwards (§9.6).
 
-| model | takeover % | notes |
-|---|---|---|
-| `g6_baseline` | 14.8 / 12.6 | 0 policy-attributed losses; no recovery once off the line |
-| `g6_clean_dag` | 11.7 / 9.0 | 1–3 policy losses per flight |
-| `g6_clean_dag_w30` | 7.0 / 7.1 | held segments 1.98× reference time |
-| `g6_clean_dag_w50` | 4.8 / 8.5 | all 25 rings passed; held-segment ratio 1.612 |
+**All flights on the holdout course `wild_preserve_stalom`, default mode:**
 
-**This table cannot be read as a ranking, and the report must say why in the
-same breath**: the later flights were flown under a later-rescue regime that
-roughly doubled race time, and §8 shows `takeover%` moves 3.8× with the
-operator's instructions alone. On the training course Emberflow the same two
-models read 9.7 / 6.3% and 5.1 / 4.9% [?].
+| flight | policy | race s | tko % | commit | \|yaw\| | yawrev/s | slow % | loss P/H |
+|---|---|---|---|---|---|---|---|---|
+| eval1 | `g6_baseline` | 73.5 | 14.8 | 26.3 | 19.81 | 0.75 | 3.1 | 0/1 |
+| eval2 | `g6_baseline` | 89.1 | 12.6 | 29.4 | 19.08 | 0.65 | 11.8 | 0/1 |
+| eval3 | `g6_default_only` | — | 11.9 | 28.3 | 18.56 | — | 9.1 | 0/0 |
+| eval5 | `g6_default_only` | — | 8.8 | 30.7 | 18.92 | — | 9.0 | 0/0 |
+| eval4 | `g6_reverse_only` | — | 12.2 | 31.0 | 18.50 | — | 4.0 | 0/0 |
+| eval6 | `g6_reverse_only` | — | 15.6 | 25.9 | 15.15 | — | 26.1 | 0/0 |
+| eval7 | `g6_clean_dag` | 142.2 | 11.7 | 27.8 | 17.73 | 0.64 | 14.2 | 2/0 |
+| eval8 | `g6_clean_dag` | 99.5 | 9.0 | 22.9 | 19.75 | 0.86 | 8.3 | 1/1 |
+| eval9 | `g6_clean_dag_w30` | 132.6 | 7.0 | 18.9 | 27.01 | 1.43 | 26.3 | 3/0 |
+| eval10 | `g6_clean_dag_w30` | 130.7 | 7.1 | 29.9 | 31.23 | 1.05 | 17.5 | 3/0 |
+| eval17 | `g6_clean_dag_w50` | 106.7 | 4.8 | 34.0 | 43.76 | 1.29 | 19.3 | 4/0 |
+| eval18 | `g6_clean_dag_w50` | 114.9 | 8.5 | 19.6 | 26.93 | 1.37 | 38.3 | 3/0 |
 
-### 7.3 The executor result [?]
+Plus three on training courses: eval15/16 (`w30`, Vakthros) at 11.8 / 7.0%
+takeover, and eval19 (`w50`, Uktulut) at 9.1%.
+
+**The trap in this table, and it must be stated wherever the table appears.**
+eval1–6 were flown with ordinary rescues (race 73–91 s); **eval7–10 were
+deliberately allowed to go far off route before rescue, which roughly doubled
+race time**. The card says so itself: *takeover% is not comparable across the
+two sessions.* The apparent improvement from 14.8% to 7.0% is partly the
+operator changing when they intervened — the same confound §8(a) measures at
+3.8×. The 2026-09-19 card exists precisely to re-fly `w30` as a control under
+one fixed rescue rule; **it is planned and not yet flown.**
+
+### 7.3 Ring-indexed results — where the flights actually fail
+
+From `scripts/ring_eval.py`, holdout course, 25 rings. **All twelve flights
+pass all 25 rings** (largest closest approach 23.3 yd).
+
+| model | onsets | behind-far | ahead-undetected | hand-back → next onset | held time vs reference | held distance | right-turn share on stable dropout |
+|---|---|---|---|---|---|---|---|
+| `g6_baseline` | 24 | 12 | 4 | 4.6 s | 1.13× | 3.3 yd | 48% |
+| `g6_clean_dag` | 23 | 17 | — | 6.7 s | 1.42× | 4.0 yd | — |
+| `g6_clean_dag_w30` | 19 | 7 | 3 | 8.1 s | 1.98× | 6.0 yd | 68% |
+| `g6_clean_dag_w50` | 17 | 6 | 7 | 9.2 s | 1.61× | 4.9 yd | 26% |
+
+**Three readings, and the third is the interesting one:**
+
+1. **More DAgger → fewer takeover onsets** (24 → 23 → 19 → 17) and **longer
+   between them** (4.6 → 6.7 → 8.1 → 9.2 s). That is a recovery effect, and it
+   is monotone — unlike anything offline.
+2. **It is paid for in line quality.** Held segments run 1.13× the reference
+   time for the baseline against 1.98× for `w30`, and drift from the human line
+   rises 3.3 → 6.0 yd. The recovery-trained models fly *slower and wider* when
+   they are flying unaided.
+3. **The turn bias is not a fixed hand.** `w30` turns right on 68% of stable
+   detection losses; `w50` turns right on 26%, and on eval18 turned **left on 11
+   of 12**. Two models from the same recipe, opposite biases. So the bias is a
+   property of a trained model, not of the course or the architecture — which
+   is what `g6_w30_lastuv` (telling the policy where the ring was last seen) is
+   built to test, and that flight is **planned, not yet flown**.
+
+**Policy-versus-operator yaw during takeover ticks:** 0.16/0.19 (baseline),
+0.35/0.17 (`g6_clean_dag`), 0.33/0.28 (`w30`), 0.16/0.30 (`w50`) — consistent
+with §8's standing finding that every generation under-commits relative to the
+operator at the moments the operator intervened.
+
+**One measurement artifact worth reporting honestly:** eval17 recorded at
+**35.5 Hz** against 41–44 Hz on every other g6 eval flight — 55 stalls of
+236–488 ms, 21.9 s in total, 48 of them starting on policy-held ticks.
+**Weighted by time instead of rows, its takeover is 6.14%, not 4.8%.** The
+cause was not investigated.
+
+### 7.4 The executor result [?]
 
 Same checkpoint, same course, same session, single-step versus
 chunked-plus-ensemble execution:
@@ -928,7 +985,55 @@ intuition, and a clean refutation.
 | S2 | Ground truth can be obtained without an environment API. | **supported** | the addon's pixel strip decodes with **0 checksum failures** across every recording and 0 decode failures on the 38-episode atlas set [?] |
 | S3 | The policy holds a human-quality line when it holds at all. | **supported** | on unaided segments the policy tracks the human line to **3.3–3.6 yd** mean deviation, against 32–38 yd on segments with a takeover — at 13–27% slower than the reference [?] |
 
-### 9.5 How to pick three
+### 9.6 The project already pre-registers its hypotheses — and this is the answer to the slide
+
+**This is the most defensible methodological fact available, and it was in the
+repository the whole time.** `docs/FLIGHT_CARD_FORMAT.md` (fixed 2026-08-27)
+mandates, for every round of flights:
+
+- a table written **before flying**: policy, recording name, *the one question
+  this flight answers*, and a **falsifiable** expectation — the format
+  explicitly rejects *"should fly well"* and requires the form *"takeover
+  12–25%, like `g5_optonly`"*;
+- results underneath, with one line per expectation, **held or wrong**;
+- **"Never edit the expectations."**
+- **two flights minimum per claim**, because session variance is 1.7×.
+
+**The tally, counted 2026-09-20 across the four completed cards:**
+
+| | |
+|---|---|
+| completed rounds | 4 |
+| flights recorded | 15 |
+| expectations registered | 20 |
+| per-flight verdicts | **27** |
+| **held** | **17 (63.0%)** |
+| **wrong** | **10 (37.0%)** |
+
+**Why 63% is a better number than 95% would be.** A prediction set that is
+almost always right is not falsifiable — it is a description. These were
+registered in advance, in a form that could fail, and they failed ten times out
+of twenty-seven. That is what a pre-registration record is supposed to look
+like, and it is directly checkable by a reviewer, because the cards are
+append-only and the expectations are never edited.
+
+**Examples of registered predictions that failed, with the number:**
+
+- *`g6_default_only` takeover 12–20%* → **11.9 and 8.8**, wrong on the low side —
+  a model trained on half the data intervened less than the full one.
+- *`g6_clean_dag` shorter takeovers* → **wrong**: takeover seconds per onset
+  rose to 1.13 s from the baseline's 0.92.
+- *`g6_clean_dag_w50` takeover 5–12%* → **4.8%**, wrong on the low side, and
+  the flight it came from was the 35.5 Hz one whose time-weighted takeover is
+  6.14% (§7.2).
+
+**How to use this on the hypothesis slides.** Whichever three claims are
+chosen, the `[?]`-free version of "here is my hypothesis and here is the
+number" already exists for this project as a standing practice, not as
+something assembled for the defence. If the supervisor asks *when* the
+hypotheses were formulated, the answer is dated and in the repository.
+
+### 9.7 How to pick three
 
 Three considerations, for when the decision is made:
 
