@@ -141,6 +141,12 @@ source — 0.72 test lines per source line.** Two of the project's worst
 incidents (§4) were metric errors that survived because nothing asserted the
 invariant; the test suite is where those assertions now live.
 
+**Run from this tree on 2026-09-20: `1,376 passed, 3 skipped in 26.41 s`.**
+Not quoted from a document — executed. (`docs/devlog.md` records 1,354 passed /
+3 skipped on 2026-09-18; the suite has grown by 22 tests since.) A suite that
+runs in **under thirty seconds** is a suite that actually gets run, which is the
+property that matters.
+
 ### 3.2 The pipeline
 
 ```
@@ -216,12 +222,18 @@ built by the bug it would have caught.
   own recorder uses. The legacy X11 grab returns pure black frames here, because
   GNOME Wayland blocks that path by design **and GNOME 49 removed the Xorg
   session entirely**, so there is no fallback session to switch to. Sustained
-  **40–46 Hz** in real sessions [?].
+  **40–46 Hz** in real sessions — corroborated by the flight cards' own `hz`
+  column: 42.3, 42.9, 43.0 and 43.8 Hz on four of the five g6 flights that
+  record it, and 35.5 Hz on eval17, the one with the stall problem (§7.2).
 - **Perception (`perception_v2`).** Four stages with a frozen contract,
   `Frame → Observation → Decision → Detection`: a two-class YOLO plus two heads
   over a frozen DINOv2 backbone, with **selection as a pure function over stored
-  raw evidence** [?]. That purity is what lets a selection policy be re-run
-  offline against recorded evidence instead of re-recorded.
+  raw evidence**. That purity is what lets a selection policy be re-run offline
+  against recorded evidence instead of re-recorded. **Verified in
+  `perception_v2/types.py`:** nine frozen dataclasses — `Box`, `PatchGrid`,
+  `Preprocess`, `Observation`, `Candidate`, `ClassDecision`, `Decision`,
+  `ClassDetection`, `Detection` — across the modules `observe`, `select`,
+  `emit`, `pipeline`, `record`, `metric`, `config`, `compat`.
 - **Policy.** Chunked behavioural cloning over two branches — a frozen
   ResNet18 on the frame and an 18-column feature vector — fused through a
   measured gate. Full architecture in §3.6, the gate in §3.7.
@@ -243,7 +255,7 @@ which is the form a thesis wants.
 | D1 | Frozen backbone + small heads | end-to-end CNN/ViT policy | ~10⁵ frames from a handful of courses is far too few for end-to-end control and plenty for a head over frozen features; also yields **per-head metrics** instead of only a black-box success rate |
 | D2 | Two clocks, async inference, latest-frame-wins | single-threaded perceive→act | one 90 ms spike puts the agent into terrain, and perception rate becomes inseparable from control rate in experiments |
 | D3 | Steering deterministic, energy learned | — | **inverted in practice, and the inversion is itself a result** — see below |
-| D4 | Explicit safety/recovery state machine (`VISIBLE`/`LOST`/`STALLED`/`DISMOUNTED`/`ABORT`) | none | without it, failure runs produce garbage logs |
+| D4 | Explicit safety/recovery state machine (`VISIBLE`/`LOST`/`STALLED`/`DISMOUNTED`/`ABORT`) — verified in `tracking/tracker.py`, a ladder off *time since the last real detection*, with `DISMOUNTED` coming straight from telemetry and overriding everything | none | without it, failure runs produce garbage logs |
 | D5 | The actuator is an interface from day one | a concrete actuator | the entire system was developed and evaluated in replay mode **before a single keystroke was ever sent** |
 | D6 | Telemetry via the sanctioned addon API, embedded in the frame | memory reading, or a side channel | §3.3 |
 | D7 | Everything logged, every tick | sampling | an ablation then costs a replay, not a re-record |
@@ -460,6 +472,13 @@ is sourced from it and carries `[?]` unless separately verified.
 5. **`FallbackDetector`** (2026-08-21) — YOLO's precision with the trained
    head's recall. Never ablated (§6.3) [?].
 6. **`perception_v2`** (2026-08-25/26) — the rebuilt four-stage stack [?].
+
+**Verified in `src/mountnav/perception/`:** the `Detector` protocol with five
+independent implementations — `HsvRingDetector` (classical CV),
+`DinoRingDetector`, `TrainedHeadDetector`, `YoloRingDetector` and the composing
+`FallbackDetector` — plus `PerceiverDetector` bridging to `perception_v2`. Every
+rung of the ladder is still in the tree and still runnable, which is what makes
+the comparison in §6.2 reproducible rather than remembered.
 
 **A labelling bug worth telling:** a gold/blue ring-colour split that looked
 like a real visual class turned out to be **a sampling artifact** (2026-08-21).
