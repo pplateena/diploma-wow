@@ -82,42 +82,42 @@ combat.
 
 ---
 
-## 2. Problem statement, in thesis terms
+## 2. Problem statement — settled by the supervisor, 2026-09-24
 
-Drafts for the presentation's «Загальна інформація» slide. **These need the
-supervisor's approval — they are proposals, not settled wording.**
+**No longer my proposal.** Леся Ігорівна rewrote these in `Правки.docx`; the
+Ukrainian wording is authoritative and reproduced verbatim in
+`review/REVIEW_2026-09-24.md` §1. In English, for working with:
 
-- **Мета роботи (goal).** To build and experimentally verify a method of
-  vision-guided navigation for an autonomous agent through an ordered sequence
-  of checkpoints in a dynamic environment with obstacles, using only the
-  rendered image and without access to the environment's internal state.
-- **Об'єкт дослідження (object).** The process of autonomous navigation of an
-  agent in a dynamic environment on the basis of visual information.
-- **Предмет дослідження (subject).** Methods and means of target detection,
-  temporal tracking and control-signal generation for an agent moving through a
-  sequence of checkpoints, and the metrics by which such an agent is evaluated.
-- **Практична цінність (practical value).** A complete, working pipeline —
-  capture, perception, policy, actuation — that runs on one consumer GPU
-  (RTX 3070, 8 GB) in real time at 40–46 Hz, plus a measurement apparatus that
-  is reusable for any agent evaluated by human-rescued flight.
-- **Наукова новизна (novelty).** Two candidates, and the report can carry
-  both — they are independent.
-  1. **A measured, regime-switched fusion rule (§3.7).** The image branch is
-     attenuated to 10% while a ring is in view and released to full strength
-     the moment detection is lost, because the two branches were *measured* to
-     win in opposite regimes — steering fidelity falls 92.6% → 75.5% as pixel
-     influence rises, yet the same branch beats the detection-only policy when
-     nothing is visible (rmse 0.891 vs 1.068). Not a new architecture: a fusion
-     rule derived from a measurement of where each modality is trustworthy.
-  2. **The evaluation result (§8).** The metrics normally used for this class
-     of agent measure the operator and the course rather than the policy, with
-     a number on each claim — and the replacement family that does not.
+- **Мета.** Reduce the prediction error of the agent's control actions **under
+  temporary loss of checkpoint visibility**, by improving the vision-guided
+  navigation method through **combining visual features with telemetry,
+  weighted by checkpoint visibility**.
+- **Об'єкт.** Vision-guided navigation in a dynamic environment with obstacles
+  **under incomplete checkpoint visibility**.
+- **Предмет.** Methods of forming the control-action sequence from combined
+  visual features and telemetry, **accounting for checkpoint visibility**.
+- **Наукова новизна.** The method improved by *coordinated* combination of
+  visual features and telemetry **with their contribution changing according to
+  checkpoint visibility**.
+- **Практична цінність.** The software complex, with **copyright registration
+  certificate № 150811, 10.09.2026**.
 
-  If only one may be claimed, (1) is the more conventional thesis novelty and
-  (2) is the stronger result. `docs/METRICS.md` states that metric selection
-  turned out to be the project's main scientific result [?].
+**What this means for this file.** The supervisor has framed the whole thesis
+around **the sliding gate** (§3.7) — the mechanism this file already named as
+the strongest novelty claim. The framing is right and the mechanism is real.
 
----
+**But its headline number is not safe**, and that is now the most important
+open issue in this tree. The 1.068 → 0.891 RMSE comparison she placed in the
+мета, the новизна, slide 10 and conclusion 2 was **retracted by this project on
+the day it was measured** (`docs/devlog.md:6359`): RMSE favoured the image
+branch because it hedged harder, and on a scale-invariant metric the ordering
+reverses. It is also a gen2 measurement, and **no g6 model without an image
+branch exists**, so the current generation has no evidence either way.
+`review/REVIEW_2026-09-24.md` §4 carries the full trace and the single training
+run that would close it honestly.
+
+**Seven завдання** were also written by her and go into the blank verbatim —
+`review/REVIEW_2026-09-24.md` §2, applied in `02_завдання_v2.docx`.
 
 ## 3. The system
 
