@@ -341,8 +341,12 @@ two branches were measured to win in *opposite* regimes:
 - as pixel influence rises, steering toward the ring falls **92.6% → 75.5%** —
   an image of the course is an absolute position fix, and the policy prefers
   **recalling the course** to reading the ring in front of it;
-- and yet the same branch is the **best available input when no ring is
-  visible** — rmse **0.891** against the detection-only policy's **1.068**.
+- and yet the same branch was reported as the **best available input when no
+  ring is visible** — rmse **0.891** against the detection-only policy's
+  **1.068**. **That half is retracted** (`docs/devlog.md:6359`): the comparison
+  is an RMSE artifact, the ordering reverses on a scale-invariant metric, and
+  no g6 model without an image branch exists to re-test it. **Do not quote it.**
+  The deliverables cite the dose-response instead.
 
 > Gating routes each branch to the regime it wins in rather than averaging the
 > two.
