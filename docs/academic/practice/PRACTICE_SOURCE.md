@@ -594,6 +594,47 @@ quoting as a data-management result:
 `data/course_plan_atlas.json`, the episode directory listing, and the training
 checkpoints' own `meta`. No episode contents were opened.
 
+### 5.0 Scale, in frames and flight time — scanned 2026-09-27
+
+Every episode's `manifest.json` and `ticks.jsonl` read directly (owner asked
+for this on 2026-09-27; it is the first time this tree has opened
+`data/episodes/`). Frames are the manifest's `n_frames`; time is the span of
+`telem.game_time`, the in-game clock; "operator" means `action.source ==
+"human"`.
+
+| набір | заїздів | кадрів | тактів | тактів оператора | з рухом миші | час | час оператора |
+|---|---|---|---|---|---|---|---|
+| чисті демонстрації | 38 | 124,313 | 124,313 | 124,103 | 71,606 | 46 хв 25 с | 46 хв 21 с |
+| виправлення (DAgger) | 36 | 43,375 | 147,274 | 29,172 | 22,631 | 55 хв 42 с | 11 хв 02 с |
+| оцінювальні заїзди | 29 | 30,819 | 132,508 | 12,813 | 10,192 | 52 хв 05 с | 5 хв 02 с |
+| **g6 разом** | **103** | **198,507** | **404,095** | **166,088** | **104,429** | **2 год 34 хв** | **1 год 03 хв** |
+| дог6 (архів) | 11 | 19,238 | 19,238 | 16,636 | 11,017 | 13 хв 14 с | 11 хв 27 с |
+
+- **Recording rate 43.7 Hz**, measured as ticks ÷ elapsed game time — inside
+  the 40–46 Hz the documents claim, now measured rather than quoted.
+- **0 decode failures across all 114 episodes.** That `[?]` is resolved.
+- **124,313 ticks on the clean-optimal set** — exactly the devlog's figure.
+  Resolved.
+- **402,866 of 404,095 g6 ticks are in-race** (99.7%); the rest is the moment
+  before the start gun.
+- Average episode: **90 s**.
+- Of the operator's 1 h 03 m at the controls, **63% of ticks carry actual mouse
+  movement** (104,429 of 166,088) — the rest are held-steady ticks.
+- Policy-controlled time across g6: **1 h 30 m** (238,007 ticks).
+
+**Two cautions when quoting these.**
+
+1. `n_frames` is what was **recorded**, not what is still on disk. DAgger and
+   eval episodes were pruned to their takeover spans afterwards (`frames.bin`
+   only — ticks stay dense), so 43,375 and 30,819 are the recorded counts, and
+   far fewer frames survive. The clean-optimal 124,313 are intact.
+2. On DAgger and eval runs a non-zero `dyaw`/`dpitch` is usually the **policy**
+   steering, not the operator. The operator columns above are conditioned on
+   `action.source == "human"`, which is why they are much smaller than the
+   raw movement count.
+
+**Uncompressed, the clean-optimal set alone is ≈715 GB** at 6.17 MB per frame.
+
 ### 5.1 The atlas (g6) recording set — verified
 
 | set | episodes | courses | modes | note |
