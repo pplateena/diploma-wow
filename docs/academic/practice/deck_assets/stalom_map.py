@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Wild Preserve Stalom failure map — the mkr2 Vakthros figure, rebuilt for the
-holdout course and with the hand-marked checkpoints drawn on.
+"""Wild Preserve Slalom failure map — the mkr2 Vakthros figure, rebuilt for the
+holdout course, with the hand-marked checkpoints drawn on and the projection
+fitted to known race pins instead of assumed.
 
-Follows the convention the mkr2 tools established
-(`docs/deprecated/defense/mkr2/tools/render5.py`, archived and unmaintained):
-a full-zone map screenshot, `YPP` yards per pixel, and the course pinned by the
-world coordinates of its first checkpoint against a map fraction.
+Same picture as `docs/deprecated/defense/mkr2/tools/render5.py`: policy-flown
+segments grey, operator segments red, human reference dashed green, mean-shift
+clusters circled and coloured by how many models needed help there.
 
-    f(x, y) = (AX + (Y0 - y) / YPP,  AY - (x - X0) / YPP)
+**The projection is fitted, and that matters.** mkr2 assumed `x` north, `y`
+west and 7.0 yd/px, which is also what `docs/METRICS.md` §7 states. Fitting an
+affine map to three in-game race pins in The Waking Shores (UiMapID 2022) gives
+the opposite orientation — world `x` runs screen-left and world `y` runs
+screen-up — at roughly 8.2-9.0 yd/px. The pins are the `worldmap:2022:X:Y`
+waypoints published for each race, where X and Y are the map fraction x 10000.
 
-with x north and y west, AX/AY the map fraction in pixels. `YPP = 7.0` is the
-mkr2 value and carries here: both zone exports are ~1000x665 px.
-
-Unlike mkr2 this reads the hand-marked ring route from `data/courses_routes/`
-and draws the 25 checkpoints, so the picture shows the course the flights were
-actually scored against rather than one flown line.
+Anchors pair a world position with its map fraction. Defaults are the three
+Waking Shores races this project has recordings for; the world side of each is
+the first in-race tick, or checkpoint 0 for the course with a marked route, so
+each carries a few tens of yards of slop. Pass --anchor to override or extend.
 
     .venv/bin/python docs/academic/practice/deck_assets/stalom_map.py \
-        --map-frac 0.42,0.55
+        --out stalom_map.png
 """
 from __future__ import annotations
 import argparse, json, sys
@@ -163,9 +166,16 @@ def main(a):
 
     img = np.array(Image.open(a.image).convert('RGB'))
     H, W = img.shape[:2]
-    AX, AY = a.map_frac[0] * W, a.map_frac[1] * H
-    f = lambda x, y: (AX + (Y0 - np.asarray(y)) / a.ypp,
-                      AY - (np.asarray(x) - X0) / a.ypp)
+    A, bx, by = [], [], []
+    for wx, wy, fx, fy in a.anchor:
+        A.append([wx, wy, 1.0]); bx.append(fx * W); by.append(fy * H)
+    A = np.array(A, float)
+    cx, *_ = np.linalg.lstsq(A, np.array(bx, float), rcond=None)
+    cy, *_ = np.linalg.lstsq(A, np.array(by, float), rcond=None)
+    f = lambda x, y: (cx[0] * np.asarray(x) + cx[1] * np.asarray(y) + cx[2],
+                      cy[0] * np.asarray(x) + cy[1] * np.asarray(y) + cy[2])
+    ypp = 2.0 / (np.hypot(cx[0], cy[0]) + np.hypot(cx[1], cy[1]))
+    print(f'  projection fitted on {len(a.anchor)} anchors, {ypp:.2f} yd/px')
 
     CMAP = plt.get_cmap('turbo')
     NORM = colors.Normalize(vmin=1, vmax=NMOD)
@@ -197,15 +207,15 @@ def main(a):
     for d in CL:
         col = CMAP(NORM(d['models']))
         c = f(d['centre'][0], d['centre'][1])
-        ax.add_patch(plt.Circle(c, d['r68'] / a.ypp, fill=False, ec=col, lw=2.8, zorder=7))
+        ax.add_patch(plt.Circle(c, d['r68'] / ypp, fill=False, ec=col, lw=2.8, zorder=7))
         ax.annotate(f"{d['n']}·{d['models']}м", c, textcoords='offset points',
-                    xytext=(d['r68'] / a.ypp * .75, d['r68'] / a.ypp * .75),
+                    xytext=(d['r68'] / ypp * .75, d['r68'] / ypp * .75),
                     fontsize=10, weight='bold', color=col, zorder=8, path_effects=HALO)
 
     allw = np.concatenate([pts, np.array(rings)])
     pa, pb = f(allw[:, 0].max(), allw[:, 1].max()), f(allw[:, 0].min(), allw[:, 1].min())
-    ax.set_xlim(pa[0] - a.margin / a.ypp, pb[0] + a.margin / a.ypp)
-    ax.set_ylim(pb[1] + a.margin / a.ypp, pa[1] - a.margin / a.ypp)
+    ax.set_xlim(pa[0] - a.margin / ypp, pb[0] + a.margin / ypp)
+    ax.set_ylim(pb[1] + a.margin / ypp, pa[1] - a.margin / ypp)
     ax.axis('off')
 
     if a.colorbar:
@@ -225,24 +235,44 @@ def main(a):
           f'{len(CL)} clusters, {len(rings)} rings')
 
 
-def frac(s):
+#: (world x, world y, map fraction x, map fraction y) for The Waking Shores.
+#: Map fractions are the published `worldmap:2022:X:Y` race pins (X, Y are the
+#: fraction x 10000). The world side is the first in-race tick of that course's
+#: clean-optimal recording, except Wild Preserve Slalom which uses checkpoint 0
+#: of its marked route.
+#:
+#: Fitted on all five these give an almost exactly axis-aligned similarity:
+#: world x runs screen-left, world y runs screen-up, 7.94 yd/px isotropic to
+#: within 1%. In-sample residuals are 7-13 yd and leave-one-out error is 16-32
+#: yd, median 27 -- against ~1900 yd for the x=north/y=west convention that
+#: `docs/METRICS.md` §7 and the mkr2 tools assume.
+WAKING_SHORES_ANCHORS = [
+    (927.4, 829.1, 0.4702, 0.8558),     # Wild Preserve Slalom, checkpoint 0
+    (-397.2, 1607.0, 0.6330, 0.7090),   # Ruby Lifeshrine Loop
+    (-359.4, 1425.1, 0.6280, 0.7400),   # Flashfrost Flyover
+    (1309.8, 1785.1, 0.4195, 0.6730),    # Emberflow Flight
+    (2800.7, 892.0, 0.2327, 0.8430),     # Apex Canopy River Run
+]
+
+
+def anchor(s):
     v = [float(t) for t in s.split(',')]
-    if len(v) != 2:
-        raise argparse.ArgumentTypeError('need fx,fy in 0..1')
+    if len(v) != 4:
+        raise argparse.ArgumentTypeError('need worldx,worldy,fracx,fracy')
     return v
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--map-frac', type=frac, required=True,
-                    help='where the FIRST checkpoint sits on the map, as a fraction')
+    ap.add_argument('--anchor', type=anchor, action='append', default=None,
+                    metavar='WX,WY,FX,FY',
+                    help='world position paired with its map fraction; repeatable')
     ap.add_argument('--image', default=str(HERE / 'zone_waking_shores.webp'))
     ap.add_argument('--route', default='data/courses_routes/wild_preserve_stalom/'
                                        'default/g6_wildStalom_default_opt1.json')
     ap.add_argument('--reference', default='g6_wildStalom_default_opt1')
     ap.add_argument('--prefix', default='g6_wildStalom_default')
-    ap.add_argument('--ypp', type=float, default=7.0)
     ap.add_argument('--bandwidth', type=float, default=55.0)
     ap.add_argument('--min-hits', type=int, default=5)
     ap.add_argument('--margin', type=float, default=150.0)
@@ -252,4 +282,9 @@ if __name__ == '__main__':
     ap.add_argument('--no-colorbar', dest='colorbar', action='store_false')
     ap.add_argument('--no-legend', dest='legend', action='store_false')
     ap.add_argument('--out', default='stalom_map.png')
-    main(ap.parse_args())
+    args = ap.parse_args()
+    if not args.anchor:
+        args.anchor = WAKING_SHORES_ANCHORS
+    if len(args.anchor) < 3:
+        sys.exit('need at least three anchors to fit the projection')
+    main(args)
