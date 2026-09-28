@@ -183,7 +183,7 @@ def main(a):
 
     # Terrain is context, not data. In `clean` it goes greyscale so the only
     # colour left on the figure is the finding.
-    if a.style == 'clean':
+    if a.grey:
         ax.imshow(img.mean(axis=2), cmap='gray', interpolation='lanczos',
                   vmin=0, vmax=255)
         wash = [1, 1, 1, a.dim]
@@ -230,7 +230,7 @@ def main(a):
     # the reference run sits ON TOP: it is the spine the rest is read against
     for seg in human_segs(a.reference):
         q = f(seg[:, 0], seg[:, 1])
-        ax.plot(*q, lw=4.6, color='white', alpha=.55, zorder=8, solid_capstyle='round')
+        ax.plot(*q, lw=4.8, color='black', alpha=.40, zorder=8, solid_capstyle='round')
         ax.plot(*q, lw=2.4, color=GREEN, alpha=.85, zorder=9, ls=(0, (7, 4)),
                 dash_capstyle='round')
 
@@ -266,8 +266,13 @@ def main(a):
                                     label=f'керує оператор ({nr} відрізків)'))
             hs.insert(2, plt.Line2D([], [], color=GRAY, lw=2,
                                     label=f'керує політика ({ng} відрізків)'))
-        leg = ax.legend(handles=hs, loc='lower left', fontsize=11, framealpha=.92)
-        leg.get_frame().set_edgecolor('#C8CFD6')
+        # the policy line is near-white, so the legend goes dark or it vanishes
+        dark = not a.grey
+        leg = ax.legend(handles=hs, loc='lower left', fontsize=11,
+                        framealpha=.82 if dark else .92,
+                        facecolor='#14171C' if dark else 'white',
+                        labelcolor='white' if dark else 'black')
+        leg.get_frame().set_edgecolor('#4A525C' if dark else '#C8CFD6')
 
     fig.savefig(a.out, dpi=a.dpi, bbox_inches='tight', pad_inches=.02)
     print(f'{a.out}: {len(pts)} onsets, {len(evals)} flights, {NMOD} models, '
@@ -315,13 +320,15 @@ if __name__ == '__main__':
     ap.add_argument('--bandwidth', type=float, default=55.0)
     ap.add_argument('--min-hits', type=int, default=5)
     ap.add_argument('--margin', type=float, default=150.0)
-    ap.add_argument('--style', choices=('clean', 'paths'), default='clean',
-                    help='clean: onsets only on a greyscale map; '
-                         'paths: every flown segment as well')
+    ap.add_argument('--style', choices=('paths', 'clean'), default='paths',
+                    help='paths: draw every flown segment; clean: route and '
+                         'failure zones only')
+    ap.add_argument('--grey', action='store_true',
+                    help='desaturate the map so the only colour is the finding')
     ap.add_argument('--dots', action='store_true',
                     help='also scatter every intervention onset')
     ap.add_argument('--dot', type=float, default=34.0)
-    ap.add_argument('--dim', type=float, default=0.32)
+    ap.add_argument('--dim', type=float, default=0.40)
     ap.add_argument('--width', type=float, default=14.0)
     ap.add_argument('--dpi', type=int, default=150)
     ap.add_argument('--no-colorbar', dest='colorbar', action='store_false')
