@@ -180,37 +180,63 @@ def main(a):
     CMAP = plt.get_cmap('turbo')
     NORM = colors.Normalize(vmin=1, vmax=NMOD)
     fig, ax = plt.subplots(figsize=(a.width, a.width * 0.86))
-    ax.imshow(img, interpolation='lanczos')
-    ax.imshow(np.zeros((2, 2, 4)) + [0, 0, 0, a.dim], extent=(0, W, H, 0), zorder=1)
 
-    for s in human_segs(a.reference):
-        p = f(s[:, 0], s[:, 1])
-        ax.plot(*p, lw=1.4, alpha=.55, color=GREEN, zorder=2, ls=(0, (5, 4)))
+    # Terrain is context, not data. In `clean` it goes greyscale so the only
+    # colour left on the figure is the finding.
+    if a.style == 'clean':
+        ax.imshow(img.mean(axis=2), cmap='gray', interpolation='lanczos',
+                  vmin=0, vmax=255)
+        wash = [1, 1, 1, a.dim]
+    else:
+        ax.imshow(img, interpolation='lanczos')
+        wash = [0, 0, 0, a.dim]
+    ax.imshow(np.zeros((2, 2, 4)) + wash, extent=(0, W, H, 0), zorder=1)
+
     ng = nr = 0
-    for n in evals:
-        for arr, tko in runs[n]:
-            p = f(arr[:, 0], arr[:, 1])
-            if tko:
-                nr += 1
-                ax.plot(*p, lw=2.4, alpha=.55, color=RED, zorder=6, solid_capstyle='round')
-            else:
-                ng += 1
-                ax.plot(*p, lw=1.0, alpha=.30, color=GRAY, zorder=4, solid_capstyle='round')
+    if a.style == 'paths':
+        for n in evals:
+            for arr, tko in runs[n]:
+                q = f(arr[:, 0], arr[:, 1])
+                if tko:
+                    nr += 1
+                    ax.plot(*q, lw=2.2, alpha=.50, color=RED, zorder=6,
+                            solid_capstyle='round')
+                else:
+                    ng += 1
+                    ax.plot(*q, lw=0.9, alpha=.22, color=GRAY, zorder=4,
+                            solid_capstyle='round')
 
-    rx = np.array([r[0] for r in rings]); ry = np.array([r[1] for r in rings])
-    px, py = f(rx, ry)
-    ax.scatter(px, py, s=54, facecolors='none', edgecolors=RING, linewidths=2.0, zorder=9)
-    for i, (a_, b_) in enumerate(zip(px, py)):
-        ax.annotate(str(i), (a_, b_), textcoords='offset points', xytext=(6, 5),
-                    fontsize=8, weight='bold', color=RING, zorder=10, path_effects=HALO)
-
+    # failure zones as filled discs — a region, not a ring
     for d in CL:
         col = CMAP(NORM(d['models']))
         c = f(d['centre'][0], d['centre'][1])
-        ax.add_patch(plt.Circle(c, d['r68'] / ypp, fill=False, ec=col, lw=2.8, zorder=7))
-        ax.annotate(f"{d['n']}·{d['models']}м", c, textcoords='offset points',
-                    xytext=(d['r68'] / ypp * .75, d['r68'] / ypp * .75),
-                    fontsize=10, weight='bold', color=col, zorder=8, path_effects=HALO)
+        r = d['r68'] / ypp
+        ax.add_patch(plt.Circle(c, r, facecolor=col, alpha=.16, ec='none', zorder=5))
+        ax.add_patch(plt.Circle(c, r, fill=False, ec=col, lw=2.2, alpha=.95, zorder=6))
+        ax.annotate(f"{d['n']}·{d['models']}м", (c[0], c[1] - r),
+                    textcoords='offset points', xytext=(0, 9), ha='center',
+                    fontsize=11, weight='bold', color=col, zorder=13,
+                    bbox=dict(boxstyle='round,pad=0.25', fc='white', ec=col,
+                              lw=1.0, alpha=.92))
+
+    # every intervention, at the point where control passed to the operator
+    opx, opy = f(pts[:, 0], pts[:, 1])
+    ax.scatter(opx, opy, s=a.dot, color=RED, alpha=.60, linewidths=.4,
+               edgecolors='white', zorder=7)
+
+    # the reference run sits ON TOP: it is the spine the rest is read against
+    for seg in human_segs(a.reference):
+        q = f(seg[:, 0], seg[:, 1])
+        ax.plot(*q, lw=5.0, color='black', alpha=.45, zorder=8, solid_capstyle='round')
+        ax.plot(*q, lw=2.6, color=GREEN, zorder=9, solid_capstyle='round')
+
+    # checkpoints: filled, numbered, above everything
+    rx = np.array([r[0] for r in rings]); ry = np.array([r[1] for r in rings])
+    px, py = f(rx, ry)
+    ax.scatter(px, py, s=104, color=RING, edgecolors='white', linewidths=1.6, zorder=10)
+    for i, (u, v) in enumerate(zip(px, py)):
+        ax.annotate(str(i), (u, v), ha='center', va='center', fontsize=7.5,
+                    weight='bold', color='#3A2A00', zorder=11)
 
     allw = np.concatenate([pts, np.array(rings)])
     pa, pb = f(allw[:, 0].max(), allw[:, 1].max()), f(allw[:, 0].min(), allw[:, 1].min())
@@ -223,12 +249,18 @@ def main(a):
         fig.colorbar(sm, ax=ax, shrink=.6, pad=.015,
                      label=f'моделей, яким тут була потрібна допомога (макс. {NMOD})')
     if a.legend:
-        hs = [plt.Line2D([], [], color=RED, lw=4, label=f'керує оператор ({nr} відрізків)'),
-              plt.Line2D([], [], color=GRAY, lw=3, label=f'керує політика ({ng} відрізків)'),
-              plt.Line2D([], [], color=GREEN, lw=2, ls=(0, (5, 4)), label='еталонний заїзд людини'),
-              plt.Line2D([], [], marker='o', ls='', mfc='none', mec=RING, mew=2,
-                         label=f'контрольні точки ({len(rings)})')]
-        ax.legend(handles=hs, loc='lower left', fontsize=10, framealpha=.85)
+        hs = [plt.Line2D([], [], color=GREEN, lw=3, label='еталонний заїзд людини'),
+              plt.Line2D([], [], marker='o', ls='', mfc=RED, mec='white', mew=.6,
+                         ms=8, label=f'подія втручання оператора ({len(pts)})'),
+              plt.Line2D([], [], marker='o', ls='', mfc=RING, mec='white', mew=1.2,
+                         ms=10, label=f'контрольні точки ({len(rings)})')]
+        if a.style == 'paths':
+            hs.insert(1, plt.Line2D([], [], color=RED, lw=3,
+                                    label=f'керує оператор ({nr} відрізків)'))
+            hs.insert(2, plt.Line2D([], [], color=GRAY, lw=2,
+                                    label=f'керує політика ({ng} відрізків)'))
+        leg = ax.legend(handles=hs, loc='lower left', fontsize=11, framealpha=.92)
+        leg.get_frame().set_edgecolor('#C8CFD6')
 
     fig.savefig(a.out, dpi=a.dpi, bbox_inches='tight', pad_inches=.02)
     print(f'{a.out}: {len(pts)} onsets, {len(evals)} flights, {NMOD} models, '
@@ -276,7 +308,11 @@ if __name__ == '__main__':
     ap.add_argument('--bandwidth', type=float, default=55.0)
     ap.add_argument('--min-hits', type=int, default=5)
     ap.add_argument('--margin', type=float, default=150.0)
-    ap.add_argument('--dim', type=float, default=0.34)
+    ap.add_argument('--style', choices=('clean', 'paths'), default='clean',
+                    help='clean: onsets only on a greyscale map; '
+                         'paths: every flown segment as well')
+    ap.add_argument('--dot', type=float, default=34.0)
+    ap.add_argument('--dim', type=float, default=0.32)
     ap.add_argument('--width', type=float, default=14.0)
     ap.add_argument('--dpi', type=int, default=150)
     ap.add_argument('--no-colorbar', dest='colorbar', action='store_false')
