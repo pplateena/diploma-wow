@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import sys
+import os, sys
 sys.path.insert(0, '/tmp/claude-1000/-home-plat-fedora-Projects-diploma-docs/10d05db5-32e6-45ac-a7d5-28be3d506578/scratchpad')
 from pptx import Presentation
 from pptx.util import Pt, Inches
@@ -8,7 +8,7 @@ from pptx.enum.text import PP_ALIGN
 from design import *
 
 DST = 'docs/academic/practice/03_презентація_demo3.pptx'
-FIG = '/tmp/claude-1000/-home-plat-fedora-Projects-diploma-docs/10d05db5-32e6-45ac-a7d5-28be3d506578/scratchpad/fig'
+FIG = os.path.join(os.path.dirname(os.path.abspath(__file__)))
 prs = Presentation(DST)
 BLANK = prs.slide_layouts[6]
 new = lambda: prs.slides.add_slide(BLANK)
@@ -45,21 +45,22 @@ text(s, RX4 + Inches(0.4), Inches(9.1), RW4 - Inches(0.8), Inches(1.2),
 # ─── 8 · результат 3 ──────────────────────────────────────────────────────
 s = new()
 heading(s, 'Результат 3 · Відмови належать трасі, а не моделі',
-        'Кластеризація методом зсуву середнього, гаусове ядро, ширина 55 ярдів')
-s.shapes.add_picture(f'{FIG}/map.png', M, Inches(3.0), width=Inches(9.1))
+        'Відкладена траса wild_preserve_stalom: 25 контрольних точок, кластеризація методом зсуву середнього (ширина ядра 55 ярдів). '
+        'Підпис кластера — кількість подій · кількість моделей; насиченість кольору зростає з кількістю моделей')
+s.shapes.add_picture(f'{FIG}/stalom_map_slide.png', M, Inches(2.55), width=Inches(10.2))
 
-RX5 = Inches(10.9)
+RX5 = Inches(11.4)
 RW5 = W - RX5 - M
-for i, (v, c) in enumerate([('295', 'подій втручання'), ('10', 'моделей'),
-                            ('24', 'заїзди'), ('10', 'кластерів')]):
+for i, (v, c) in enumerate([('263', 'події втручання'), ('10', 'моделей'),
+                            ('22', 'заїзди'), ('8', 'кластерів')]):
     stat(s, RX5 + i * (RW5 / 4), Inches(2.6), RW5 / 4, v, c, vsize=46)
 
 card(s, RX5, Inches(4.3), RW5, Inches(2.5), fill=CARD_AM, edge=EDGE_AM, width=Pt(1.4))
 label(s, RX5 + Inches(0.4), Inches(4.6), Inches(7), 'ГОЛОВНЕ')
 text(s, RX5 + Inches(0.4), Inches(5.1), RW5 - Inches(0.8), Inches(1.6),
-     ['Шість кластерів, які охоплюють 277 із 295 подій — 94 %, — є спільними для '
-      'всіх десяти моделей. Частка «власних» кластерів дорівнює 0 % для дев’яти '
-      'моделей із десяти.'], size=16, line=1.2)
+     ['Жоден кластер не належить одній моделі: щонайменше 6 моделей із 10. '
+      'Чотири кластери, які охоплюють 198 із 263 подій — 75 %, — спільні для '
+      'всіх десяти моделей.'], size=16, line=1.2)
 
 card(s, RX5, Inches(7.1), RW5, Inches(3.3))
 label(s, RX5 + Inches(0.4), Inches(7.4), Inches(7), 'ЩО З ЦЬОГО ВИПЛИВАЄ', color=BODY)

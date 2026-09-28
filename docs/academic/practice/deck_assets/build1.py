@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import sys, shutil
+import os, sys, shutil
 sys.path.insert(0, '/tmp/claude-1000/-home-plat-fedora-Projects-diploma-docs/10d05db5-32e6-45ac-a7d5-28be3d506578/scratchpad')
 from pptx import Presentation
 from pptx.util import Pt, Inches
@@ -8,7 +8,7 @@ from pptx.enum.text import PP_ALIGN
 from design import *
 
 DST = 'docs/academic/practice/03_презентація_demo3.pptx'
-FIG = '/tmp/claude-1000/-home-plat-fedora-Projects-diploma-docs/10d05db5-32e6-45ac-a7d5-28be3d506578/scratchpad/fig'
+FIG = os.path.join(os.path.dirname(os.path.abspath(__file__)))
 
 prs = Presentation()
 prs.slide_width, prs.slide_height = W, H
