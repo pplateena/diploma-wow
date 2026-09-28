@@ -36,7 +36,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 EP = Path('data/episodes')
 HALO = [pe.withStroke(linewidth=2.8, foreground='black')]
-GREEN, GRAY, RED, RING = '#39ff14', '#f0f0f0', '#ff0d3a', '#ffd166'
+GREEN, GRAY, RED, RING = '#1FA855', '#f0f0f0', '#ff0d3a', '#ffd166'
 MAX_GAP = 30
 
 
@@ -219,16 +219,20 @@ def main(a):
                     bbox=dict(boxstyle='round,pad=0.25', fc='white', ec=col,
                               lw=1.0, alpha=.92))
 
-    # every intervention, at the point where control passed to the operator
-    opx, opy = f(pts[:, 0], pts[:, 1])
-    ax.scatter(opx, opy, s=a.dot, color=RED, alpha=.60, linewidths=.4,
-               edgecolors='white', zorder=7)
+    # every intervention, at the point where control passed to the operator.
+    # Off by default: the cluster discs already say where, and 263 dots put the
+    # clutter straight back.
+    if a.dots:
+        opx, opy = f(pts[:, 0], pts[:, 1])
+        ax.scatter(opx, opy, s=a.dot, color=RED, alpha=.60, linewidths=.4,
+                   edgecolors='white', zorder=7)
 
     # the reference run sits ON TOP: it is the spine the rest is read against
     for seg in human_segs(a.reference):
         q = f(seg[:, 0], seg[:, 1])
-        ax.plot(*q, lw=5.0, color='black', alpha=.45, zorder=8, solid_capstyle='round')
-        ax.plot(*q, lw=2.6, color=GREEN, zorder=9, solid_capstyle='round')
+        ax.plot(*q, lw=4.6, color='white', alpha=.55, zorder=8, solid_capstyle='round')
+        ax.plot(*q, lw=2.4, color=GREEN, alpha=.85, zorder=9, ls=(0, (7, 4)),
+                dash_capstyle='round')
 
     # checkpoints: filled, numbered, above everything
     rx = np.array([r[0] for r in rings]); ry = np.array([r[1] for r in rings])
@@ -249,11 +253,14 @@ def main(a):
         fig.colorbar(sm, ax=ax, shrink=.6, pad=.015,
                      label=f'моделей, яким тут була потрібна допомога (макс. {NMOD})')
     if a.legend:
-        hs = [plt.Line2D([], [], color=GREEN, lw=3, label='еталонний заїзд людини'),
-              plt.Line2D([], [], marker='o', ls='', mfc=RED, mec='white', mew=.6,
-                         ms=8, label=f'подія втручання оператора ({len(pts)})'),
+        hs = [plt.Line2D([], [], color=GREEN, lw=2.6, ls=(0, (7, 4)), alpha=.85,
+                         label='еталонний заїзд людини'),
               plt.Line2D([], [], marker='o', ls='', mfc=RING, mec='white', mew=1.2,
                          ms=10, label=f'контрольні точки ({len(rings)})')]
+        if a.dots:
+            hs.insert(1, plt.Line2D([], [], marker='o', ls='', mfc=RED, mec='white',
+                                    mew=.6, ms=8,
+                                    label=f'подія втручання оператора ({len(pts)})'))
         if a.style == 'paths':
             hs.insert(1, plt.Line2D([], [], color=RED, lw=3,
                                     label=f'керує оператор ({nr} відрізків)'))
@@ -311,6 +318,8 @@ if __name__ == '__main__':
     ap.add_argument('--style', choices=('clean', 'paths'), default='clean',
                     help='clean: onsets only on a greyscale map; '
                          'paths: every flown segment as well')
+    ap.add_argument('--dots', action='store_true',
+                    help='also scatter every intervention onset')
     ap.add_argument('--dot', type=float, default=34.0)
     ap.add_argument('--dim', type=float, default=0.32)
     ap.add_argument('--width', type=float, default=14.0)
