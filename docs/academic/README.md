@@ -51,6 +51,7 @@ source of truth for anything about the system.
 | folder | what |
 |---|---|
 | `templates/` | the empty 2026 blanks as received from the practice supervisor — the title page, the «Завдання та Результати» sheet and the defence presentation. Reference only; never edited |
+| `thesis/` | **the МКР explanatory note.** `PLAN.md` is the agreed structure; `МКР_записка.docx` is the working copy of the 2026-10-05 template |
 | `practice/` | **the practice deliverable.** `PRACTICE_SOURCE.md` is the fact base everything is cut from; `TERMINOLOGY.md` bridges the English working text to the Ukrainian documents; the numbered files are the deliverables themselves. Its `README.md` has the state of each one and what is waiting on the owner |
 
 demo3 and the opening diploma sections have no folder yet. The practice
